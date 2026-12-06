@@ -97,3 +97,61 @@
 | 2026-03-25 | 59 | 10 : 39 | 10 | 5 | 16.9% | 0.86 | 57 | 13 | -1.61% |
 | 2026-03-27 | 30 | 9 : 20 | 1 | 7 | 30.0% | 1.37 | 29 | 6 | +2.45% |
 | 2026-03-30 | 71 | 9 : 57 | 5 | 11 | 12.7% | 0.73 | 70 | 15 | -5.07% |
+
+---
+
+## 4. Noise Cutdown Rule 1 (`Avoid High→High / Low→Low`, `TD-1 → TD`)
+
+Evaluated on `output/trade_ledger_2026_Jan_Mar.csv`: if a stock had a same-direction trade on `TD-1` (`SHORT→SHORT` / `LONG→LONG`), the `TD` trade is avoided.
+
+| Analysis | Baseline Setups (Filled) | Eliminated (W : L \| EOD \| Unf) | Eliminated PnL % | After Rule 1 (W : L) | Win Rate (Before → After) | PF (Before → After) | Sum PnL % (Before → After) | Net PnL Impact |
+|---|---:|---|---:|---:|---:|---:|---:|---:|
+| **All Trades (incl. ambiguity)** | 4,220 (3,547) | **161 : 557** \| 68 \| 161 *(947)* | -37.41% | 627 : 1,875 | 22.2% → **22.7%** | 0.95 → **0.99** | -42.87% → **-5.45%** | **+37.41%** |
+| **Clean Only (excl. ambiguity)** | 3,586 (2,913) | **161 : 409** \| 68 \| 161 *(799)* | +2.08% | 627 : 1,389 | 27.1% → **27.6%** | 1.19 → **1.24** | +115.52% → **+113.44%** | **-2.08%** |
+| **Direction: `LONG` (All)** | 2,355 (2,023) | **86 : 362** \| 36 \| 88 | -32.03% | 331 : 1,080 | 20.6% → **21.5%** | 0.84 → **0.88** | -72.56% → **-40.53%** | **+32.03%** |
+| **Direction: `SHORT` (All)** | 1,865 (1,524) | **75 : 195** \| 32 \| 73 | -5.38% | 296 : 795 | 24.3% → **24.2%** | 1.09 → **1.14** | +29.70% → **+35.07%** | **+5.38%** |
+| **Scenario: `scenario_1` (All)** | 909 (693) | **20 : 92** \| 16 \| 54 | -12.74% | 113 : 398 | 19.2% → **20.0%** | 0.72 → **0.74** | -51.32% → **-38.58%** | **+12.74%** |
+| **Scenario: `scenario_2` (All)** | 2,712 (2,327) | **102 : 384** \| 32 \| 93 | -22.19% | 409 : 1,252 | 22.0% → **22.6%** | 0.97 → **1.03** | -12.92% → **+9.28%** | **+22.19%** |
+| **Scenario: `scenario_3` (All)** | 599 (527) | **39 : 81** \| 20 \| 14 | -2.48% | 105 : 225 | 27.3% → **27.1%** | 1.17 → **1.26** | +21.37% → **+23.85%** | **+2.48%** |
+
+---
+
+## 5. Price Filter (`>= ₹100`) & Capital Sizing (`₹1,00,000` × `4.5x` Leverage = `₹4,50,000`)
+
+### 5.1 Excluding Stocks `< ₹100` (`228` setups, `191` filled)
+- **All Trades:** Eliminates `38 W : 136 L` (`-7.89%`), improving Sum PnL from `-42.87%` → **`-34.97%`**.
+- **All Trades + Rule 1:** Eliminates `31 W : 99 L` (`-1.09%`), improving Sum PnL from `-5.45%` → **`-4.37%`**.
+- **Clean Only:** Eliminates `38 W : 105 L` (`+1.15%`), Sum PnL `+115.52%` → **`+114.37%`** (PF `1.19 → 1.20`).
+- **Clean Only + Rule 1:** Eliminates `31 W : 79 L` (`+4.76%`), Sum PnL `+113.44%` → **`+108.68%`** (PF `1.24`).
+
+### 5.2 Rupee PnL & Concurrent Slot Simulations (`qty = floor(notional / Entry_Price)`)
+
+| Configuration | Unconstrained (`₹4.5L`/trade) | 1 Slot (`₹4.5L`/slot) | 3 Slots (`₹1.5L`/slot) | 5 Slots (`₹90k`/slot) | 10 Slots (`₹45k`/slot) | 20 Slots (`₹22.5k`/slot) |
+|---|---:|---:|---:|---:|---:|---:|
+| **All Trades (No Filters)** | -₹1,90,846 | -₹48,824 (DD 81.8%) | -₹47,007 (DD 55.2%) | -₹42,502 (DD 43.3%) | -₹13,820 (DD 21.9%) | -₹8,874 (DD 13.2%) |
+| **All Trades + `>= ₹100`** | -₹1,56,150 | -₹22,420 (DD 64.7%) | -₹29,338 (DD 35.9%) | -₹29,729 (DD 30.7%) | -₹11,557 (DD 21.3%) | -₹7,979 (DD 13.6%) |
+| **All Trades + `>= ₹100` + Rule 1** | -₹18,396 | -₹14,427 (DD 54.5%) | -₹22,310 (DD 36.2%) | -₹13,036 (DD 26.9%) | -₹3,664 (DD 15.7%) | -₹945 (DD 7.5%) |
+| **Clean Only + `>= ₹100`** | +₹5,14,373 | +₹76,876 (DD 44.0%) | +₹62,836 (DD 25.4%) | +₹52,658 (DD 17.5%) | +₹46,426 (DD 10.1%) | +₹23,748 (DD 5.9%) |
+| **Clean Only + `>= ₹100` + Rule 1** | +₹4,89,110 | +₹77,128 (DD 40.3%) | +₹61,484 (DD 23.1%) | +₹55,506 (DD 16.8%) | +₹43,285 (DD 8.8%) | +₹23,199 (DD 4.6%) |
+
+---
+
+## 6. Rule 2 Test (`TD-1` & `TD-2` High + Low Line Breaks)
+
+- **Strict (`TD-1` had H&L AND `TD-2` had H&L):** `2` setups (`0` filled) — too rare under 2h-confirmed HTF levels.
+- **2-Day Union (`TD-1 ∪ TD-2` had H&L):** `311` setups (`260` filled), `53 : 178`, WR `20.4%`, PF `0.84`, Sum PnL `-9.43%`.
+- **Active Both Days (`TD-1` & `TD-2` each `>= 1` break):** `535` setups (`450` filled), `93 : 310`, WR `20.7%`, PF `0.91`, Sum PnL `-9.12%`.
+
+---
+
+## 7. Quality & Volume Filter Research (Targeting ~5 Low-Overlap Trades/Day)
+
+Key causal drivers identified across `4,220` setups:
+- **Opening Noise (`09:15–10:00`):** `1,944` setups, WR `16.3%`, PF `0.91`, `-38.35%` PnL (vs `10:00–11:30`: WR `27.3%`, PF `1.02`, `+3.03%`).
+- **20D Avg Daily Turnover:** `< ₹25 Cr` lost `-37.82%` (`733` setups, PF `0.57–0.76`).
+- **Reversal Bar RVol (vs 10d avg 5m bar vol):** `< 1x` lost `-61.76%` (`2,060` setups, PF `0.82`); `2–3x` earned `+10.53%` (PF `1.11`); `>= 5x` earned `+26.11%` (PF `1.37`).
+- **Natural Rule Stacks (No Daily Cap):**
+  - `>= ₹100 + Rule 1 + Time >= 10:00 + RVol >= 2x`: **`328` setups (`5.5/day`)**, `238` filled (`4.0/day`), Peak Concurrent **`5`**, All Trades **`+25.78%`** (PF `1.56`, `+₹22,938` at `₹90k/trade`), Clean Only **`+37.71%`** (PF `2.10`, `+₹33,631`).
+  - `>= ₹100 + Rule 1 + TO >= ₹50 Cr + RVol >= 2.5x + SL >= 0.25%` (All Day): **`315` setups (`5.2/day`)**, `255` filled (`4.2/day`), Peak Concurrent **`6`**, All Trades **`+38.66%`** (PF `1.54`, `+₹34,758`), Clean Only **`+51.24%`** (PF `1.87`, `+₹45,919`).
+
+*(Added causal `TO_20D_Cr`, `RVol`, `EMA_9`, `EMA_20`, `VWAP_20`, `vs_VWAP_20` columns and interactive numeric/checkbox filters + CSV export in `run_backtest.py` and `output/trade_ledger_2026_Jan_Mar.html`.)*
