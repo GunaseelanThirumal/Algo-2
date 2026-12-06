@@ -36,3 +36,6 @@
 
 ## 12. Mandatory Zero-Lookahead Confirmation Gate
 - After building or modifying any rule or backtester, verify: `TD-1` frozen HTF levels, chronological intraday signal/slot order, realistic next-bar fill timing, and conservative SL-first same-bar ordering.
+
+## 13. HTML Experiment & Feature Clarity Rule
+- Whenever strategy experiments or variants are selectable in an HTML ledger/report, always display a clear, plain-language summary box explaining what the currently selected experiment version is about (its active filters, slot/tie-breaker rules, and goal).

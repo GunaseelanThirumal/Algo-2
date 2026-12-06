@@ -556,6 +556,7 @@ def _write_ledger_html(
       <tbody id="expTbody"></tbody>
     </table>
   </div>
+  <div id="expDescBox" style="background:#181c27;border:1px solid #2a2e39;border-left:4px solid #2962ff;border-radius:6px;padding:10px 14px;margin-bottom:16px;font-size:13px;line-height:1.45;"></div>
 
   <h2>Rule 1 Net Effect: Avoid High&rarr;High / Low&rarr;Low (<span id="r1ScopeLabel">All Trades</span>)</h2>
   <div class="table-wrap r1-wrap">
@@ -783,6 +784,7 @@ const cfList = document.getElementById("cfList");
 const cfApplyBtn = document.getElementById("cfApplyBtn");
 const cfCancelBtn = document.getElementById("cfCancelBtn");
 const expTbody = document.getElementById("expTbody");
+const expDescBox = document.getElementById("expDescBox");
 const r1OverallTbody = document.getElementById("r1OverallTbody");
 let activeExpId = "baseline";
 const r1SplitsTbody = document.getElementById("r1SplitsTbody");
@@ -1054,13 +1056,48 @@ function allocateSlots(rowsList, maxSlots, rankKey = "", lockBufSec = 0) {{
 }}
 
 const EXPERIMENTS = [
-  {{ id: "baseline", label: "1. Baseline (Unfiltered + Overlapping)", slots: 0, rank: "", buf: 0, varName: "none" }},
-  {{ id: "ctrl_rvol", label: "2a. Control: Unfiltered + 1-Slot (Rank RVol)", slots: 1, rank: "rvol", buf: 60, varName: "none" }},
-  {{ id: "ctrl_rr", label: "2b. Control: Unfiltered + 1-Slot (Rank RR)", slots: 1, rank: "rr", buf: 60, varName: "none" }},
-  {{ id: "exp1_rr", label: "3a. Exp 1: Var A (Moderate) + 1-Slot (Rank RR)", slots: 1, rank: "rr", buf: 60, varName: "A" }},
-  {{ id: "exp1_rvol", label: "3b. Exp 1: Var A (Moderate) + 1-Slot (Rank RVol)", slots: 1, rank: "rvol", buf: 60, varName: "A" }},
-  {{ id: "exp2_rr", label: "4a. Exp 2: Var B (Strict) + 1-Slot (Rank RR)", slots: 1, rank: "rr", buf: 60, varName: "B" }},
-  {{ id: "exp2_rvol", label: "4b. Exp 2: Var B (Strict) + 1-Slot (Rank RVol)", slots: 1, rank: "rvol", buf: 60, varName: "B" }},
+  {{
+    id: "baseline",
+    label: "1. Baseline (Unfiltered + Overlapping)",
+    slots: 0, rank: "", buf: 0, varName: "none",
+    desc: "Takes every valid intraday setup before 15:10 IST with no noise filters and no position limit (multiple trades can stay open at the same time)."
+  }},
+  {{
+    id: "ctrl_rvol",
+    label: "2a. Control: Unfiltered + 1-Slot (Rank RVol)",
+    slots: 1, rank: "rvol", buf: 60, varName: "none",
+    desc: "No quality filters — tests 1-trade-at-a-time execution only (waits 1 min after exit before next entry). When signals overlap, picks the one with the highest Relative Volume (RVol)."
+  }},
+  {{
+    id: "ctrl_rr",
+    label: "2b. Control: Unfiltered + 1-Slot (Rank RR)",
+    slots: 1, rank: "rr", buf: 60, varName: "none",
+    desc: "No quality filters — tests 1-trade-at-a-time execution only (waits 1 min after exit before next entry). When signals overlap, picks the one with the highest Reward-to-Risk ratio (RR)."
+  }},
+  {{
+    id: "exp1_rr",
+    label: "3a. Exp 1: Var A (Moderate) + 1-Slot (Rank RR)",
+    slots: 1, rank: "rr", buf: 60, varName: "A",
+    desc: "Variant A (Moderate Filter): skips S1 setups, opening 09:15/09:20 bars, tight SLs (<0.22%), low RVol (<1.25x), and sluggish stocks (20D Turnover < ₹40 Cr). Runs 1 trade at a time, breaking ties by highest Reward-to-Risk (RR)."
+  }},
+  {{
+    id: "exp1_rvol",
+    label: "3b. Exp 1: Var A (Moderate) + 1-Slot (Rank RVol)",
+    slots: 1, rank: "rvol", buf: 60, varName: "A",
+    desc: "Variant A (Moderate Filter): skips S1 setups, opening 09:15/09:20 bars, tight SLs (<0.22%), low RVol (<1.25x), and sluggish stocks (20D Turnover < ₹40 Cr). Runs 1 trade at a time, breaking ties by highest Relative Volume (RVol)."
+  }},
+  {{
+    id: "exp2_rr",
+    label: "4a. Exp 2: Var B (Strict) + 1-Slot (Rank RR)",
+    slots: 1, rank: "rr", buf: 60, varName: "B",
+    desc: "Variant B (Strict Filter): skips S1 setups, Rule 1 L→L repeats, opening 09:15/09:20 bars, tight SLs (<0.25%), RVol <1.50x, and 20D Turnover < ₹50 Cr. Runs 1 trade at a time, breaking ties by highest Reward-to-Risk (RR)."
+  }},
+  {{
+    id: "exp2_rvol",
+    label: "4b. Exp 2: Var B (Strict) + 1-Slot (Rank RVol)",
+    slots: 1, rank: "rvol", buf: 60, varName: "B",
+    desc: "Variant B (Strict Filter): skips S1 setups, Rule 1 L→L repeats, opening 09:15/09:20 bars, tight SLs (<0.25%), RVol <1.50x, and 20D Turnover < ₹50 Cr. Runs 1 trade at a time, breaking ties by highest Relative Volume (RVol)."
+  }},
 ];
 
 function passExpFilter(tr, varName) {{
@@ -1443,6 +1480,7 @@ function applyFilter() {{
   recalcStats(statsRows);
   renderR1Summary(scopeRows, includeAmb);
   renderProposalMatrix();
+  expDescBox.innerHTML = `<span style="color:#4ea1ff;font-weight:700;">Selected Experiment:</span> <b>${{expObj.label}}</b> &mdash; ${{expObj.desc}}`;
 
   if (avoidR1) {{
     const base = summarizeSlice(maxSlots > 0 ? allocateSlots(scopeRows, maxSlots) : scopeRows);
