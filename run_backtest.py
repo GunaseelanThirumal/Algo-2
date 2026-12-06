@@ -514,6 +514,11 @@ def _write_ledger_html(
   .cf-footer button:hover {{ background:#323848; color:#fff; }}
   .cf-footer button.cf-apply {{ background:#2962ff; border-color:#4ea1ff; color:#fff; font-weight:600; }}
   .cf-footer button.cf-apply:hover {{ background:#1e53e5; }}
+  .h2-row {{ display:flex; align-items:center; justify-content:space-between; margin:18px 0 10px 0; }}
+  .h2-row h2 {{ margin:0; }}
+  .cols-btn {{ background:#1e222d; color:#d1d4dc; border:1px solid #2a2e39; border-radius:5px; padding:3px 9px; font-size:11.5px; cursor:pointer; }}
+  .cols-btn:hover {{ border-color:#4ea1ff; color:#fff; }}
+  .cols-btn.has-hidden {{ border-color:#ff9800; color:#ff9800; }}
   tr:hover td {{ background:#262b38; }}
   a {{ color:#4ea1ff; text-decoration:none; }}
   a:hover {{ text-decoration:underline; }}
@@ -534,9 +539,12 @@ def _write_ledger_html(
     <div class="kpi"><div class="kpi-lbl">Sum PnL (&#8377;)</div><div class="kpi-val" id="kpiPnlRs">&#8377;0</div><div class="kpi-sub" id="kpiPnlRsSub"></div></div>
   </div>
 
-  <h2>Proposal Experiments: Noise Filters &amp; 1-Slot Non-Overlapping Execution</h2>
+  <div class="h2-row">
+    <h2>Proposal Experiments: Noise Filters &amp; 1-Slot Non-Overlapping Execution</h2>
+    <button type="button" class="cols-btn" data-table="expTable">Columns &#9662;</button>
+  </div>
   <div class="table-wrap r1-wrap">
-    <table>
+    <table id="expTable">
       <thead>
         <tr>
           <th>Experiment</th>
@@ -559,9 +567,12 @@ def _write_ledger_html(
   </div>
   <div id="expDescBox" style="background:#181c27;border:1px solid #2a2e39;border-left:4px solid #2962ff;border-radius:6px;padding:10px 14px;margin-bottom:16px;font-size:13px;line-height:1.45;"></div>
 
-  <h2>Rule 1 Net Effect: Avoid High&rarr;High / Low&rarr;Low (<span id="r1ScopeLabel">All Trades</span>)</h2>
+  <div class="h2-row">
+    <h2>Rule 1 Net Effect: Avoid High&rarr;High / Low&rarr;Low (<span id="r1ScopeLabel">All Trades</span>)</h2>
+    <button type="button" class="cols-btn" data-table="r1OverallTable">Columns &#9662;</button>
+  </div>
   <div class="table-wrap r1-wrap">
-    <table>
+    <table id="r1OverallTable">
       <thead>
         <tr>
           <th>Breakdown</th>
@@ -581,7 +592,10 @@ def _write_ledger_html(
     </table>
   </div>
 
-  <h2>Trade Ledger</h2>
+  <div class="h2-row">
+    <h2>Trade Ledger</h2>
+    <button type="button" class="cols-btn" data-table="ledgerTable">Columns &#9662;</button>
+  </div>
   <div class="controls">
     <input id="search" type="text" placeholder="Filter symbol (e.g. 360ONE, ABB)..." />
     <label class="toggle-pill">
@@ -661,9 +675,12 @@ def _write_ledger_html(
     </table>
   </div>
 
-  <h2>Rule 1 Breakdown by Direction, Scenario &amp; Month</h2>
+  <div class="h2-row">
+    <h2>Rule 1 Breakdown by Direction, Scenario &amp; Month</h2>
+    <button type="button" class="cols-btn" data-table="r1SplitsTable">Columns &#9662;</button>
+  </div>
   <div class="table-wrap r1-wrap">
-    <table>
+    <table id="r1SplitsTable">
       <thead>
         <tr>
           <th>Breakdown</th>
@@ -683,9 +700,12 @@ def _write_ledger_html(
     </table>
   </div>
 
-  <h2>Daily Breakdown (<span id="dailyDayCount">{len(daily_stats)}</span> Trading Days)</h2>
+  <div class="h2-row">
+    <h2>Daily Breakdown (<span id="dailyDayCount">{len(daily_stats)}</span> Trading Days)</h2>
+    <button type="button" class="cols-btn" data-table="dailyTable">Columns &#9662;</button>
+  </div>
   <div class="table-wrap daily-wrap">
-    <table>
+    <table id="dailyTable">
       <thead>
         <tr>
           <th>Date</th><th>Trades (Filled)</th><th>Win : Loss</th><th>EOD</th><th>Unfilled</th>
@@ -749,6 +769,14 @@ def _write_ledger_html(
       <button type="button" id="cfApplyBtn" class="cf-apply">Apply</button>
     </div>
   </div>
+  <div id="colVisMenu" class="cf-menu">
+    <div class="cf-actions">
+      <button type="button" id="cvShowAll">Show All</button>
+      <button type="button" id="cvReset">Reset</button>
+    </div>
+    <div id="cvList" class="cf-list"></div>
+  </div>
+  <style id="colVisStyles"></style>
 <script>
 const search = document.getElementById("search");
 const ambToggle = document.getElementById("ambToggle");
@@ -1663,6 +1691,102 @@ downloadCsvBtn.addEventListener("click", () => {{
   a.click();
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
+}});
+
+// Collapsible Column Visibility (ColVis) for all tables
+const colVisMenu = document.getElementById("colVisMenu");
+const cvList = document.getElementById("cvList");
+const cvShowAll = document.getElementById("cvShowAll");
+const cvReset = document.getElementById("cvReset");
+const colVisStyles = document.getElementById("colVisStyles");
+const colsBtns = Array.from(document.querySelectorAll(".cols-btn"));
+const hiddenColsByTable = new Map(); // tableId -> Set<number>
+let openColVisTable = null;
+
+function applyColVisStyles() {{
+  const cssRules = [];
+  for (const btn of colsBtns) {{
+    const tblId = btn.dataset.table;
+    const hSet = hiddenColsByTable.get(tblId);
+    if (hSet && hSet.size > 0) {{
+      btn.textContent = `Columns (${{hSet.size}} hidden) ▾`;
+      btn.classList.add("has-hidden");
+      for (const cIdx of hSet) {{
+        cssRules.push(`#${{tblId}} tr > *:nth-child(${{cIdx + 1}}) {{ display: none; }}`);
+      }}
+    }} else {{
+      btn.textContent = "Columns ▾";
+      btn.classList.remove("has-hidden");
+    }}
+  }}
+  colVisStyles.textContent = cssRules.join("\\n");
+}}
+
+function renderColVisList() {{
+  if (!openColVisTable) return;
+  const tbl = document.getElementById(openColVisTable);
+  const ths = Array.from(tbl.tHead.rows[0].cells);
+  const hSet = hiddenColsByTable.get(openColVisTable) || new Set();
+  const frag = document.createDocumentFragment();
+  ths.forEach((th, idx) => {{
+    const lbl = document.createElement("label");
+    lbl.className = "cf-item";
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = !hSet.has(idx);
+    cb.addEventListener("change", () => {{
+      let cur = hiddenColsByTable.get(openColVisTable);
+      if (!cur) {{ cur = new Set(); hiddenColsByTable.set(openColVisTable, cur); }}
+      if (cb.checked) cur.delete(idx);
+      else cur.add(idx);
+      applyColVisStyles();
+    }});
+    const sp = document.createElement("span");
+    sp.textContent = th.textContent.trim();
+    lbl.appendChild(cb);
+    lbl.appendChild(sp);
+    frag.appendChild(lbl);
+  }});
+  cvList.innerHTML = "";
+  cvList.appendChild(frag);
+}}
+
+for (const btn of colsBtns) {{
+  btn.addEventListener("click", (ev) => {{
+    ev.stopPropagation();
+    const tblId = btn.dataset.table;
+    if (openColVisTable === tblId && colVisMenu.style.display === "flex") {{
+      colVisMenu.style.display = "none";
+      openColVisTable = null;
+      return;
+    }}
+    openColVisTable = tblId;
+    renderColVisList();
+    const rect = btn.getBoundingClientRect();
+    colVisMenu.style.display = "flex";
+    const left = Math.min(Math.max(8, rect.right - 230), window.innerWidth - 238);
+    const top = Math.min(rect.bottom + 4, window.innerHeight - 330);
+    colVisMenu.style.left = `${{left}}px`;
+    colVisMenu.style.top = `${{top}}px`;
+  }});
+}}
+cvShowAll.addEventListener("click", () => {{
+  if (!openColVisTable) return;
+  hiddenColsByTable.set(openColVisTable, new Set());
+  renderColVisList();
+  applyColVisStyles();
+}});
+cvReset.addEventListener("click", () => {{
+  if (!openColVisTable) return;
+  hiddenColsByTable.set(openColVisTable, new Set());
+  renderColVisList();
+  applyColVisStyles();
+}});
+document.addEventListener("click", (ev) => {{
+  if (colVisMenu.style.display === "flex" && !colVisMenu.contains(ev.target) && !ev.target.classList.contains("cols-btn")) {{
+    colVisMenu.style.display = "none";
+    openColVisTable = null;
+  }}
 }});
 
 function onSizingChange() {{
