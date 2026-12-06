@@ -19,7 +19,7 @@ from ttf_reversal import TTFConfig, TTFReversalEngine
 
 
 def _run_symbol_backtest(
-    task: tuple[str, str, int, str, str, str, int | None, bool, float, float]
+    task: tuple[str, str, int, str, str, str, int | None, bool, float, float, str]
 ) -> tuple[str, list[dict[str, object]], str | None]:
     (
         sym,
@@ -32,6 +32,7 @@ def _run_symbol_backtest(
         require_full_htf,
         entry_offset_pct,
         sl_offset_pct,
+        eod_time,
     ) = task
     try:
         candles = load_symbol_5m_candles(
@@ -108,11 +109,13 @@ def _run_symbol_backtest(
                 ttf.seed_history(recent_5m[-150:])
             day_ttf_states = ttf.process_day(day_candles)
 
-            # Take the first valid TTF signal of the day that has valid execution geometry.
+            # Take the first valid TTF signal of the day before EOD cutoff that has valid execution geometry.
             chosen_sig = None
             chosen_plan = None
             for st in day_ttf_states:
                 for sig in st.new_signals:
+                    if sig.reversal_time.strftime("%H:%M") >= eod_time:
+                        continue
                     plan, _ = compute_trade_plan(sym, sig, exec_cfg)
                     if plan is not None:
                         chosen_sig = sig
@@ -124,14 +127,16 @@ def _run_symbol_backtest(
             if chosen_sig is not None and chosen_plan is not None:
                 ex = IntradayTradeExecutor(chosen_plan)
                 rec = None
-                for c in day_candles:
+                intraday_bars = [c for c in day_candles if c.timestamp.strftime("%H:%M") < eod_time]
+                for c in intraday_bars:
                     if c.timestamp <= chosen_sig.reversal_time:
                         continue
                     rec = ex.on_candle(c)
                     if rec is not None:
                         break
                 if rec is None:
-                    rec = ex.close_eod(day_candles[-1])
+                    eod_bar = intraday_bars[-1] if intraday_bars else day_candles[-1]
+                    rec = ex.close_eod(eod_bar)
 
                 rev_vol = 0.0
                 rev_ema9: float | None = None
@@ -1656,6 +1661,7 @@ def main() -> None:
     parser.add_argument("--require-full-htf", action="store_true", default=True)
     parser.add_argument("--entry-offset-pct", type=float, default=0.001)
     parser.add_argument("--sl-offset-pct", type=float, default=0.001)
+    parser.add_argument("--eod-time", default="15:10", help="Intraday EOD square-off & cutoff time HH:MM IST (default 15:10).")
     parser.add_argument("--capital", type=float, default=100000.0)
     parser.add_argument("--leverage", type=float, default=4.5)
     parser.add_argument("--min-entry-price", type=float, default=100.0)
@@ -1715,6 +1721,7 @@ def main() -> None:
             args.require_full_htf,
             args.entry_offset_pct,
             args.sl_offset_pct,
+            args.eod_time,
         )
         for sym in year_symbols
     ]
