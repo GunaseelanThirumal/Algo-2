@@ -405,6 +405,10 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
             <button class="btn btn-outline" id="nextBarBtn" title="Right Arrow">+1 Bar &rarr;</button>
             <button class="btn btn-outline" id="playBtn">Play</button>
           </div>
+          <label class="replay-row" style="cursor:pointer;justify-content:flex-start;">
+            <input type="checkbox" id="focusTradeChk" />
+            <span>Focus Trade Candle (till Trade End)</span>
+          </label>
           <div class="replay-row">
             <button class="btn btn-outline" id="prevDayBtn" title="Previous trading day">&larr; -1 Day</button>
             <button class="btn btn-outline" id="nextDayBtn" title="Next trading day">+1 Day &rarr;</button>
@@ -1254,6 +1258,63 @@ function jumpToTimestampOnly(targetTs) {
   draw();
 }
 
+const focusTradeChk = document.getElementById("focusTradeChk");
+
+function find5mIdxAtOrBefore(targetTs) {
+  let lo = 0, hi = DATA.c5m.length - 1, best = 0;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (DATA.c5m[mid].t <= targetTs) { best = mid; lo = mid + 1; }
+    else { hi = mid - 1; }
+  }
+  return best;
+}
+
+function findDayEnd5mIdx(refTs) {
+  const refIdx = find5mIdxAtOrBefore(refTs);
+  const dStr = DATA.c5m[refIdx].ts.slice(0, 10);
+  let endIdx = refIdx;
+  for (let i = refIdx + 1; i < DATA.c5m.length; i++) {
+    if (DATA.c5m[i].ts.slice(0, 10) === dStr) endIdx = i;
+    else break;
+  }
+  return endIdx;
+}
+
+function applyTradeFocusView() {
+  const refTs = selectedSigRevTs !== null ? selectedSigRevTs : ((_deepTs !== null && !isNaN(_deepTs)) ? _deepTs : DATA.c5m[asOf5mIdx].t);
+  if (focusTradeChk.checked) {
+    const endIdx = (_deepOutTs !== null && !isNaN(_deepOutTs) && refTs === _deepTs)
+      ? find5mIdxAtOrBefore(_deepOutTs)
+      : findDayEnd5mIdx(refTs);
+    setAsOf(endIdx);
+    const bars = getActiveBars();
+    let bIdx = 0;
+    for (let i = 0; i < bars.length; i++) {
+      if (bars[i].t <= refTs) bIdx = i;
+      else break;
+    }
+    const focusBars = currentTF === "c5m" ? 45 : (currentTF === "c30m" ? 30 : 20);
+    viewCount = Math.min(bars.length, focusBars);
+    viewStart = Math.max(0, Math.min(bars.length - viewCount, bIdx - Math.floor(viewCount * 0.25)));
+    autoY = true;
+    draw();
+  } else {
+    fitView();
+    if (_deepTs !== null && !isNaN(_deepTs) && refTs === _deepTs) {
+      jumpToSignal(_deepTs);
+      if (_deepOutTs !== null && !isNaN(_deepOutTs)) {
+        selectedSigRevTs = _deepTs;
+        setAsOf(find5mIdxAtOrBefore(_deepOutTs));
+      }
+    } else if (selectedSigRevTs !== null) {
+      jumpToSignal(selectedSigRevTs);
+    }
+  }
+}
+
+focusTradeChk.addEventListener("change", applyTradeFocusView);
+
 document.getElementById("prevDayBtn").addEventListener("click", () => stepTradingDay(-1));
 document.getElementById("nextDayBtn").addEventListener("click", () => stepTradingDay(1));
 
@@ -1277,7 +1338,10 @@ function stepTrade(delta) {
     }
     if (!target && selectedSigRevTs === null) target = sigs[0];
   }
-  if (target) jumpToSignal(target.tRev);
+  if (target) {
+    jumpToSignal(target.tRev);
+    if (focusTradeChk.checked) applyTradeFocusView();
+  }
 }
 document.getElementById("prevTradeBtn").addEventListener("click", () => stepTrade(-1));
 document.getElementById("nextTradeBtn").addEventListener("click", () => stepTrade(1));
