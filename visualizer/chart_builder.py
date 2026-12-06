@@ -1,0 +1,1333 @@
+"""Generates a self-contained TradingView-style HTML chart from Core HTF S&R outputs."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Sequence
+
+from htf_sr.models import Candle, HTFLevel, HTFSRConfig, SRState
+from htf_sr.resampler import CausalHTFResampler, HTFBar
+from ttf_reversal.models import ReversalSignal, TTFState
+
+
+def _serialize_5m_candles(candles: Sequence[Candle]) -> list[dict]:
+    return [
+        {
+            "t": int(c.timestamp.timestamp()),
+            "ts": c.timestamp.strftime("%Y-%m-%d %H:%M"),
+            "o": c.open,
+            "h": c.high,
+            "l": c.low,
+            "c": c.close,
+            "v": c.volume,
+        }
+        for c in candles
+    ]
+
+
+def _serialize_htf_bars(bars: Sequence[HTFBar]) -> list[dict]:
+    return [
+        {
+            "t": int(b.timestamp.timestamp()),
+            "ts": b.timestamp.strftime("%Y-%m-%d %H:%M"),
+            "ct": int(b.close_time.timestamp()),
+            "cts": b.close_time.strftime("%Y-%m-%d %H:%M"),
+            "o": b.open,
+            "h": b.high,
+            "l": b.low,
+            "c": b.close,
+            "v": b.volume,
+        }
+        for b in bars
+    ]
+
+
+def _level_key(lv: HTFLevel) -> tuple:
+    return (lv.kind, lv.price, lv.pivot_time_30m, lv.pivot_time_2h, lv.confirmed_at, lv.window_days_used)
+
+
+def _serialize_level(lv: HTFLevel) -> dict:
+    return {
+        "kind": lv.kind,
+        "price": lv.price,
+        "t30": int(lv.pivot_time_30m.timestamp()),
+        "ts30": lv.pivot_time_30m.strftime("%Y-%m-%d %H:%M"),
+        "t2h": int(lv.pivot_time_2h.timestamp()),
+        "ts2h": lv.pivot_time_2h.strftime("%Y-%m-%d %H:%M"),
+        "tconf": int(lv.confirmed_at.timestamp()),
+        "tsconf": lv.confirmed_at.strftime("%Y-%m-%d %H:%M"),
+        "win": lv.window_days_used,
+    }
+
+
+def _compress_states(states: Sequence[SRState]) -> tuple[list[dict], list[int]]:
+    """Deduplicate identical consecutive/recurring S&R snapshots for compact HTML."""
+    unique_states: list[dict] = []
+    state_indices: list[int] = []
+    key_to_idx: dict[tuple, int] = {}
+
+    for st in states:
+        sig = (
+            tuple(_level_key(lv) for lv in st.highest_levels),
+            tuple(_level_key(lv) for lv in st.lowest_levels),
+            st.window_days_highest,
+            st.window_days_lowest,
+        )
+        idx = key_to_idx.get(sig)
+        if idx is None:
+            idx = len(unique_states)
+            key_to_idx[sig] = idx
+            unique_states.append(
+                {
+                    "hi": [_serialize_level(lv) for lv in st.highest_levels],
+                    "lo": [_serialize_level(lv) for lv in st.lowest_levels],
+                    "win_hi": st.window_days_highest,
+                    "win_lo": st.window_days_lowest,
+                }
+            )
+        state_indices.append(idx)
+
+    return unique_states, state_indices
+
+
+def _serialize_ttf_signal(sig: ReversalSignal) -> dict:
+    return {
+        "scenario": sig.scenario.value,
+        "kind": sig.level.kind,
+        "levelPrice": sig.level.price,
+        "tTouch": int(sig.touch_time.timestamp()),
+        "tsTouch": sig.touch_time.strftime("%Y-%m-%d %H:%M"),
+        "tRev": int(sig.reversal_time.timestamp()),
+        "tsRev": sig.reversal_time.strftime("%Y-%m-%d %H:%M"),
+        "revHigh": sig.reversed_candle_high,
+        "revLow": sig.reversed_candle_low,
+        "tgtPrice": sig.target_price,
+        "tTgt": int(sig.target_pivot_time.timestamp()) if sig.target_pivot_time else None,
+        "tsTgt": sig.target_pivot_time.strftime("%Y-%m-%d %H:%M") if sig.target_pivot_time else None,
+    }
+
+
+def build_verification_html(
+    symbol: str,
+    candles_5m: Sequence[Candle],
+    states: Sequence[SRState],
+    config: HTFSRConfig,
+    output_path: str | Path,
+    ttf_states: Sequence[TTFState] | None = None,
+) -> Path:
+    """Build a self-contained TradingView-style HTML chart for visual S&R auditing.
+
+    This module is strictly decoupled from S&R calculation: it consumes the
+    5m candle stream and the already-computed `SRState` sequence produced by
+    `HTFSREngine`.
+    """
+    if len(candles_5m) != len(states):
+        raise ValueError(
+            f"Length mismatch: got {len(candles_5m)} candles and {len(states)} states."
+        )
+    if not candles_5m:
+        raise ValueError("Cannot build verification chart from empty candles.")
+
+    # Build 30m and 2h bars purely for multi-timeframe visual inspection using the
+    # same session anchor config (including any final forming HTF bar at the end).
+    htf_resampler = CausalHTFResampler(
+        session_start_hour=config.session_start_hour,
+        session_start_minute=config.session_start_minute,
+        include_partial_eod_bar=config.include_partial_eod_bar,
+    )
+    for c in candles_5m:
+        htf_resampler.update(c)
+
+    bars_30m = list(htf_resampler.bars_30m)
+    if htf_resampler.current_30m is not None:
+        bars_30m.append(htf_resampler.current_30m)
+    bars_2h = list(htf_resampler.bars_2h)
+    if htf_resampler.current_2h is not None:
+        bars_2h.append(htf_resampler.current_2h)
+
+    unique_states, state_map = _compress_states(states)
+
+    ttf_signals_serialized: list[dict] = []
+    if ttf_states is not None:
+        if len(ttf_states) != len(candles_5m):
+            raise ValueError(
+                f"Length mismatch: got {len(candles_5m)} candles and {len(ttf_states)} ttf_states."
+            )
+        seen_days: set[str] = set()
+        for st in ttf_states:
+            for sig in st.new_signals:
+                day_key = sig.reversal_time.strftime("%Y-%m-%d")
+                if day_key in seen_days:
+                    continue
+                seen_days.add(day_key)
+                ttf_signals_serialized.append(_serialize_ttf_signal(sig))
+
+    payload = {
+        "symbol": symbol,
+        "config": {
+            "target_count": config.target_count,
+            "window_step_days": config.window_step_days,
+            "proximity_pct": config.proximity_pct,
+            "uncrossed_mode": config.uncrossed_mode.value,
+        },
+        "c5m": _serialize_5m_candles(candles_5m),
+        "c30m": _serialize_htf_bars(bars_30m),
+        "c2h": _serialize_htf_bars(bars_2h),
+        "states": unique_states,
+        "stateMap": state_map,
+        "ttfSignals": ttf_signals_serialized,
+    }
+
+    html = _HTML_TEMPLATE.replace("__CHART_DATA_JSON__", json.dumps(payload, separators=(",", ":")))
+    out = Path(output_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(html, encoding="utf-8")
+    return out
+
+
+_HTML_TEMPLATE = r"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>HTF S&amp;R Visual Verifier</title>
+<style>
+  :root {
+    --bg: #131722;
+    --panel: #1e222d;
+    --border: #2a2e39;
+    --text: #d1d4dc;
+    --muted: #787b86;
+    --up: #26a69a;
+    --down: #ef5350;
+    --hi: #f23645;
+    --lo: #089981;
+    --accent: #2962ff;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif;
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    user-select: none;
+  }
+  .topbar {
+    height: 44px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 0 14px;
+    font-size: 13px;
+  }
+  .symbol-badge {
+    font-weight: 700;
+    font-size: 15px;
+    color: #ffffff;
+    letter-spacing: 0.3px;
+  }
+  .tf-group {
+    display: flex;
+    gap: 4px;
+    background: #131722;
+    padding: 3px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+  }
+  .btn {
+    background: transparent;
+    color: var(--text);
+    border: 1px solid transparent;
+    padding: 4px 10px;
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .btn:hover { background: #2a2e39; }
+  .btn.active { background: var(--accent); color: #fff; }
+  .btn-outline {
+    border: 1px solid var(--border);
+    background: #131722;
+  }
+  .meta-pill {
+    font-size: 11px;
+    color: var(--muted);
+    background: #131722;
+    border: 1px solid var(--border);
+    padding: 3px 8px;
+    border-radius: 4px;
+  }
+  .spacer { flex: 1; }
+  .main {
+    flex: 1;
+    display: flex;
+    min-height: 0;
+  }
+  .chart-wrap {
+    flex: 1;
+    position: relative;
+    min-width: 0;
+  }
+  canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    cursor: crosshair;
+  }
+  .ohlc-hud {
+    position: absolute;
+    top: 10px;
+    left: 14px;
+    pointer-events: none;
+    background: rgba(19, 23, 34, 0.82);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 6px 10px;
+    font-size: 12px;
+    line-height: 1.5;
+    font-variant-numeric: tabular-nums;
+  }
+  .sidebar {
+    width: 320px;
+    background: var(--panel);
+    border-left: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
+    padding: 12px;
+    gap: 14px;
+    font-size: 12px;
+  }
+  .card {
+    background: #131722;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 10px;
+  }
+  .card-title {
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.6px;
+    color: var(--muted);
+    margin-bottom: 8px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .level-row {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 7px 8px;
+    border-radius: 4px;
+    margin-bottom: 6px;
+    background: rgba(255, 255, 255, 0.02);
+    border-left: 3px solid transparent;
+    font-variant-numeric: tabular-nums;
+  }
+  .level-row.hi { border-left-color: var(--hi); }
+  .level-row.lo { border-left-color: var(--lo); }
+  .level-price {
+    font-weight: 700;
+    font-size: 13px;
+    display: flex;
+    justify-content: space-between;
+  }
+  .level-sub {
+    color: var(--muted);
+    font-size: 11px;
+  }
+  .replay-controls {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .replay-row {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+  }
+  input[type="range"] {
+    width: 100%;
+    accent-color: var(--accent);
+  }
+  .hint {
+    font-size: 11px;
+    color: var(--muted);
+    line-height: 1.4;
+  }
+</style>
+</head>
+<body>
+  <div class="topbar">
+    <span class="symbol-badge" id="symLabel"></span>
+    <div class="tf-group">
+      <button class="btn active" data-tf="c5m">5m</button>
+      <button class="btn" data-tf="c30m">30m</button>
+      <button class="btn" data-tf="c2h">2h</button>
+    </div>
+    <button class="btn btn-outline" id="fitBtn">Fit View</button>
+    <button class="btn btn-outline" id="autoYBtn" title="Double-click Y-axis to reset">Auto Y</button>
+    <button class="btn btn-outline" id="latestBtn">Jump to Latest</button>
+    <label style="display:flex;align-items:center;gap:5px;font-size:12px;cursor:pointer;">
+      <input type="checkbox" id="tfLinesChk" />
+      <span>Show TF 2L/2R Lines</span>
+    </label>
+    <span class="meta-pill" id="cfgPill"></span>
+    <div class="spacer"></div>
+    <span class="meta-pill" id="asOfPill"></span>
+  </div>
+
+  <div class="main">
+    <div class="chart-wrap">
+      <canvas id="chart"></canvas>
+      <div class="ohlc-hud" id="hud">Hover candles to inspect OHLCV</div>
+      <div id="noTtfBanner" style="display:none;position:absolute;top:12px;left:50%;transform:translateX(-50%);background:rgba(239,83,80,0.92);color:#fff;padding:6px 14px;border-radius:6px;font-size:12px;font-weight:700;letter-spacing:0.3px;pointer-events:none;box-shadow:0 2px 10px rgba(0,0,0,0.4);">No valid TTF scenario at this point</div>
+    </div>
+
+    <aside class="sidebar">
+      <div class="card">
+        <div class="card-title">
+          <span>Zero-Lookahead Replay</span>
+          <span id="replayPct">100%</span>
+        </div>
+        <div class="replay-controls">
+          <input type="range" id="replaySlider" min="0" max="0" value="0" />
+          <div class="replay-row">
+            <button class="btn btn-outline" id="prevBarBtn" title="Left Arrow">&larr; -1 Bar</button>
+            <button class="btn btn-outline" id="nextBarBtn" title="Right Arrow">+1 Bar &rarr;</button>
+            <button class="btn btn-outline" id="playBtn">Play</button>
+          </div>
+          <div class="replay-row">
+            <button class="btn btn-outline" id="prevDayBtn" title="Previous trading day">&larr; -1 Day</button>
+            <button class="btn btn-outline" id="nextDayBtn" title="Next trading day">+1 Day &rarr;</button>
+          </div>
+          <div class="replay-row" id="tradeNavRow" style="display:none;">
+            <button class="btn btn-outline" id="prevTradeBtn" title="Previous TTF trade">&larr; Prev Trade</button>
+            <button class="btn btn-outline" id="nextTradeBtn" title="Next TTF trade">Next Trade &rarr;</button>
+          </div>
+          <label class="replay-row" style="cursor:pointer;">
+            <input type="checkbox" id="clickAuditChk" checked />
+            <span>Click chart bar to set As-Of candle</span>
+          </label>
+          <div class="hint">
+            Scrub or click any candle to audit the exact 3 Highest &amp; 3 Lowest lines known at that 5m close.
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span style="color:#f23645;">Highest (Resistance)</span>
+          <span id="winHiBadge"></span>
+        </div>
+        <div id="hiList"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span style="color:#089981;">Lowest (Support)</span>
+          <span id="winLoBadge"></span>
+        </div>
+        <div id="loList"></div>
+      </div>
+
+      <div class="card" id="ttfCard" style="display:none;">
+        <div class="card-title">
+          <span style="color:#f5c542;">Reversal TTF Signals</span>
+          <span id="ttfCountBadge"></span>
+        </div>
+        <div id="ttfList"></div>
+      </div>
+    </aside>
+  </div>
+
+<script>
+const DATA = __CHART_DATA_JSON__;
+
+const canvas = document.getElementById("chart");
+const ctx = canvas.getContext("2d");
+const hud = document.getElementById("hud");
+const symLabel = document.getElementById("symLabel");
+const cfgPill = document.getElementById("cfgPill");
+const asOfPill = document.getElementById("asOfPill");
+const replaySlider = document.getElementById("replaySlider");
+const replayPct = document.getElementById("replayPct");
+const hiList = document.getElementById("hiList");
+const loList = document.getElementById("loList");
+const winHiBadge = document.getElementById("winHiBadge");
+const winLoBadge = document.getElementById("winLoBadge");
+const ttfCard = document.getElementById("ttfCard");
+const ttfList = document.getElementById("ttfList");
+const ttfCountBadge = document.getElementById("ttfCountBadge");
+const noTtfBanner = document.getElementById("noTtfBanner");
+const clickAuditChk = document.getElementById("clickAuditChk");
+const tfLinesChk = document.getElementById("tfLinesChk");
+const playBtn = document.getElementById("playBtn");
+
+symLabel.textContent = DATA.symbol + " · NSE 5m";
+cfgPill.textContent = `0.25% dedup · ${DATA.config.uncrossed_mode} · ${DATA.config.window_step_days}d step`;
+
+let currentTF = "c5m";
+let asOf5mIdx = DATA.c5m.length - 1;
+let selectedSigRevTs = null;
+const _urlParams = new URLSearchParams(window.location.search);
+const _deepTs = _urlParams.get("ts") ? parseInt(_urlParams.get("ts"), 10) : null;
+const _deepEntry = _urlParams.get("entry") ? parseFloat(_urlParams.get("entry")) : null;
+const _deepSl = _urlParams.get("sl") ? parseFloat(_urlParams.get("sl")) : null;
+const _deepInTs = _urlParams.get("in_ts") ? parseInt(_urlParams.get("in_ts"), 10) : null;
+const _deepOutTs = _urlParams.get("out_ts") ? parseInt(_urlParams.get("out_ts"), 10) : null;
+const _deepOut = _urlParams.get("out") || null;
+replaySlider.max = String(DATA.c5m.length - 1);
+replaySlider.value = String(asOf5mIdx);
+
+// Viewport state in bar index space for the active timeframe
+let viewStart = 0;
+let viewCount = 180;
+let autoY = true;
+let yMinManual = 0;
+let yMaxManual = 100;
+let lastAutoMin = 0;
+let lastAutoMax = 100;
+let hoverCanvasX = null;
+let hoverCanvasY = null;
+let isDragging = false;
+let isYDragging = false;
+let dragMoved = false;
+let dragStartX = 0;
+let dragStartY = 0;
+let dragStartViewStart = 0;
+let dragStartYMin = 0;
+let dragStartYMax = 0;
+let playTimer = null;
+
+const PAD = { top: 18, right: 82, bottom: 30, left: 10 };
+
+function getActiveBars() {
+  return DATA[currentTF];
+}
+
+function getAsOfState() {
+  const stIdx = DATA.stateMap[asOf5mIdx];
+  return DATA.states[stIdx];
+}
+
+function computeTimeframeLevels(bars, asOfTs, targetCount = 3) {
+  // Compute 2L/2R staircase Highest & Lowest lines for the active timeframe up to asOfTs.
+  const completed = [];
+  for (let i = 0; i < bars.length; i++) {
+    const endT = bars[i].ct !== undefined ? bars[i].ct : (bars[i].t + 300);
+    if (endT <= asOfTs + 300) completed.push(bars[i]);
+    else break;
+  }
+  const n = completed.length;
+  if (n < 5) return { hi: [], lo: [] };
+
+  const hi = [];
+  const lo = [];
+  let maxPivotSeen = -Infinity;
+  let minPivotSeen = Infinity;
+
+  for (let i = n - 3; i >= 2; i--) {
+    const b = completed[i];
+    if (
+      b.h > completed[i - 2].h &&
+      b.h > completed[i - 1].h &&
+      b.h > completed[i + 1].h &&
+      b.h > completed[i + 2].h
+    ) {
+      if (b.h > maxPivotSeen) {
+        maxPivotSeen = b.h;
+        if (hi.length < targetCount && (hi.length === 0 || b.h > hi[hi.length - 1].price)) {
+          hi.push({ price: b.h, tPivot: b.t, ts: b.ts });
+        }
+      }
+    }
+    if (
+      b.l < completed[i - 2].l &&
+      b.l < completed[i - 1].l &&
+      b.l < completed[i + 1].l &&
+      b.l < completed[i + 2].l
+    ) {
+      if (b.l < minPivotSeen) {
+        minPivotSeen = b.l;
+        if (lo.length < targetCount && (lo.length === 0 || b.l < lo[lo.length - 1].price)) {
+          lo.push({ price: b.l, tPivot: b.t, ts: b.ts });
+        }
+      }
+    }
+    if (hi.length >= targetCount && lo.length >= targetCount) break;
+  }
+  return { hi: hi.reverse(), lo: lo.reverse() };
+}
+
+function fitView() {
+  const bars = getActiveBars();
+  const targetVisible = currentTF === "c5m" ? 220 : (currentTF === "c30m" ? 130 : 80);
+  viewCount = Math.min(bars.length, targetVisible);
+  viewStart = Math.max(0, bars.length - viewCount);
+  autoY = true;
+  draw();
+}
+
+function setAsOf(idx5m) {
+  asOf5mIdx = Math.max(0, Math.min(DATA.c5m.length - 1, idx5m));
+  replaySlider.value = String(asOf5mIdx);
+  const pct = Math.round((asOf5mIdx / Math.max(1, DATA.c5m.length - 1)) * 100);
+  replayPct.textContent = `${pct}%`;
+  updateSidebar();
+  draw();
+}
+
+function jumpToSignal(revTs) {
+  selectedSigRevTs = revTs;
+  // Move Replay As-Of slider to the signal's reversal candle so T-1 HTF lines match that day
+  let lo = 0, hi = DATA.c5m.length - 1, best = 0;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (DATA.c5m[mid].t <= revTs) {
+      best = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  setAsOf(best);
+  const bars = getActiveBars();
+  let bIdx = 0;
+  for (let i = 0; i < bars.length; i++) {
+    if (bars[i].t <= revTs) bIdx = i;
+    else break;
+  }
+  viewStart = Math.max(0, bIdx - Math.floor(viewCount * 0.65));
+  autoY = true;
+  draw();
+}
+
+function formatNum(v) {
+  return Number(v).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function updateSidebar() {
+  const bar5 = DATA.c5m[asOf5mIdx];
+  const st = getAsOfState();
+  asOfPill.textContent = `As-Of 5m: ${bar5.ts} IST`;
+  winHiBadge.textContent = `Win: ${st.win_hi}d`;
+  winLoBadge.textContent = `Win: ${st.win_lo}d`;
+
+  hiList.innerHTML = st.hi.length
+    ? st.hi.map((lv, i) => `
+        <div class="level-row hi">
+          <div class="level-price"><span>H${i + 1}</span><span>${formatNum(lv.price)}</span></div>
+          <div class="level-sub">30m: ${lv.ts30} · 2h: ${lv.ts2h}</div>
+          <div class="level-sub">Confirmed: ${lv.tsconf} (${lv.win}d)</div>
+        </div>`).join("")
+    : `<div class="hint">No confirmed Highest levels yet at this timestamp.</div>`;
+
+  loList.innerHTML = st.lo.length
+    ? st.lo.map((lv, i) => `
+        <div class="level-row lo">
+          <div class="level-price"><span>L${i + 1}</span><span>${formatNum(lv.price)}</span></div>
+          <div class="level-sub">30m: ${lv.ts30} · 2h: ${lv.ts2h}</div>
+          <div class="level-sub">Confirmed: ${lv.tsconf} (${lv.win}d)</div>
+        </div>`).join("")
+    : `<div class="hint">No confirmed Lowest levels yet at this timestamp.</div>`;
+
+  const allSigs = DATA.ttfSignals || [];
+  const barDay = bar5.ts.slice(0, 10);
+  const visibleSigs = allSigs.filter((s) => s.tRev <= bar5.t);
+  const daySigs = visibleSigs.filter((s) => s.tsRev.slice(0, 10) === barDay);
+  let activeSig = daySigs.find((s) => s.tRev === selectedSigRevTs) || null;
+  if (!activeSig && daySigs.length > 0) {
+    activeSig = daySigs[daySigs.length - 1];
+  }
+  if (allSigs.length > 0) {
+    ttfCard.style.display = "block";
+    ttfCountBadge.textContent = `${visibleSigs.length}/${allSigs.length}`;
+    noTtfBanner.style.display = activeSig ? "none" : "block";
+    const statusHeader = activeSig
+      ? ""
+      : `<div style="background:rgba(239,83,80,0.16);border:1px solid #ef5350;color:#ff8a80;padding:6px 8px;border-radius:4px;margin-bottom:8px;font-weight:600;">No valid TTF scenario on ${barDay} up to ${bar5.ts.slice(11)}</div>`;
+    ttfList.innerHTML = statusHeader + (visibleSigs.length
+      ? visibleSigs.slice().reverse().map((s) => {
+          const scLabel = s.scenario.replace("scenario_", "Scenario ");
+          const dir = s.kind === "highest" ? "SHORT" : "LONG";
+          const tgtTxt = s.tgtPrice !== null ? `${formatNum(s.tgtPrice)} (${s.tsTgt})` : "None";
+          const isSel = activeSig && activeSig.tRev === s.tRev && activeSig.levelPrice === s.levelPrice;
+          const bgStyle = isSel ? "background:rgba(245,197,66,0.14);" : "";
+          return `
+            <div class="level-row" onclick="jumpToSignal(${s.tRev})" style="border-left-color:#f5c542;cursor:pointer;${bgStyle}" title="Click to inspect this signal & its 1 target line">
+              <div class="level-price"><span>${scLabel} · ${dir}</span><span>@${formatNum(s.levelPrice)}</span></div>
+              <div class="level-sub">Break: ${s.tsTouch} · Rev: ${s.tsRev}</div>
+              <div class="level-sub" style="color:#f5c542;">Target: ${tgtTxt}</div>
+            </div>`;
+        }).join("")
+      : `<div class="hint">No reversal signals triggered up to this candle.</div>`);
+  } else {
+    noTtfBanner.style.display = "none";
+  }
+}
+
+function resizeCanvas() {
+  const rect = canvas.parentElement.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.max(1, Math.floor(rect.width * dpr));
+  canvas.height = Math.max(1, Math.floor(rect.height * dpr));
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  draw();
+}
+
+function draw() {
+  const rect = canvas.parentElement.getBoundingClientRect();
+  const W = rect.width;
+  const H = rect.height;
+  const plotW = Math.max(10, W - PAD.left - PAD.right);
+  const plotH = Math.max(10, H - PAD.top - PAD.bottom);
+
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = "#131722";
+  ctx.fillRect(0, 0, W, H);
+
+  const bars = getActiveBars();
+  if (!bars.length) return;
+
+  const startIdx = Math.max(0, Math.floor(viewStart));
+  const endIdx = Math.min(bars.length - 1, Math.ceil(viewStart + viewCount));
+  const visible = bars.slice(startIdx, endIdx + 1);
+  if (!visible.length) return;
+
+  const st = getAsOfState();
+  const asOfTs = DATA.c5m[asOf5mIdx].t;
+
+  let minP = Infinity;
+  let maxP = -Infinity;
+  for (const b of visible) {
+    if (b.l < minP) minP = b.l;
+    if (b.h > maxP) maxP = b.h;
+  }
+  for (const lv of st.hi) {
+    if (lv.price < minP) minP = lv.price;
+    if (lv.price > maxP) maxP = lv.price;
+  }
+  for (const lv of st.lo) {
+    if (lv.price < minP) minP = lv.price;
+    if (lv.price > maxP) maxP = lv.price;
+  }
+  if (!isFinite(minP) || !isFinite(maxP)) return;
+  const span = Math.max(1e-6, maxP - minP);
+  minP -= span * 0.06;
+  maxP += span * 0.06;
+  lastAutoMin = minP;
+  lastAutoMax = maxP;
+  if (!autoY) {
+    minP = yMinManual;
+    maxP = yMaxManual;
+  }
+
+  const barStep = plotW / Math.max(1, viewCount);
+  const xForIdx = (i) => PAD.left + (i - viewStart + 0.5) * barStep;
+  const yForPrice = (p) => PAD.top + ((maxP - p) / (maxP - minP)) * plotH;
+
+  // Grid & Y-axis labels
+  ctx.strokeStyle = "#1e222d";
+  ctx.lineWidth = 1;
+  ctx.fillStyle = "#787b86";
+  ctx.font = "11px -apple-system, sans-serif";
+  const gridRows = 7;
+  for (let r = 0; r <= gridRows; r++) {
+    const p = minP + ((maxP - minP) * r) / gridRows;
+    const y = yForPrice(p);
+    ctx.beginPath();
+    ctx.moveTo(PAD.left, y);
+    ctx.lineTo(PAD.left + plotW, y);
+    ctx.stroke();
+    ctx.fillText(p.toFixed(2), PAD.left + plotW + 6, y + 4);
+  }
+
+  // Vertical time grid & X-axis labels
+  const labelStride = Math.max(1, Math.floor(visible.length / 8));
+  for (let k = 0; k < visible.length; k += labelStride) {
+    const idx = startIdx + k;
+    const x = xForIdx(idx);
+    ctx.strokeStyle = "#1e222d";
+    ctx.beginPath();
+    ctx.moveTo(x, PAD.top);
+    ctx.lineTo(x, PAD.top + plotH);
+    ctx.stroke();
+    ctx.fillStyle = "#787b86";
+    ctx.fillText(visible[k].ts.slice(5), Math.max(PAD.left, x - 34), H - 10);
+  }
+
+  // Dim region strictly AFTER asOfTs when replaying historical bars
+  let asOfBarIdx = -1;
+  for (let i = 0; i < bars.length; i++) {
+    if (bars[i].t <= asOfTs) asOfBarIdx = i;
+    else break;
+  }
+  if (asOfBarIdx < bars.length - 1) {
+    const dimX = Math.max(PAD.left, xForIdx(asOfBarIdx) + barStep * 0.5);
+    if (dimX < PAD.left + plotW) {
+      ctx.fillStyle = "rgba(10, 12, 18, 0.55)";
+      ctx.fillRect(dimX, PAD.top, PAD.left + plotW - dimX, plotH);
+      ctx.strokeStyle = "#2962ff";
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(dimX, PAD.top);
+      ctx.lineTo(dimX, PAD.top + plotH);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+  }
+
+  // Draw candles
+  const bodyW = Math.max(1, Math.min(14, barStep * 0.7));
+  for (let idx = startIdx; idx <= endIdx; idx++) {
+    const b = bars[idx];
+    const x = xForIdx(idx);
+    const isUp = b.c >= b.o;
+    const color = isUp ? "#26a69a" : "#ef5350";
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.lineWidth = 1;
+
+    // Wick
+    ctx.beginPath();
+    ctx.moveTo(x, yForPrice(b.h));
+    ctx.lineTo(x, yForPrice(b.l));
+    ctx.stroke();
+
+    // Body
+    const yOpen = yForPrice(b.o);
+    const yClose = yForPrice(b.c);
+    const yTop = Math.min(yOpen, yClose);
+    const bh = Math.max(1, Math.abs(yClose - yOpen));
+    ctx.fillRect(x - bodyW / 2, yTop, bodyW, bh);
+  }
+
+  // Helper to locate bar index for a pivot timestamp
+  function findPivotX(targetTs) {
+    let lo = 0, hi = bars.length - 1, best = 0;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (bars[mid].t <= targetTs) {
+        best = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    return xForIdx(best);
+  }
+
+  const rayEndX = Math.min(PAD.left + plotW, xForIdx(Math.max(0, asOfBarIdx)) + barStep * 0.5);
+
+  function drawLevels(levels, color, prefix) {
+    levels.forEach((lv, i) => {
+      const y = yForPrice(lv.price);
+      const pivotT = currentTF === "c2h" ? lv.t2h : lv.t30;
+      const rawStartX = findPivotX(pivotT);
+      const x1 = Math.max(PAD.left, Math.min(rayEndX, rawStartX));
+      const x2 = rayEndX;
+
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([6, 4]);
+      ctx.beginPath();
+      ctx.moveTo(x1, y);
+      ctx.lineTo(x2, y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Pivot dot if inside visible viewport
+      if (rawStartX >= PAD.left && rawStartX <= PAD.left + plotW) {
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.arc(rawStartX, y, 4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Price tag on right Y-axis
+      ctx.fillStyle = color;
+      ctx.fillRect(PAD.left + plotW + 2, y - 9, PAD.right - 4, 18);
+      ctx.fillStyle = "#ffffff";
+      ctx.font = "bold 11px -apple-system, sans-serif";
+      ctx.fillText(`${prefix}${i + 1} ${lv.price.toFixed(1)}`, PAD.left + plotW + 5, y + 4);
+    });
+  }
+
+  drawLevels(st.hi, "#f23645", "H");
+  drawLevels(st.lo, "#089981", "L");
+
+  if (tfLinesChk.checked) {
+    const tfLv = computeTimeframeLevels(bars, asOfTs, DATA.config.target_count || 3);
+    const tfTag = currentTF.slice(1);
+    const drawTfSub = (arr, color, prefix) => {
+      arr.forEach((lv, i) => {
+        const y = yForPrice(lv.price);
+        const x1 = Math.max(PAD.left, Math.min(rayEndX, findPivotX(lv.tPivot)));
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.1;
+        ctx.setLineDash([2, 3]);
+        ctx.beginPath();
+        ctx.moveTo(x1, y);
+        ctx.lineTo(rayEndX, y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = color;
+        ctx.font = "10px -apple-system, sans-serif";
+        ctx.fillText(`${tfTag}-${prefix}${i + 1} ${lv.price.toFixed(1)}`, x1 + 4, y - 4);
+      });
+    };
+    drawTfSub(tfLv.hi, "rgba(255, 138, 128, 0.85)", "H");
+    drawTfSub(tfLv.lo, "rgba(105, 240, 174, 0.85)", "L");
+  }
+
+  // Draw TTF Reversal markers (all visible up to asOfTs) and ONLY 1 Target line if valid on asOf day
+  const asOfDay = DATA.c5m[asOf5mIdx].ts.slice(0, 10);
+  const visSigs = (DATA.ttfSignals || []).filter((s) => s.tRev <= asOfTs);
+  const daySigs = visSigs.filter((s) => s.tsRev.slice(0, 10) === asOfDay);
+  let targetSig = daySigs.find((s) => s.tRev === selectedSigRevTs) || null;
+  if (!targetSig && daySigs.length > 0) {
+    targetSig = daySigs[daySigs.length - 1];
+  }
+  for (const s of visSigs) {
+    const scShort = s.scenario.replace("scenario_", "S");
+    const touchX = findPivotX(s.tTouch);
+    const revX = findPivotX(s.tRev);
+    const revBarIdx = bars.findIndex((b) => b.t >= s.tRev);
+    const markerY = revBarIdx >= 0
+      ? (yForPrice(bars[revBarIdx].h) - 14)
+      : yForPrice(s.levelPrice);
+
+    // Touch dot (blue)
+    if (touchX >= PAD.left && touchX <= PAD.left + plotW) {
+      ctx.fillStyle = "#4ea1ff";
+      ctx.beginPath();
+      ctx.arc(touchX, yForPrice(s.levelPrice), 5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Reversal badge (S1 / S2 / S3)
+    if (revX >= PAD.left && revX <= PAD.left + plotW) {
+      const isSelected = targetSig && targetSig.tRev === s.tRev && targetSig.levelPrice === s.levelPrice;
+      ctx.fillStyle = isSelected ? "#f5c542" : "#2962ff";
+      ctx.fillRect(revX - 13, markerY - 11, 26, 16);
+      ctx.fillStyle = isSelected ? "#131722" : "#ffffff";
+      ctx.font = "bold 10px -apple-system, sans-serif";
+      ctx.fillText(scShort, revX - 7, markerY + 1);
+    }
+  }
+
+  // Draw Step 3 Target line (yellow dashed) ONLY for the single selected/active signal
+  if (targetSig && targetSig.tgtPrice !== null && targetSig.tTgt !== null) {
+    const ty = yForPrice(targetSig.tgtPrice);
+    const tx1 = Math.max(PAD.left, Math.min(rayEndX, findPivotX(targetSig.tTgt)));
+    ctx.strokeStyle = "#f5c542";
+    ctx.lineWidth = 1.8;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.moveTo(tx1, ty);
+    ctx.lineTo(rayEndX, ty);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    const rawTgtX = findPivotX(targetSig.tTgt);
+    if (rawTgtX >= PAD.left && rawTgtX <= PAD.left + plotW) {
+      ctx.fillStyle = "#f5c542";
+      ctx.beginPath();
+      ctx.arc(rawTgtX, ty, 4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = "#f5c542";
+    ctx.fillRect(PAD.left + plotW + 2, ty - 9, PAD.right - 4, 18);
+    ctx.fillStyle = "#131722";
+    ctx.font = "bold 11px -apple-system, sans-serif";
+    ctx.fillText(`TGT ${targetSig.tgtPrice.toFixed(1)}`, PAD.left + plotW + 4, ty + 4);
+  }
+
+  // Draw Entry & SL lines when opened via Trade Ledger deep-link (?ts=...&entry=...&sl=...)
+  if (_deepEntry !== null && !isNaN(_deepEntry) && targetSig && targetSig.tRev === _deepTs) {
+    const drawOrderLine = (price, color, label) => {
+      const oy = yForPrice(price);
+      const ox1 = Math.max(PAD.left, Math.min(rayEndX, findPivotX(targetSig.tRev)));
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(ox1, oy);
+      ctx.lineTo(rayEndX, oy);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = color;
+      ctx.fillRect(PAD.left + plotW + 2, oy - 9, PAD.right - 4, 18);
+      ctx.fillStyle = "#131722";
+      ctx.font = "bold 11px -apple-system, sans-serif";
+      ctx.fillText(`${label} ${price.toFixed(1)}`, PAD.left + plotW + 4, oy + 4);
+    };
+    drawOrderLine(_deepEntry, "#4ea1ff", "ENT");
+    if (_deepSl !== null && !isNaN(_deepSl)) {
+      drawOrderLine(_deepSl, "#ff9800", "SL");
+    }
+
+    const drawTradeBadge = (ts, price, bg, fg, label, stackLevel) => {
+      if (!ts || ts > asOfTs) return;
+      const bx = findPivotX(ts);
+      if (bx < PAD.left || bx > PAD.left + plotW) return;
+      const bIdx = bars.findIndex((b) => b.t >= ts);
+      const yOffset = 14 + stackLevel * 18;
+      const by = bIdx >= 0
+        ? (yForPrice(bars[bIdx].h) - yOffset)
+        : (yForPrice(price) - yOffset);
+      const w = Math.max(20, label.length * 8 + 10);
+      ctx.fillStyle = bg;
+      ctx.fillRect(bx - w / 2, by - 11, w, 16);
+      ctx.fillStyle = fg;
+      ctx.font = "bold 10px -apple-system, sans-serif";
+      ctx.fillText(label, bx - w / 2 + 5, by + 1);
+    };
+
+    if (_deepInTs !== null && !isNaN(_deepInTs)) {
+      const eStack = (_deepInTs === targetSig.tRev) ? 1 : 0;
+      drawTradeBadge(_deepInTs, _deepEntry, "#4ea1ff", "#131722", "E", eStack);
+    }
+    if (_deepOutTs !== null && !isNaN(_deepOutTs) && _deepOut) {
+      let outStack = 0;
+      if (_deepOutTs === targetSig.tRev) outStack += 1;
+      if (_deepInTs !== null && _deepOutTs === _deepInTs) outStack += 1;
+      if (_deepOut === "WIN" && targetSig.tgtPrice !== null) {
+        drawTradeBadge(_deepOutTs, targetSig.tgtPrice, "#f5c542", "#131722", "T", outStack);
+      } else if (_deepOut === "LOSS" && _deepSl !== null && !isNaN(_deepSl)) {
+        drawTradeBadge(_deepOutTs, _deepSl, "#ff9800", "#131722", "SL", outStack);
+      } else if (_deepOut === "EOD_EXIT") {
+        drawTradeBadge(_deepOutTs, _deepEntry, "#787b86", "#ffffff", "EOD", outStack);
+      }
+    }
+  }
+
+  // Crosshair + OHLC HUD
+  if (
+    hoverCanvasX !== null &&
+    hoverCanvasY !== null &&
+    hoverCanvasX >= PAD.left &&
+    hoverCanvasX <= PAD.left + plotW &&
+    hoverCanvasY >= PAD.top &&
+    hoverCanvasY <= PAD.top + plotH
+  ) {
+    const hoverIdx = Math.max(0, Math.min(bars.length - 1, Math.round((hoverCanvasX - PAD.left) / barStep + viewStart - 0.5)));
+    const hb = bars[hoverIdx];
+    const hx = xForIdx(hoverIdx);
+
+    ctx.strokeStyle = "rgba(180, 186, 200, 0.4)";
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    ctx.moveTo(hx, PAD.top);
+    ctx.lineTo(hx, PAD.top + plotH);
+    ctx.moveTo(PAD.left, hoverCanvasY);
+    ctx.lineTo(PAD.left + plotW, hoverCanvasY);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    const hoverPrice = maxP - ((hoverCanvasY - PAD.top) / plotH) * (maxP - minP);
+    ctx.fillStyle = "#363a45";
+    ctx.fillRect(PAD.left + plotW + 2, hoverCanvasY - 9, PAD.right - 4, 18);
+    ctx.fillStyle = "#ffffff";
+    ctx.font = "11px -apple-system, sans-serif";
+    ctx.fillText(hoverPrice.toFixed(2), PAD.left + plotW + 6, hoverCanvasY + 4);
+
+    const chg = hb.c - hb.o;
+    const chgColor = chg >= 0 ? "#26a69a" : "#ef5350";
+    hud.innerHTML = `
+      <div><strong>${hb.ts} IST</strong> (${currentTF.slice(1)})</div>
+      <div>O: <span style="color:${chgColor}">${hb.o.toFixed(2)}</span>
+           H: <span style="color:${chgColor}">${hb.h.toFixed(2)}</span>
+           L: <span style="color:${chgColor}">${hb.l.toFixed(2)}</span>
+           C: <span style="color:${chgColor}">${hb.c.toFixed(2)}</span>
+           V: ${Math.round(hb.v)}</div>`;
+  }
+}
+
+// Mouse / Wheel / Keyboard interactions
+canvas.addEventListener("mousedown", (e) => {
+  const rect = canvas.getBoundingClientRect();
+  const cx = e.clientX - rect.left;
+  const plotW = Math.max(10, rect.width - PAD.left - PAD.right);
+  dragMoved = false;
+  dragStartX = e.clientX;
+  dragStartY = e.clientY;
+  if (autoY) {
+    yMinManual = lastAutoMin;
+    yMaxManual = lastAutoMax;
+  }
+  dragStartYMin = yMinManual;
+  dragStartYMax = yMaxManual;
+  if (cx > PAD.left + plotW) {
+    isYDragging = true;
+    autoY = false;
+  } else {
+    isDragging = true;
+    dragStartViewStart = viewStart;
+  }
+});
+
+window.addEventListener("mousemove", (e) => {
+  const rect = canvas.getBoundingClientRect();
+  hoverCanvasX = e.clientX - rect.left;
+  hoverCanvasY = e.clientY - rect.top;
+  const plotW = Math.max(10, rect.width - PAD.left - PAD.right);
+  const plotH = Math.max(10, rect.height - PAD.top - PAD.bottom);
+  canvas.style.cursor = (hoverCanvasX > PAD.left + plotW) ? "ns-resize" : "crosshair";
+
+  if (isYDragging) {
+    const dy = e.clientY - dragStartY;
+    if (Math.abs(dy) > 2) dragMoved = true;
+    const mid = (dragStartYMin + dragStartYMax) / 2;
+    const half = Math.max(1e-4, (dragStartYMax - dragStartYMin) / 2);
+    const scale = Math.exp(dy * 0.008);
+    yMinManual = mid - half * scale;
+    yMaxManual = mid + half * scale;
+    draw();
+    return;
+  }
+
+  if (isDragging) {
+    const dx = e.clientX - dragStartX;
+    const dy = e.clientY - dragStartY;
+    if (Math.abs(dx) > 3 || Math.abs(dy) > 3) dragMoved = true;
+    const barStep = plotW / Math.max(1, viewCount);
+    const bars = getActiveBars();
+    viewStart = Math.max(-5, Math.min(bars.length - 5, dragStartViewStart - dx / barStep));
+    if (!autoY) {
+      const pricePerPx = (dragStartYMax - dragStartYMin) / plotH;
+      yMinManual = dragStartYMin + dy * pricePerPx;
+      yMaxManual = dragStartYMax + dy * pricePerPx;
+    }
+  }
+  draw();
+});
+
+window.addEventListener("mouseup", (e) => {
+  if (isDragging && !dragMoved && clickAuditChk.checked) {
+    const rect = canvas.getBoundingClientRect();
+    const cx = e.clientX - rect.left;
+    const cy = e.clientY - rect.top;
+    const plotW = Math.max(10, rect.width - PAD.left - PAD.right);
+    if (cx >= PAD.left && cx <= PAD.left + plotW && cy >= PAD.top && cy <= rect.height - PAD.bottom) {
+      const bars = getActiveBars();
+      const barStep = plotW / Math.max(1, viewCount);
+      const clickedIdx = Math.max(0, Math.min(bars.length - 1, Math.round((cx - PAD.left) / barStep + viewStart - 0.5)));
+      const targetTs = currentTF === "c5m" ? bars[clickedIdx].t : (bars[clickedIdx].ct - 300);
+      // Find matching 5m bar index
+      let lo = 0, hi = DATA.c5m.length - 1, best = 0;
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        if (DATA.c5m[mid].t <= targetTs) {
+          best = mid;
+          lo = mid + 1;
+        } else {
+          hi = mid - 1;
+        }
+      }
+      setAsOf(best);
+    }
+  }
+  isDragging = false;
+  isYDragging = false;
+});
+
+canvas.addEventListener("dblclick", (e) => {
+  const rect = canvas.getBoundingClientRect();
+  const cx = e.clientX - rect.left;
+  const plotW = Math.max(10, rect.width - PAD.left - PAD.right);
+  if (cx > PAD.left + plotW) {
+    autoY = true;
+    draw();
+  }
+});
+
+canvas.addEventListener("mouseleave", () => {
+  hoverCanvasX = null;
+  hoverCanvasY = null;
+  draw();
+});
+
+canvas.addEventListener("wheel", (e) => {
+  e.preventDefault();
+  const rect = canvas.getBoundingClientRect();
+  const cx = e.clientX - rect.left;
+  const cy = e.clientY - rect.top;
+  const plotW = Math.max(10, rect.width - PAD.left - PAD.right);
+  const plotH = Math.max(10, rect.height - PAD.top - PAD.bottom);
+
+  // Vertical zoom when scrolling over Y-axis OR holding Shift/Alt
+  if (cx > PAD.left + plotW || e.shiftKey || e.altKey) {
+    if (autoY) {
+      yMinManual = lastAutoMin;
+      yMaxManual = lastAutoMax;
+      autoY = false;
+    }
+    const yRatio = Math.max(0, Math.min(1, (cy - PAD.top) / plotH));
+    const anchorP = yMaxManual - yRatio * (yMaxManual - yMinManual);
+    const factor = e.deltaY > 0 ? 1.15 : 0.87;
+    const newSpan = Math.max(1e-4, (yMaxManual - yMinManual) * factor);
+    yMaxManual = anchorP + yRatio * newSpan;
+    yMinManual = yMaxManual - newSpan;
+    draw();
+    return;
+  }
+
+  const mouseRatio = Math.max(0, Math.min(1, (cx - PAD.left) / plotW));
+  const bars = getActiveBars();
+  const anchorBar = viewStart + mouseRatio * viewCount;
+  const factor = e.deltaY > 0 ? 1.15 : 0.87;
+  const nextCount = Math.max(20, Math.min(bars.length + 20, viewCount * factor));
+  viewCount = nextCount;
+  viewStart = Math.max(-5, Math.min(bars.length - 5, anchorBar - mouseRatio * viewCount));
+  draw();
+}, { passive: false });
+
+document.querySelectorAll("[data-tf]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll("[data-tf]").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    currentTF = btn.dataset.tf;
+    fitView();
+  });
+});
+
+document.getElementById("fitBtn").addEventListener("click", fitView);
+document.getElementById("autoYBtn").addEventListener("click", () => { autoY = true; draw(); });
+document.getElementById("latestBtn").addEventListener("click", () => setAsOf(DATA.c5m.length - 1));
+tfLinesChk.addEventListener("change", draw);
+document.getElementById("prevBarBtn").addEventListener("click", () => setAsOf(asOf5mIdx - 1));
+document.getElementById("nextBarBtn").addEventListener("click", () => setAsOf(asOf5mIdx + 1));
+
+function stepTradingDay(delta) {
+  const curDay = DATA.c5m[asOf5mIdx].ts.slice(0, 10);
+  if (delta > 0) {
+    let targetIdx = -1;
+    let nextDay = null;
+    for (let i = asOf5mIdx + 1; i < DATA.c5m.length; i++) {
+      const d = DATA.c5m[i].ts.slice(0, 10);
+      if (d !== curDay) {
+        if (nextDay === null) nextDay = d;
+        if (d === nextDay) targetIdx = i;
+        else break;
+      }
+    }
+    if (targetIdx >= 0) {
+      setAsOf(targetIdx);
+      jumpToTimestampOnly(DATA.c5m[targetIdx].t);
+    }
+  } else {
+    let targetIdx = -1;
+    for (let i = asOf5mIdx - 1; i >= 0; i--) {
+      const d = DATA.c5m[i].ts.slice(0, 10);
+      if (d !== curDay) {
+        targetIdx = i;
+        break;
+      }
+    }
+    if (targetIdx >= 0) {
+      setAsOf(targetIdx);
+      jumpToTimestampOnly(DATA.c5m[targetIdx].t);
+    }
+  }
+}
+
+function jumpToTimestampOnly(targetTs) {
+  const bars = getActiveBars();
+  let bIdx = 0;
+  for (let i = 0; i < bars.length; i++) {
+    if (bars[i].t <= targetTs) bIdx = i;
+    else break;
+  }
+  viewStart = Math.max(0, bIdx - Math.floor(viewCount * 0.75));
+  autoY = true;
+  draw();
+}
+
+document.getElementById("prevDayBtn").addEventListener("click", () => stepTradingDay(-1));
+document.getElementById("nextDayBtn").addEventListener("click", () => stepTradingDay(1));
+
+const tradeNavRow = document.getElementById("tradeNavRow");
+if ((DATA.ttfSignals || []).length > 0) {
+  tradeNavRow.style.display = "flex";
+}
+function stepTrade(delta) {
+  const sigs = DATA.ttfSignals || [];
+  if (!sigs.length) return;
+  const refTs = selectedSigRevTs !== null ? selectedSigRevTs : DATA.c5m[asOf5mIdx].t;
+  let target = null;
+  if (delta < 0) {
+    for (let i = sigs.length - 1; i >= 0; i--) {
+      if (sigs[i].tRev < refTs) { target = sigs[i]; break; }
+    }
+    if (!target && selectedSigRevTs === null) target = sigs[sigs.length - 1];
+  } else {
+    for (let i = 0; i < sigs.length; i++) {
+      if (sigs[i].tRev > refTs) { target = sigs[i]; break; }
+    }
+    if (!target && selectedSigRevTs === null) target = sigs[0];
+  }
+  if (target) jumpToSignal(target.tRev);
+}
+document.getElementById("prevTradeBtn").addEventListener("click", () => stepTrade(-1));
+document.getElementById("nextTradeBtn").addEventListener("click", () => stepTrade(1));
+
+replaySlider.addEventListener("input", (e) => {
+  setAsOf(parseInt(e.target.value, 10));
+});
+
+playBtn.addEventListener("click", () => {
+  if (playTimer !== null) {
+    clearInterval(playTimer);
+    playTimer = null;
+    playBtn.textContent = "Play";
+    return;
+  }
+  playBtn.textContent = "Pause";
+  playTimer = setInterval(() => {
+    if (asOf5mIdx >= DATA.c5m.length - 1) {
+      clearInterval(playTimer);
+      playTimer = null;
+      playBtn.textContent = "Play";
+      return;
+    }
+    setAsOf(asOf5mIdx + 1);
+  }, 120);
+});
+
+window.addEventListener("keydown", (e) => {
+  if (e.key === "ArrowLeft") setAsOf(asOf5mIdx - 1);
+  else if (e.key === "ArrowRight") setAsOf(asOf5mIdx + 1);
+});
+
+window.addEventListener("resize", resizeCanvas);
+updateSidebar();
+fitView();
+resizeCanvas();
+if (_deepTs !== null && !isNaN(_deepTs)) {
+  jumpToSignal(_deepTs);
+  if (_deepOutTs !== null && !isNaN(_deepOutTs)) {
+    selectedSigRevTs = _deepTs;
+    let lo = 0, hi = DATA.c5m.length - 1, best = 0;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (DATA.c5m[mid].t <= _deepOutTs) { best = mid; lo = mid + 1; }
+      else { hi = mid - 1; }
+    }
+    setAsOf(best);
+  }
+}
+</script>
+</body>
+</html>
+"""

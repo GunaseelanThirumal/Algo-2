@@ -1,0 +1,19 @@
+# Raw market data & generated verification artifacts
+Data/
+charts/
+output/
+
+# Python caches & environments
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+venv/
+*.egg-info/
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
