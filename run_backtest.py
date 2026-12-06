@@ -417,11 +417,21 @@ def _write_ledger_html(
         vwap20_str = str(r.get("VWAP_20") or "").strip() or "-"
         vs_vwap_str = str(r.get("vs_VWAP_20") or "").strip() or "-"
         vs_vwap_color = "#26a69a" if vs_vwap_str == "ABOVE" else ("#ef5350" if vs_vwap_str == "BELOW" else "#787b86")
+        sl_px = float(r["SL_Price"])
+        tgt_px = float(r["Target_Price"])
+        sl_dist = abs(entry_px - sl_px)
+        sl_pct_val = (sl_dist / entry_px) if entry_px > 0 else 0.0
+        rr_val = (abs(tgt_px - entry_px) / sl_dist) if sl_dist > 0 else 0.0
+        rev_hm = str(r["Rev_Time"])[11:16]
         table_rows.append(
             f'<tr data-sym="{html.escape(sym)}" data-date="{html.escape(str(r["Date"]))}" '
             f'data-out="{out}" data-sc="{sc}" data-dir="{direction}" '
             f'data-amb="{is_amb}" data-r1="{is_r1}" data-r1tag="{r1_tag}" '
             f'data-entrypx="{entry_px:.4f}" data-pnlpts="{pnl_pts:.6f}" '
+            f'data-slpct="{sl_pct_val:.6f}" data-rr="{rr_val:.4f}" '
+            f'data-rvol="{rvol_str if rvol_str != "-" else "0"}" '
+            f'data-to20="{to_20d_str if to_20d_str != "-" else "0"}" '
+            f'data-revtime="{html.escape(rev_hm)}" '
             f'data-pnl="{pnl_pct:.6f}" data-inep="{in_ep}" data-outep="{out_ep}">'
             f'<td><a href="{href}" target="_blank">{html.escape(sym)} &rarr;</a></td>'
             f'<td>{html.escape(str(r["Date"]))}</td>'
@@ -516,6 +526,30 @@ def _write_ledger_html(
     <div class="kpi"><div class="kpi-lbl">Peak Concurrent</div><div class="kpi-val" id="kpiPeak">{peak_concurrent}</div><div class="kpi-sub" id="kpiPeakSub"></div></div>
     <div class="kpi"><div class="kpi-lbl">Sum PnL %</div><div class="kpi-val" id="kpiPnl" style="color:{"#26a69a" if total_pnl_pct>=0 else "#ef5350"};">{total_pnl_pct:+.2f}%</div><div class="kpi-sub" id="kpiPnlSub"></div></div>
     <div class="kpi"><div class="kpi-lbl">Sum PnL (&#8377;)</div><div class="kpi-val" id="kpiPnlRs">&#8377;0</div><div class="kpi-sub" id="kpiPnlRsSub"></div></div>
+  </div>
+
+  <h2>Proposal Experiments: Noise Filters &amp; 1-Slot Non-Overlapping Execution</h2>
+  <div class="table-wrap r1-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Experiment</th>
+          <th>Trades (/day)</th>
+          <th>W : L : EOD</th>
+          <th>Win Rate</th>
+          <th>AMB</th>
+          <th>Net PnL (&#8377;)</th>
+          <th>Avg / Trade</th>
+          <th>PF</th>
+          <th>Max DD (&#8377; | % of Cap)</th>
+          <th>Jan</th>
+          <th>Feb</th>
+          <th>Mar</th>
+          <th>Action</th>
+        </tr>
+      </thead>
+      <tbody id="expTbody"></tbody>
+    </table>
   </div>
 
   <h2>Rule 1 Net Effect: Avoid High&rarr;High / Low&rarr;Low (<span id="r1ScopeLabel">All Trades</span>)</h2>
@@ -743,7 +777,9 @@ const cfClearAll = document.getElementById("cfClearAll");
 const cfList = document.getElementById("cfList");
 const cfApplyBtn = document.getElementById("cfApplyBtn");
 const cfCancelBtn = document.getElementById("cfCancelBtn");
+const expTbody = document.getElementById("expTbody");
 const r1OverallTbody = document.getElementById("r1OverallTbody");
+let activeExpId = "baseline";
 const r1SplitsTbody = document.getElementById("r1SplitsTbody");
 const r1ScopeLabel = document.getElementById("r1ScopeLabel");
 const tbody = document.getElementById("tbody");
@@ -980,28 +1016,162 @@ function openColFilterMenu(btn) {{
   else cfSearch.focus();
 }}
 
-function allocateSlots(rowsList, maxSlots) {{
+function allocateSlots(rowsList, maxSlots, rankKey = "", lockBufSec = 0) {{
   if (!maxSlots || maxSlots <= 0) return rowsList;
   const filled = [];
-  const unfilled = [];
   for (const tr of rowsList) {{
-    if (tr.dataset.out === "UNFILLED") unfilled.push(tr);
-    else filled.push(tr);
+    if (tr.dataset.out !== "UNFILLED") filled.push(tr);
   }}
-  filled.sort((a, b) => (parseInt(a.dataset.inep || "0", 10) - parseInt(b.dataset.inep || "0", 10)) || a.dataset.sym.localeCompare(b.dataset.sym));
+  filled.sort((a, b) => {{
+    const epDiff = parseInt(a.dataset.inep || "0", 10) - parseInt(b.dataset.inep || "0", 10);
+    if (epDiff !== 0) return epDiff;
+    if (rankKey === "rr") {{
+      const rrDiff = parseFloat(b.dataset.rr || "0") - parseFloat(a.dataset.rr || "0");
+      if (rrDiff !== 0) return rrDiff;
+    }} else if (rankKey === "rvol") {{
+      const rvDiff = parseFloat(b.dataset.rvol || "0") - parseFloat(a.dataset.rvol || "0");
+      if (rvDiff !== 0) return rvDiff;
+    }}
+    return a.dataset.sym.localeCompare(b.dataset.sym);
+  }});
   let openExits = [];
   const taken = [];
   for (const tr of filled) {{
     const tIn = parseInt(tr.dataset.inep || "0", 10);
     const tOut = parseInt(tr.dataset.outep || "0", 10);
     const qty = parseInt(tr.dataset.qty || "0", 10);
-    openExits = openExits.filter((ex) => ex > tIn);
+    openExits = openExits.filter((ex) => (ex + lockBufSec) > tIn);
     if (openExits.length >= maxSlots || qty <= 0) continue;
     openExits.push(tOut);
     taken.push(tr);
   }}
   return taken;
 }}
+
+const EXPERIMENTS = [
+  {{ id: "baseline", label: "1. Baseline (Unfiltered + Overlapping)", slots: 0, rank: "", buf: 0, varName: "none" }},
+  {{ id: "ctrl_rvol", label: "2a. Control: Unfiltered + 1-Slot (Rank RVol)", slots: 1, rank: "rvol", buf: 60, varName: "none" }},
+  {{ id: "ctrl_rr", label: "2b. Control: Unfiltered + 1-Slot (Rank RR)", slots: 1, rank: "rr", buf: 60, varName: "none" }},
+  {{ id: "exp1_rr", label: "3a. Exp 1: Var A (Moderate) + 1-Slot (Rank RR)", slots: 1, rank: "rr", buf: 60, varName: "A" }},
+  {{ id: "exp1_rvol", label: "3b. Exp 1: Var A (Moderate) + 1-Slot (Rank RVol)", slots: 1, rank: "rvol", buf: 60, varName: "A" }},
+  {{ id: "exp2_rr", label: "4a. Exp 2: Var B (Strict) + 1-Slot (Rank RR)", slots: 1, rank: "rr", buf: 60, varName: "B" }},
+  {{ id: "exp2_rvol", label: "4b. Exp 2: Var B (Strict) + 1-Slot (Rank RVol)", slots: 1, rank: "rvol", buf: 60, varName: "B" }},
+];
+
+function passExpFilter(tr, varName) {{
+  if (varName === "none") return true;
+  const slPct = parseFloat(tr.dataset.slpct || "0");
+  const rvol = parseFloat(tr.dataset.rvol || "0");
+  const to20 = parseFloat(tr.dataset.to20 || "0");
+  const revTime = tr.dataset.revtime || "";
+  const sc = tr.dataset.sc || "";
+  if (varName === "A") {{
+    return slPct >= 0.0022 && rvol >= 1.25 && to20 >= 40.0 && revTime >= "09:25" && sc !== "scenario_1";
+  }}
+  if (varName === "B") {{
+    return slPct >= 0.0025 && rvol >= 1.50 && to20 >= 50.0 && revTime >= "09:25" && sc !== "scenario_1" && tr.dataset.r1tag !== "L2L";
+  }}
+  return true;
+}}
+
+function calcExpMetrics(rowsList, notional) {{
+  const ordered = [...rowsList].sort((a, b) => (parseInt(a.dataset.outep || "0", 10) - parseInt(b.dataset.outep || "0", 10)) || (parseInt(a.dataset.inep || "0", 10) - parseInt(b.dataset.inep || "0", 10)));
+  const cap = Math.max(1000, parseFloat(capInput.value) || 100000);
+  let eq = cap, peak = cap, maxDdRs = 0;
+  let wins = 0, losses = 0, eods = 0, amb = 0, gwRs = 0, glRs = 0, netRs = 0;
+  const mRs = {{ "2026-01": 0, "2026-02": 0, "2026-03": 0 }};
+  for (const tr of ordered) {{
+    const out = tr.dataset.out;
+    if (out === "UNFILLED") continue;
+    const entryPx = parseFloat(tr.dataset.entrypx || "0");
+    const pnlPts = parseFloat(tr.dataset.pnlpts || "0");
+    const qty = entryPx > 0 ? Math.floor(notional / entryPx) : 0;
+    const rs = qty * pnlPts;
+    if (out === "WIN") wins++;
+    else if (out === "LOSS") losses++;
+    else if (out === "EOD_EXIT") eods++;
+    if (tr.dataset.amb === "1") amb++;
+    netRs += rs;
+    if (rs > 0) gwRs += rs;
+    else if (rs < 0) glRs += -rs;
+    const ym = tr.dataset.date.slice(0, 7);
+    if (ym in mRs) mRs[ym] += rs;
+    eq += rs;
+    if (eq > peak) peak = eq;
+    const dd = peak - eq;
+    if (dd > maxDdRs) maxDdRs = dd;
+  }}
+  const n = wins + losses + eods;
+  const wr = n > 0 ? (wins / n) * 100 : 0;
+  const avgRs = n > 0 ? netRs / n : 0;
+  const pf = glRs > 0 ? (gwRs / glRs).toFixed(2) : (gwRs > 0 ? "INF" : "0.00");
+  const ddPct = (maxDdRs / cap) * 100;
+  return {{ n, wins, losses, eods, wr, amb, netRs, avgRs, pf, maxDdRs, ddPct, mRs }};
+}}
+
+function renderProposalMatrix() {{
+  const filledOnly = allRows.filter((tr) => tr.dataset.out !== "UNFILLED");
+  const cap = Math.max(1000, parseFloat(capInput.value) || 100000);
+  const lev = Math.max(1, parseFloat(levInput.value) || 4.5);
+  const bp = cap * lev;
+  const htmlRows = [];
+  for (const exp of EXPERIMENTS) {{
+    const pre = filledOnly.filter((tr) => passExpFilter(tr, exp.varName));
+    const notional = exp.slots > 0 ? bp / exp.slots : bp;
+    // temporarily compute rs at this experiment's notional
+    const preSized = pre.map((tr) => {{
+      const entryPx = parseFloat(tr.dataset.entrypx || "0");
+      const pnlPts = parseFloat(tr.dataset.pnlpts || "0");
+      const qty = entryPx > 0 ? Math.floor(notional / entryPx) : 0;
+      const rs = qty * pnlPts;
+      return {{ tr, rs, qty }};
+    }});
+    // run slot allocation with exp.slots, exp.rank, exp.buf
+    const takenTrs = exp.slots > 0 ? allocateSlots(pre, exp.slots, exp.rank, exp.buf) : pre;
+    const m = calcExpMetrics(takenTrs, notional);
+    const isAct = activeExpId === exp.id;
+    const rowStyle = isAct ? ' style="background:#1a2639;font-weight:600;"' : "";
+    const btnStyle = isAct
+      ? 'background:#2962ff;color:#fff;border:1px solid #4ea1ff;'
+      : 'background:#262b38;color:#d1d4dc;border:1px solid #363a45;';
+    htmlRows.push(
+      `<tr${{rowStyle}}>` +
+      `<td>${{exp.label}}</td>` +
+      `<td>${{m.n}} (${{(m.n / 60).toFixed(2)}})</td>` +
+      `<td>${{m.wins}} : ${{m.losses}} : ${{m.eods}}</td>` +
+      `<td>${{m.wr.toFixed(1)}}%</td>` +
+      `<td>${{m.amb}}</td>` +
+      `<td style="color:${{m.netRs >= 0 ? "#26a69a" : "#ef5350"}};font-weight:700;">${{formatINR(m.netRs)}}</td>` +
+      `<td style="color:${{m.avgRs >= 0 ? "#26a69a" : "#ef5350"}};">${{formatINR(m.avgRs)}}</td>` +
+      `<td><b>${{m.pf}}</b></td>` +
+      `<td>&#8377;${{Math.round(m.maxDdRs).toLocaleString("en-IN")}} (${{m.ddPct.toFixed(1)}}%)</td>` +
+      `<td style="color:${{m.mRs["2026-01"] >= 0 ? "#26a69a" : "#ef5350"}};">${{formatINR(m.mRs["2026-01"])}}</td>` +
+      `<td style="color:${{m.mRs["2026-02"] >= 0 ? "#26a69a" : "#ef5350"}};">${{formatINR(m.mRs["2026-02"])}}</td>` +
+      `<td style="color:${{m.mRs["2026-03"] >= 0 ? "#26a69a" : "#ef5350"}};">${{formatINR(m.mRs["2026-03"])}}</td>` +
+      `<td><button type="button" onclick="selectExperiment('${{exp.id}}')" style="${{btnStyle}}border-radius:4px;padding:3px 9px;cursor:pointer;font-size:11px;">${{isAct ? "Active" : "Visualise"}}</button></td>` +
+      `</tr>`
+    );
+  }}
+  expTbody.innerHTML = htmlRows.join("");
+}}
+
+window.selectExperiment = function(expId) {{
+  activeExpId = expId;
+  const exp = EXPERIMENTS.find((e) => e.id === expId) || EXPERIMENTS[0];
+  ambToggle.checked = true;
+  r1Toggle.checked = false;
+  minPxToggle.checked = false;
+  slotsSelect.value = String(exp.slots);
+  search.value = "";
+  for (const btn of colFilterBtns) {{
+    const colIdx = parseInt(btn.dataset.col, 10);
+    colSelectedSets.set(colIdx, null);
+    colNumRules.set(colIdx, null);
+  }}
+  recomputeQuantities();
+  updateFilterBtnLabels();
+  applyFilter();
+}};
 
 function summarizeSlice(sliceRows) {{
   let wins = 0, losses = 0, eods = 0, unfilled = 0;
@@ -1222,9 +1392,11 @@ function applyFilter() {{
     }}
   }}
 
+  const expObj = EXPERIMENTS.find((e) => e.id === activeExpId) || EXPERIMENTS[0];
   const scopeRows = [];
   const postR1Rows = [];
   for (const tr of allRows) {{
+    const okExp = passExpFilter(tr, expObj.varName);
     const okAmb = includeAmb || tr.dataset.amb === "0";
     const okMinPx = !useMinPx || parseFloat(tr.dataset.entrypx || "0") >= minPx;
     const okSym = !q || tr.dataset.sym.includes(q);
@@ -1243,7 +1415,7 @@ function applyFilter() {{
         }}
       }}
     }}
-    if (!okAmb || !okMinPx || !okSym || !okCols) {{
+    if (!okExp || !okAmb || !okMinPx || !okSym || !okCols) {{
       tr.style.display = "none";
       continue;
     }}
@@ -1257,7 +1429,7 @@ function applyFilter() {{
     postR1Rows.push(tr);
   }}
 
-  const statsRows = maxSlots > 0 ? allocateSlots(postR1Rows, maxSlots) : postR1Rows;
+  const statsRows = maxSlots > 0 ? allocateSlots(postR1Rows, maxSlots, expObj.rank, expObj.buf) : postR1Rows;
   const takenSet = new Set(statsRows);
   for (const tr of postR1Rows) {{
     tr.style.display = takenSet.has(tr) ? "" : "none";
@@ -1265,6 +1437,7 @@ function applyFilter() {{
 
   recalcStats(statsRows);
   renderR1Summary(scopeRows, includeAmb);
+  renderProposalMatrix();
 
   if (avoidR1) {{
     const base = summarizeSlice(maxSlots > 0 ? allocateSlots(scopeRows, maxSlots) : scopeRows);
@@ -1389,6 +1562,7 @@ document.addEventListener("click", (ev) => {{
 }});
 
 resetFiltersBtn.addEventListener("click", () => {{
+  activeExpId = "baseline";
   search.value = "";
   for (const btn of colFilterBtns) {{
     const colIdx = parseInt(btn.dataset.col, 10);

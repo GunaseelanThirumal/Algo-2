@@ -1,0 +1,68 @@
+# Implemented Rules, Features & Test Results (`Algo-2`)
+
+**Dataset:** `output/trade_ledger_2026_Jan_Mar.csv` (`399` symbols, `60` trading days: `2026-01-01` to `2026-03-30`, warmup from `2025-12-01`)  
+**Execution Offsets:** `--entry-offset-pct 0.001` (`0.10%`), `--sl-offset-pct 0.001` (`0.10%`)  
+**Capital & Leverage Defaults:** `--capital 100000` (`₹1,00,000`), `--leverage 4.5` (`₹4,50,000` buying power), `--min-entry-price 100.0`, `--max-slots 0`
+
+---
+
+## 1. Implemented Strategy & Risk Rules (`run_backtest.py` & Ledger HTML)
+
+### 1.1 Noise Cutdown Rule 1 (`Avoid High→High / Low→Low`, `TD-1 → TD`)
+- **Logic:** `_tag_rule1_h2h_l2l()` flags any trade on `TD` whose symbol had a same-direction trade on `TD-1` (`SHORT→SHORT` = `H→H`, `LONG→LONG` = `L→L`).
+- **UI & Columns:** Dedicated `Rule 1` column (`H→H`, `L→L`, `-`), toggle switch (`Avoid High→High / Low→Low (Rule 1: 947)`), and live **Rule 1 Net Effect** tables (Overall above the ledger; Direction/Scenario/Month splits below).
+- **3-Month Impact:**
+  - **All Trades (incl. 634 ambiguity):** Eliminates `161 W : 557 L | 68 EOD | 161 Unf` (`-37.41%`), improving Sum PnL from `-42.87%` → **`-5.45%`** (**`+37.41%`**, PF `0.95 → 0.99`).
+  - **Clean Only (excl. ambiguity):** Eliminates `161 W : 409 L | 68 EOD | 161 Unf` (`+2.08%`), cutting `22.3%` of setups while keeping `98.2%` of Clean PnL (`+115.52%` → **`+113.44%`**, PF **`1.19 → 1.24`**).
+
+### 1.2 Minimum Stock Price Filter (`>= ₹100`, configurable `--min-entry-price`)
+- **Logic:** Excludes stocks with `Entry_Price < ₹100` (`228` setups, `191` filled).
+- **3-Month Impact:**
+  - **All Trades:** Eliminates `38 W : 136 L` (`-7.89%`), improving Sum PnL `-42.87%` → **`-34.97%`** (`-₹1,90,846` → **`-₹1,56,150`** unconstrained).
+  - **Clean Only:** Eliminates `38 W : 105 L` (`+1.15%`), Sum PnL **`+114.37%`** (PF `1.20`).
+
+### 1.3 Capital, Leverage & Concurrent Slot Sizing (`₹1,00,000 × 4.5x = ₹4,50,000`)
+- **Logic:** `Qty = floor((Capital × Leverage / Slots) / Entry_Price)`, `PnL (₹) = Qty × PnL_Pts`. When `Max Slots > 0`, chronological slot allocation (`Entry_Epoch`, `Exit_Epoch`) skips signals when all slots are occupied.
+- **3-Month Slot Results (Fixed `₹1L`, `4.5x`):**
+  - **All Trades + `>= ₹100` + Rule 1:** Unconstrained `-₹18,396` | 5-Slot `-₹13,036` (DD `26.9%`) | 10-Slot `-₹3,664` (DD `15.7%`) | 20-Slot `-₹945` (DD `7.5%`).
+  - **Clean Only + `>= ₹100` + Rule 1:** Unconstrained `+₹4,89,110` | 1-Slot `+₹77,128` (DD `40.3%`) | 5-Slot **`+₹55,506`** (DD `16.8%`) | 10-Slot **`+₹43,285`** (DD `8.8%`).
+
+---
+
+## 2. Implemented Causal Metrics & Ledger UI (`run_backtest.py`)
+
+- **Causal Pre-Trade Metrics (computed strictly up to `Rev_Time`, warmed up from `2025-12-01`):**
+  - `TO_20D_Cr` (`20D TO (Cr)`): Rolling 20-day average daily turnover in `₹ Cr` (`<= TD-1`).
+  - `RVol`: Reversal 5m bar volume divided by prior 10-day average 5m bar volume (`<= TD-1`).
+  - `EMA_9`, `EMA_20`: 9- and 20-period 5m EMAs at `Rev_Time`.
+  - `VWAP_20`, `vs_VWAP_20`: 20-bar rolling 5m VWAP (`Σ(TP × Vol) / Σ(Vol)`) + `ABOVE` / `BELOW` flag.
+  - `Ambiguity` column (`AMB` / `-`) separated from `Outcome`.
+- **Interactive Ledger HTML Features (`output/trade_ledger_2026_Jan_Mar.html`):**
+  - **20-column Trade Ledger** with non-reactive **Apply / Cancel** filter popovers:
+    - Multi-select **checkbox filters** (with search, `Select All`, `Clear`) for text/category columns.
+    - Standard **Excel / AG-Grid math logical filter** (`=`, `!=`, `>`, `>=`, `<`, `<=`, `Between`, `Not between`, `Is blank`, `Is not blank`, plus `AND`/`OR` 2nd condition) for all numeric columns.
+  - **KPIs** (`Sum PnL %` and `Sum PnL (₹)` with ROI %), **Proposal Experiments Visualiser**, **Rule 1 Overall Net Effect** (above ledger), **Rule 1 Splits** (below ledger), and **Daily Breakdown** (bottom, with `Day PnL %` & `Day PnL (₹)`).
+  - **One-Click `Download CSV`** (`filtered_trade_ledger.csv`) and `--html-only` CLI flag.
+
+---
+
+## 3. Tested Research & Proposal Experiments (`Proposal_Feed` — Awaiting Core Approval)
+
+### 3.1 Rule 2 & Volume / Time-of-Day Diagnostics
+- **Rule 2 (`TD-1` & `TD-2` High + Low breaks):** Strict (`2` setups, `0` filled) and 2-Day Union (`311` setups, PF `0.84`, `-9.43%`) did not improve quality.
+- **Key Causal Drivers:** `09:15–10:00` accounted for `-38.35%` PnL (`16.3%` WR); `< ₹25 Cr` turnover lost `-37.82%`; `< 1x` RVol lost `-61.76%` while `>= 2x` / `>= 5x` RVol were profitable (`+10.53%` / `+26.11%`).
+
+### 3.2 `Proposal_Feed` Experimental Matrix (Visualisable in HTML via `Visualise` Buttons)
+- **Variant A (Moderate):** `SL_Pct >= 0.22%`, `RVol >= 1.25`, `TO_20D_Cr >= 40.0`, `Rev_Time >= 09:25`, exclude `S1`.
+- **Variant B (Strict):** `SL_Pct >= 0.25%`, `RVol >= 1.50`, `TO_20D_Cr >= 50.0`, `Rev_Time >= 09:25`, exclude `S1` & `Rule_1 == L→L`.
+- **Single-Threaded Lock:** 1 active position at a time (`Out_Time + 1 min` cooldown), simultaneous ties broken by **Rank 1 (`RR` or `RVol`)**.
+
+| Experiment | Trades (/day) | W : L : EOD | Win Rate | AMB | Net PnL (₹) | Avg/Trade | PF | Max DD (₹ \| % of 1L) | Jan (₹) | Feb (₹) | Mar (₹) |
+|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **1. Baseline (Unfiltered + Overlapping)** | 3,547 (59.12) | 788 : 2,432 : 327 | 22.2% | 634 | -₹1,90,846 | -₹54 | 0.95 | ₹2,81,058 (281.1%) | -₹1,39,755 | -₹60,939 | +₹9,848 |
+| **2a. Control (Unfiltered + 1-Slot, Rank `RVol`)** | 364 (6.07) | 73 : 252 : 39 | 20.1% | 56 | -₹13,400 | -₹37 | 0.97 | ₹54,247 (54.2%) | -₹30,483 | +₹28,419 | -₹11,336 |
+| **2b. Control (Unfiltered + 1-Slot, Rank `RR`)** | 413 (6.88) | 72 : 305 : 36 | 17.4% | 85 | -₹11,349 | -₹27 | 0.97 | ₹47,991 (48.0%) | +₹10,303 | -₹26,087 | +₹4,435 |
+| **3a. Exp 1 (Var A) + 1-Slot (Rank `RR`)** | **171 (2.85)** | 43 : 96 : 32 | **25.1%** | 22 | **+₹1,55,286** | **+₹908** | **1.80** | **₹25,520 (25.5%)** | +₹4,161 | +₹78,592 | +₹72,533 |
+| **3b. Exp 1 (Var A) + 1-Slot (Rank `RVol`)** | 172 (2.87) | 43 : 98 : 31 | 25.0% | 18 | +₹1,21,098 | +₹704 | 1.58 | ₹35,374 (35.4%) | -₹2,467 | +₹57,356 | +₹66,208 |
+| **4a. Exp 2 (Var B) + 1-Slot (Rank `RR`)** | **128 (2.13)** | 29 : 70 : 29 | 22.7% | **17** | **+₹1,49,530** | **+₹1,168** | **2.01** | **₹22,595 (22.6%)** | **+₹15,128** | **+₹84,332** | +₹50,070 |
+| **4b. Exp 2 (Var B) + 1-Slot (Rank `RVol`)** | 128 (2.13) | 30 : 72 : 26 | 23.4% | 13 | +₹1,18,584 | +₹926 | 1.73 | ₹30,829 (30.8%) | +₹4,560 | +₹64,368 | +₹49,656 |
