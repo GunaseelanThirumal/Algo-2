@@ -85,3 +85,38 @@
 - **Plain-Language Experiment Descriptions:** Rewrote `#expDescBox` experiment descriptions in `run_backtest.py` to state positive inclusion criteria (`RVol >= 1.50x`, `Turnover >= ₹50 Cr`, etc.) and explain `L→L` repeats clearly.
 - **Chart Viewer `Focus Trade Candle` Switch (`visualizer/chart_builder.py`):** Added a toggle switch (`#focusTradeChk`, "Focus Trade Candle (till Trade End)") above the `← -1 Day` / `+1 Day →` buttons. When ON, it zooms tightly onto the trade's reversal candle (`45` 5m bars) and enables candles through the end of the trade (`_deepOutTs` or day end); when OFF, it preserves standard chart zoom and replay behavior. Regenerated all `399` charts in `charts/ttf_2026_Jan_Mar/`.
 - **Collapsible Column Visibility (`Columns ▾`) on All 5 Tables:** Added a compact `Columns ▾` button in every table header (`expTable`, `r1OverallTable`, `ledgerTable`, `r1SplitsTable`, `dailyTable`) opening a floating checkbox popover (`#colVisMenu`) backed by dynamic CSS `nth-child` rules (`#colVisStyles`).
+
+---
+
+## 5. 10+ Year Simulation (`2016–2026`, `752` Symbols, Monthly `₹1L` Reset + Daily Compounding + Zerodha Friction + 30% FY Tax)
+
+Implemented in `run_10y_simulation.py` (`--eod-time 15:10`, `350,231` filled trades saved to `output/trade_ledger_10y_2016_2026.csv`, `errors=3` symbols with empty/insufficient data).
+- **Compounding & Reset:** Equity compounds daily within each calendar month and resets to `₹1,00,000` (`4.5x` leverage) at the start of every month.
+- **Zerodha MIS Friction:** Exact round-trip brokerage (`min(₹20, 0.03%)`), exchange (`0.00297%`), SEBI (`0.0001%`), GST (`18%`), stamp duty (`0.003%` BUY), and STT (`0.025%` SELL) deducted after every trade.
+- **FY Tax:** `30%` deducted on positive Financial Year (Apr–Mar) net pre-tax profit.
+
+### 5.1 10+ Year Overall Summary
+
+| Variant | Trades | W : L : EOD | WR | AMB | Gross PnL (₹) | Zerodha Friction (₹) | Pre-Tax PnL (₹) | 30% FY Tax (₹) | Net Post-Tax (₹) |
+|---|---:|---|---:|---:|---:|---:|---:|---:|---:|
+| **Control (Unfiltered + 1-Slot, Rank `RR`)** | 16,432 | 2,306 : 11,828 : 2,298 | 14.0% | 4,816 | +₹35,60,358 | ₹33,90,930 | +₹1,69,428 | ₹3,03,987 | **-₹1,34,559** |
+| **Exp 1: Var A (Moderate) + 1-Slot (Rank `RR`)** | 8,674 | 1,508 : 5,439 : 1,727 | 17.4% | 1,189 | +₹14,36,917 | ₹17,57,862 | -₹3,20,945 | ₹1,43,847 | **-₹4,64,792** |
+| **Exp 2: Var B (Strict) + 1-Slot (Rank `RR`)** | 7,062 | 1,204 : 4,342 : 1,516 | 17.0% | 908 | +₹14,34,942 | ₹14,42,974 | -₹8,032 | ₹2,22,824 | **-₹2,30,856** |
+| **Exp 2: Var B (Strict) + 1-Slot (Rank `RVol`)** | **6,933** | **1,286 : 4,158 : 1,489** | **18.5%** | **813** | **+₹18,20,512** | ₹14,41,560 | **+₹3,78,953** | ₹2,60,167 | **+₹1,18,786** |
+
+### 5.2 Financial Year (FY) Summary — `Exp 2: Var B (Strict) + 1-Slot (Rank RVol)` (Best 10Y Variant)
+
+| Financial Year | Trades | Win Rate | Gross PnL (₹) | Zerodha Friction (₹) | Pre-Tax PnL (₹) | 30% Tax (₹) | Post-Tax PnL (₹) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| **FY 2015-16** *(Jan–Mar 2016)* | 58 | 20.7% | +₹14,604 | ₹11,628 | +₹2,976 | ₹893 | **+₹2,083** |
+| **FY 2016-17** | 344 | 17.7% | +₹56,763 | ₹70,193 | -₹13,430 | ₹0 | **-₹13,430** |
+| **FY 2017-18** | 459 | 16.8% | +₹2,04,814 | ₹98,382 | +₹1,06,432 | ₹31,930 | **+₹74,502** |
+| **FY 2018-19** | 562 | 23.1% | +₹4,17,001 | ₹1,25,667 | +₹2,91,334 | ₹87,400 | **+₹2,03,933** |
+| **FY 2019-20** | 583 | 22.0% | +₹4,36,067 | ₹1,32,599 | +₹3,03,469 | ₹91,041 | **+₹2,12,428** |
+| **FY 2020-21** | 722 | 17.5% | +₹2,54,564 | ₹1,52,177 | +₹1,02,387 | ₹30,716 | **+₹71,671** |
+| **FY 2021-22** | 667 | 19.2% | +₹1,94,389 | ₹1,35,436 | +₹58,953 | ₹17,686 | **+₹41,267** |
+| **FY 2022-23** | 680 | 20.4% | +₹1,43,907 | ₹1,42,233 | +₹1,674 | ₹502 | **+₹1,172** |
+| **FY 2023-24** | 760 | 17.1% | +₹67,844 | ₹1,53,764 | -₹85,920 | ₹0 | **-₹85,920** |
+| **FY 2024-25** | 843 | 18.7% | +₹1,29,170 | ₹1,73,301 | -₹44,131 | ₹0 | **-₹44,131** |
+| **FY 2025-26** | 771 | 17.9% | +₹14,366 | ₹1,58,505 | -₹1,44,139 | ₹0 | **-₹1,44,139** |
+| **FY 2026-27** *(Apr–Nov 2026)* | 484 | 12.2% | -₹1,12,975 | ₹87,676 | -₹2,00,651 | ₹0 | **-₹2,00,651** |
