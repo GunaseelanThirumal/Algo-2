@@ -1061,43 +1061,43 @@ const EXPERIMENTS = [
     id: "baseline",
     label: "1. Baseline (Unfiltered + Overlapping)",
     slots: 0, rank: "", buf: 0, varName: "none",
-    desc: "Takes every valid intraday setup before 15:10 IST with no noise filters and no position limit (multiple trades can stay open at the same time)."
+    desc: "Takes every valid intraday setup before 15:10 IST with no quality filters and no position limit (multiple trades can be open at the same time)."
   }},
   {{
     id: "ctrl_rvol",
     label: "2a. Control: Unfiltered + 1-Slot (Rank RVol)",
     slots: 1, rank: "rvol", buf: 60, varName: "none",
-    desc: "No quality filters — tests 1-trade-at-a-time execution only (waits 1 min after exit before next entry). When signals overlap, picks the one with the highest Relative Volume (RVol)."
+    desc: "No quality filters — tests taking only 1 trade at a time (waits 1 min after exit before the next entry). If multiple signals fire together, picks the one with the highest Relative Volume (RVol)."
   }},
   {{
     id: "ctrl_rr",
     label: "2b. Control: Unfiltered + 1-Slot (Rank RR)",
     slots: 1, rank: "rr", buf: 60, varName: "none",
-    desc: "No quality filters — tests 1-trade-at-a-time execution only (waits 1 min after exit before next entry). When signals overlap, picks the one with the highest Reward-to-Risk ratio (RR)."
+    desc: "No quality filters — tests taking only 1 trade at a time (waits 1 min after exit before the next entry). If multiple signals fire together, picks the one with the best Reward-to-Risk ratio (RR)."
   }},
   {{
     id: "exp1_rr",
     label: "3a. Exp 1: Var A (Moderate) + 1-Slot (Rank RR)",
     slots: 1, rank: "rr", buf: 60, varName: "A",
-    desc: "Variant A (Moderate Filter): skips S1 setups, opening 09:15/09:20 bars, tight SLs (<0.22%), low RVol (<1.25x), and sluggish stocks (20D Turnover < ₹40 Cr). Runs 1 trade at a time, breaking ties by highest Reward-to-Risk (RR)."
+    desc: "Variant A (Moderate): Keeps only S2/S3 setups from 09:25 AM onward with SL >= 0.22%, active volume (RVol >= 1.25x), and liquid stocks (20D Avg Turnover >= ₹40 Cr). Takes 1 trade at a time (1-min cooldown after exit), picking ties by best Reward-to-Risk (RR)."
   }},
   {{
     id: "exp1_rvol",
     label: "3b. Exp 1: Var A (Moderate) + 1-Slot (Rank RVol)",
     slots: 1, rank: "rvol", buf: 60, varName: "A",
-    desc: "Variant A (Moderate Filter): skips S1 setups, opening 09:15/09:20 bars, tight SLs (<0.22%), low RVol (<1.25x), and sluggish stocks (20D Turnover < ₹40 Cr). Runs 1 trade at a time, breaking ties by highest Relative Volume (RVol)."
+    desc: "Variant A (Moderate): Keeps only S2/S3 setups from 09:25 AM onward with SL >= 0.22%, active volume (RVol >= 1.25x), and liquid stocks (20D Avg Turnover >= ₹40 Cr). Takes 1 trade at a time (1-min cooldown after exit), picking ties by highest Relative Volume (RVol)."
   }},
   {{
     id: "exp2_rr",
     label: "4a. Exp 2: Var B (Strict) + 1-Slot (Rank RR)",
     slots: 1, rank: "rr", buf: 60, varName: "B",
-    desc: "Variant B (Strict Filter): skips S1 setups, Rule 1 L→L repeats, opening 09:15/09:20 bars, tight SLs (<0.25%), RVol <1.50x, and 20D Turnover < ₹50 Cr. Runs 1 trade at a time, breaking ties by highest Reward-to-Risk (RR)."
+    desc: "Variant B (Strict): Keeps only S2/S3 setups from 09:25 AM onward with SL >= 0.25%, strong volume (RVol >= 1.50x), and liquid stocks (20D Avg Turnover >= ₹50 Cr), while avoiding Low-to-Low (L→L) consecutive-day support breaks. Takes 1 trade at a time (1-min cooldown after exit), picking ties by best Reward-to-Risk (RR)."
   }},
   {{
     id: "exp2_rvol",
     label: "4b. Exp 2: Var B (Strict) + 1-Slot (Rank RVol)",
     slots: 1, rank: "rvol", buf: 60, varName: "B",
-    desc: "Variant B (Strict Filter): skips S1 setups, Rule 1 L→L repeats, opening 09:15/09:20 bars, tight SLs (<0.25%), RVol <1.50x, and 20D Turnover < ₹50 Cr. Runs 1 trade at a time, breaking ties by highest Relative Volume (RVol)."
+    desc: "Variant B (Strict): Keeps only S2/S3 setups from 09:25 AM onward with SL >= 0.25%, strong volume (RVol >= 1.50x), and liquid stocks (20D Avg Turnover >= ₹50 Cr), while avoiding Low-to-Low (L→L) consecutive-day support breaks. Takes 1 trade at a time (1-min cooldown after exit), picking ties by highest Relative Volume (RVol)."
   }},
 ];
 
