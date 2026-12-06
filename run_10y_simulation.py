@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import argparse
 import csv
+import html
+import json
 import math
 import time
 from collections import defaultdict, deque
@@ -311,6 +313,341 @@ def simulate_monthly_reset_compounded(
     }
 
 
+def _write_10y_html(
+    all_rows: list[dict[str, object]],
+    out_html_path: Path,
+    csv_filename: str,
+    capital: float,
+    leverage: float,
+) -> Path:
+    variants = [
+        ("ctrl_rr", "Control (Unfiltered + 1-Slot, Rank RR)", "none", "RR",
+         "No quality filters — takes 1 trade at a time (1-min cooldown after exit) across 2016–2026, breaking ties by highest Reward-to-Risk (RR)."),
+        ("exp1_rr", "Exp 1: Var A (Moderate) + 1-Slot (Rank RR)", "A", "RR",
+         "Variant A (Moderate): Keeps only S2/S3 setups from 09:25 AM onward with SL >= 0.22%, RVol >= 1.25x, and 20D Avg Turnover >= ₹40 Cr. 1 trade at a time, tie-breaker = RR."),
+        ("exp2_rr", "Exp 2: Var B (Strict) + 1-Slot (Rank RR)", "B", "RR",
+         "Variant B (Strict): Keeps only S2/S3 setups from 09:25 AM onward with SL >= 0.25%, RVol >= 1.50x, and 20D Avg Turnover >= ₹50 Cr, avoiding L→L repeats. 1 trade at a time, tie-breaker = RR."),
+        ("exp2_rvol", "Exp 2: Var B (Strict) + 1-Slot (Rank RVol)", "B", "RVol",
+         "Variant B (Strict): Keeps only S2/S3 setups from 09:25 AM onward with SL >= 0.25%, RVol >= 1.50x, and 20D Avg Turnover >= ₹50 Cr, avoiding L→L repeats. 1 trade at a time, tie-breaker = RVol."),
+    ]
+    precomputed = {}
+    for vid, label, vname, rkey, desc in variants:
+        res = simulate_monthly_reset_compounded(all_rows, vname, rkey, capital, leverage)
+        precomputed[vid] = {"id": vid, "label": label, "varName": vname, "rankKey": rkey, "desc": desc, **res}
+
+    doc = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>10+ Year Backtest &amp; Compounded Zerodha/FY-Tax Ledger (2016–2026)</title>
+<style>
+  body {{ background:#131722; color:#d1d4dc; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; margin:0; padding:20px; }}
+  h1 {{ font-size:20px; margin:0 0 4px 0; color:#fff; }}
+  h2 {{ font-size:15px; margin:0; color:#fff; }}
+  .sub {{ color:#787b86; font-size:12px; margin-bottom:14px; }}
+  .h2-row {{ display:flex; align-items:center; justify-content:space-between; margin:18px 0 10px 0; }}
+  .cols-btn {{ background:#1e222d; color:#d1d4dc; border:1px solid #2a2e39; border-radius:5px; padding:3px 9px; font-size:11.5px; cursor:pointer; }}
+  .cols-btn:hover {{ border-color:#4ea1ff; color:#fff; }}
+  .cols-btn.has-hidden {{ border-color:#ff9800; color:#ff9800; }}
+  .controls {{ display:flex; gap:10px; align-items:center; margin-bottom:12px; flex-wrap:wrap; }}
+  input, select {{ background:#1e222d; color:#d1d4dc; border:1px solid #2a2e39; padding:6px 10px; border-radius:6px; font-size:13px; }}
+  .btn {{ background:#262b38; color:#d1d4dc; border:1px solid #363a45; padding:6px 12px; border-radius:6px; font-size:13px; cursor:pointer; }}
+  .btn:hover {{ background:#323848; color:#fff; }}
+  .btn-primary {{ background:#2962ff; border-color:#4ea1ff; color:#fff; font-weight:600; }}
+  .table-wrap {{ max-height:56vh; overflow:auto; border:1px solid #2a2e39; border-radius:8px; background:#1e222d; margin-bottom:16px; }}
+  .r1-wrap {{ max-height:none; }}
+  table {{ width:100%; border-collapse:separate; border-spacing:0; background:#1e222d; font-size:12.5px; font-variant-numeric:tabular-nums; }}
+  th, td {{ padding:7px 9px; border-bottom:1px solid #2a2e39; text-align:right; }}
+  th:first-child, td:first-child {{ text-align:left; font-weight:600; }}
+  thead {{ position:sticky; top:0; z-index:3; }}
+  thead th {{ background:#181c27; color:#787b86; font-size:11px; text-transform:uppercase; white-space:nowrap; border-bottom:1px solid #363a45; }}
+  tr:hover td {{ background:#262b38; }}
+  .cf-menu {{ position:fixed; z-index:9999; width:230px; max-height:320px; background:#1e222d; border:1px solid #363a45; border-radius:8px; box-shadow:0 8px 24px rgba(0,0,0,0.55); display:none; flex-direction:column; padding:8px; gap:6px; }}
+  .cf-actions {{ display:flex; gap:6px; }}
+  .cf-actions button {{ flex:1; background:#262b38; color:#d1d4dc; border:1px solid #363a45; border-radius:4px; padding:3px 6px; cursor:pointer; font-size:11px; }}
+  .cf-list {{ overflow-y:auto; max-height:220px; display:flex; flex-direction:column; gap:2px; border-top:1px solid #2a2e39; padding-top:4px; }}
+  .cf-item {{ display:flex; align-items:center; gap:6px; padding:3px 4px; border-radius:4px; font-size:12px; cursor:pointer; }}
+</style>
+</head>
+<body>
+  <h1>10+ Year Backtest &amp; Compounded Zerodha/FY-Tax Ledger (2016–2026)</h1>
+  <div class="sub">EOD: 15:10 IST · Monthly Reset: &#8377;{capital:,.0f} × {leverage}x · Daily Compounding within Month · Zerodha MIS Friction per Trade · 30% FY Tax at March 31</div>
+
+  <div class="h2-row">
+    <h2>10+ Year Experiment Summary</h2>
+    <button type="button" class="cols-btn" data-table="expTable">Columns &#9662;</button>
+  </div>
+  <div class="table-wrap r1-wrap">
+    <table id="expTable">
+      <thead>
+        <tr>
+          <th>Variant</th><th>Trades</th><th>W : L : EOD</th><th>WR</th><th>AMB</th>
+          <th>Gross PnL (&#8377;)</th><th>Zerodha Friction (&#8377;)</th><th>Pre-Tax (&#8377;)</th><th>30% FY Tax (&#8377;)</th><th>Post-Tax (&#8377;)</th><th>Action</th>
+        </tr>
+      </thead>
+      <tbody id="expTbody"></tbody>
+    </table>
+  </div>
+  <div id="expDescBox" style="background:#181c27;border:1px solid #2a2e39;border-left:4px solid #2962ff;border-radius:6px;padding:10px 14px;margin-bottom:16px;font-size:13px;line-height:1.45;"></div>
+
+  <div class="h2-row">
+    <h2>On-Demand Trade Ledger (<span id="csvStatus">CSV not loaded yet</span>)</h2>
+    <button type="button" class="cols-btn" data-table="ledgerTable">Columns &#9662;</button>
+  </div>
+  <div class="controls">
+    <button type="button" class="btn btn-primary" id="fetchCsvBtn">Fetch Local CSV ({html.escape(csv_filename)})</button>
+    <label class="btn" style="cursor:pointer;">
+      Select Local CSV File
+      <input type="file" id="csvFileInput" accept=".csv" style="display:none;" />
+    </label>
+    <input id="searchSym" type="text" placeholder="Symbol..." style="width:120px;" />
+    <select id="yearFilter"><option value="all">All Years</option></select>
+    <select id="outFilter">
+      <option value="all">All Outcomes</option>
+      <option value="WIN">WIN</option>
+      <option value="LOSS">LOSS</option>
+      <option value="EOD_EXIT">EOD_EXIT</option>
+    </select>
+    <button type="button" class="btn" id="prevPageBtn">&larr; Prev</button>
+    <span id="pageInfo" style="font-size:12.5px;color:#787b86;">Page 0 / 0</span>
+    <button type="button" class="btn" id="nextPageBtn">Next &rarr;</button>
+  </div>
+  <div class="table-wrap">
+    <table id="ledgerTable">
+      <thead>
+        <tr>
+          <th>Symbol</th><th>Date</th><th>Sc</th><th>Dir</th><th>Rev</th>
+          <th>Entry</th><th>Exit</th><th>Outcome</th><th>AMB</th><th>PnL Pts</th>
+          <th>TO 20D (Cr)</th><th>RVol</th><th>SL %</th><th>RR</th>
+        </tr>
+      </thead>
+      <tbody id="ledgerTbody">
+        <tr><td colspan="14" style="text-align:center;color:#787b86;padding:24px;">Click <b>Fetch Local CSV</b> (when served via HTTP) or <b>Select Local CSV File</b> (<code>output/{html.escape(csv_filename)}</code>) to inspect trades on demand.</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="h2-row">
+    <h2>Yearly Financial Year (FY) Summary — <span id="fyVariantLabel"></span></h2>
+    <button type="button" class="cols-btn" data-table="fyTable">Columns &#9662;</button>
+  </div>
+  <div class="table-wrap r1-wrap">
+    <table id="fyTable">
+      <thead>
+        <tr>
+          <th>Financial Year</th><th>Trades</th><th>W : L : EOD</th><th>WR</th><th>AMB</th>
+          <th>Gross PnL (&#8377;)</th><th>Zerodha Friction (&#8377;)</th><th>Pre-Tax (&#8377;)</th><th>30% Tax (&#8377;)</th><th>Post-Tax (&#8377;)</th>
+        </tr>
+      </thead>
+      <tbody id="fyTbody"></tbody>
+    </table>
+  </div>
+
+  <div id="colVisMenu" class="cf-menu">
+    <div class="cf-actions">
+      <button type="button" id="cvShowAll">Show All</button>
+      <button type="button" id="cvReset">Reset</button>
+    </div>
+    <div id="cvList" class="cf-list"></div>
+  </div>
+  <style id="colVisStyles"></style>
+
+<script>
+const PRECOMPUTED = {json.dumps(precomputed)};
+let activeVarId = "exp2_rvol";
+let rawTrades = [];
+let filteredTrades = [];
+let curPage = 1;
+const PAGE_SIZE = 200;
+
+const fmtINR = (v) => `${{v >= 0 ? "+" : "-"}}&#8377;${{Math.round(Math.abs(v)).toLocaleString("en-IN")}}`;
+const clr = (v) => v >= 0 ? "#26a69a" : "#ef5350";
+
+function renderSummaries() {{
+  const expTbody = document.getElementById("expTbody");
+  expTbody.innerHTML = Object.values(PRECOMPUTED).map((s) => {{
+    const wr = s.trades > 0 ? (s.wins / s.trades * 100) : 0;
+    const isAct = s.id === activeVarId;
+    const rs = isAct ? ' style="background:#1a2639;font-weight:600;"' : "";
+    const bs = isAct ? "background:#2962ff;color:#fff;border-color:#4ea1ff;" : "";
+    return `<tr${{rs}}><td>${{s.label}}</td><td>${{s.trades.toLocaleString("en-IN")}}</td><td>${{s.wins}} : ${{s.losses}} : ${{s.eods}}</td>` +
+      `<td>${{wr.toFixed(1)}}%</td><td>${{s.amb}}</td>` +
+      `<td style="color:${{clr(s.gross_rs)}}">${{fmtINR(s.gross_rs)}}</td>` +
+      `<td>&#8377;${{Math.round(s.friction_rs).toLocaleString("en-IN")}}</td>` +
+      `<td style="color:${{clr(s.pre_tax_rs)}}">${{fmtINR(s.pre_tax_rs)}}</td>` +
+      `<td>&#8377;${{Math.round(s.tax_rs).toLocaleString("en-IN")}}</td>` +
+      `<td style="color:${{clr(s.post_tax_rs)}};font-weight:700;">${{fmtINR(s.post_tax_rs)}}</td>` +
+      `<td><button type="button" class="btn" style="${{bs}}padding:3px 9px;font-size:11px;" onclick="selectVar('${{s.id}}')">${{isAct ? "Active" : "Visualise"}}</button></td></tr>`;
+  }}).join("");
+
+  const cur = PRECOMPUTED[activeVarId];
+  document.getElementById("expDescBox").innerHTML = `<span style="color:#4ea1ff;font-weight:700;">Selected Experiment:</span> <b>${{cur.label}}</b> &mdash; ${{cur.desc}}`;
+  document.getElementById("fyVariantLabel").textContent = cur.label;
+  document.getElementById("fyTbody").innerHTML = cur.fy_rows.map((f) => {{
+    const wr = f.Trades > 0 ? (f.W / f.Trades * 100) : 0;
+    return `<tr><td>${{f.FY}}</td><td>${{f.Trades}}</td><td>${{f.W}} : ${{f.L}} : ${{f.EOD}}</td><td>${{wr.toFixed(1)}}%</td><td>${{f.AMB}}</td>` +
+      `<td style="color:${{clr(f.Gross_INR)}}">${{fmtINR(f.Gross_INR)}}</td>` +
+      `<td>&#8377;${{Math.round(f.Friction_INR).toLocaleString("en-IN")}}</td>` +
+      `<td style="color:${{clr(f.PreTax_INR)}}">${{fmtINR(f.PreTax_INR)}}</td>` +
+      `<td>&#8377;${{Math.round(f.Tax_30_INR).toLocaleString("en-IN")}}</td>` +
+      `<td style="color:${{clr(f.PostTax_INR)}};font-weight:700;">${{fmtINR(f.PostTax_INR)}}</td></tr>`;
+  }}).join("");
+}}
+
+window.selectVar = function(vid) {{
+  activeVarId = vid;
+  renderSummaries();
+  if (rawTrades.length > 0) applyLedgerFilters();
+}};
+
+function parseCsvText(text) {{
+  const lines = text.trim().split(/\\r?\\n/);
+  const hdr = lines[0].split(",");
+  const idx = Object.fromEntries(hdr.map((h, i) => [h.trim(), i]));
+  const parsed = [];
+  const years = new Set();
+  for (let i = 1; i < lines.length; i++) {{
+    const c = lines[i].split(",");
+    if (c.length < hdr.length) continue;
+    const dt = c[idx.Date];
+    years.add(dt.slice(0, 4));
+    parsed.push({{
+      sym: c[idx.Symbol], date: dt, sc: c[idx.Scenario], dir: c[idx.Direction],
+      rev: c[idx.Rev_HHMM], entry: parseFloat(c[idx.Entry_Price]), exit: parseFloat(c[idx.Exit_Price]),
+      inEp: parseInt(c[idx.Entry_Epoch], 10), outEp: parseInt(c[idx.Exit_Epoch], 10),
+      out: c[idx.Outcome], pts: parseFloat(c[idx.PnL_Pts]), to20: parseFloat(c[idx.TO_20D_Cr]),
+      rvol: parseFloat(c[idx.RVol]), slPct: parseFloat(c[idx.SL_Pct]), rr: parseFloat(c[idx.RR]),
+      amb: parseInt(c[idx.Is_Amb], 10)
+    }});
+  }}
+  rawTrades = parsed;
+  const yf = document.getElementById("yearFilter");
+  yf.innerHTML = '<option value="all">All Years</option>' + Array.from(years).sort().map((y) => `<option value="${{y}}">${{y}}</option>`).join("");
+  document.getElementById("csvStatus").textContent = `${{rawTrades.length.toLocaleString("en-IN")}} trades loaded`;
+  applyLedgerFilters();
+}}
+
+function applyLedgerFilters() {{
+  if (!rawTrades.length) return;
+  const cur = PRECOMPUTED[activeVarId];
+  const symQ = document.getElementById("searchSym").value.trim().toUpperCase();
+  const yr = document.getElementById("yearFilter").value;
+  const outQ = document.getElementById("outFilter").value;
+  filteredTrades = rawTrades.filter((r) => {{
+    if (cur.varName === "A") {{
+      if (!(r.slPct >= 0.0022 && r.rvol >= 1.25 && r.to20 >= 40 && r.rev >= "09:25" && r.sc !== "scenario_1")) return false;
+    }} else if (cur.varName === "B") {{
+      if (!(r.slPct >= 0.0025 && r.rvol >= 1.50 && r.to20 >= 50 && r.rev >= "09:25" && r.sc !== "scenario_1")) return false;
+    }}
+    if (symQ && !r.sym.includes(symQ)) return false;
+    if (yr !== "all" && !r.date.startsWith(yr)) return false;
+    if (outQ !== "all" && r.out !== outQ) return false;
+    return true;
+  }});
+  curPage = 1;
+  renderLedgerPage();
+}}
+
+function renderLedgerPage() {{
+  const totalPages = Math.max(1, Math.ceil(filteredTrades.length / PAGE_SIZE));
+  curPage = Math.min(Math.max(1, curPage), totalPages);
+  const slice = filteredTrades.slice((curPage - 1) * PAGE_SIZE, curPage * PAGE_SIZE);
+  document.getElementById("pageInfo").textContent = `Page ${{curPage}} / ${{totalPages}} (${{filteredTrades.length.toLocaleString("en-IN")}} rows)`;
+  document.getElementById("ledgerTbody").innerHTML = slice.map((r) =>
+    `<tr><td>${{r.sym}}</td><td>${{r.date}}</td><td>${{r.sc.replace("scenario_","S")}}</td><td>${{r.dir}}</td><td>${{r.rev}}</td>` +
+    `<td>${{r.entry.toFixed(2)}}</td><td>${{r.exit.toFixed(2)}}</td><td>${{r.out}}</td><td>${{r.amb ? "AMB" : "-"}}</td>` +
+    `<td style="color:${{clr(r.pts)}}">${{r.pts >= 0 ? "+" : ""}}${{r.pts.toFixed(2)}}</td>` +
+    `<td>${{r.to20.toFixed(2)}}</td><td>${{r.rvol.toFixed(2)}}</td><td>${{(r.slPct*100).toFixed(2)}}%</td><td>${{r.rr.toFixed(2)}}</td></tr>`
+  ).join("") || '<tr><td colspan="14" style="text-align:center;color:#787b86;padding:18px;">No matching trades</td></tr>';
+}}
+
+document.getElementById("fetchCsvBtn").addEventListener("click", async () => {{
+  try {{
+    document.getElementById("csvStatus").textContent = "Fetching CSV...";
+    const resp = await fetch("{html.escape(csv_filename)}");
+    if (!resp.ok) throw new Error(resp.statusText);
+    parseCsvText(await resp.text());
+  }} catch (e) {{
+    document.getElementById("csvStatus").textContent = "Fetch blocked on file:// — use Select Local CSV File";
+  }}
+}});
+document.getElementById("csvFileInput").addEventListener("change", (ev) => {{
+  const file = ev.target.files[0];
+  if (!file) return;
+  document.getElementById("csvStatus").textContent = "Reading local CSV...";
+  const reader = new FileReader();
+  reader.onload = () => parseCsvText(reader.result);
+  reader.readAsText(file);
+}});
+["searchSym","yearFilter","outFilter"].forEach((id) => {{
+  document.getElementById(id).addEventListener("input", applyLedgerFilters);
+  document.getElementById(id).addEventListener("change", applyLedgerFilters);
+}});
+document.getElementById("prevPageBtn").addEventListener("click", () => {{ curPage--; renderLedgerPage(); }});
+document.getElementById("nextPageBtn").addEventListener("click", () => {{ curPage++; renderLedgerPage(); }});
+
+// ColVis
+const colVisMenu = document.getElementById("colVisMenu");
+const cvList = document.getElementById("cvList");
+const colVisStyles = document.getElementById("colVisStyles");
+const colsBtns = Array.from(document.querySelectorAll(".cols-btn"));
+const hiddenColsByTable = new Map();
+let openColVisTable = null;
+function applyColVisStyles() {{
+  const rules = [];
+  for (const btn of colsBtns) {{
+    const id = btn.dataset.table, h = hiddenColsByTable.get(id);
+    if (h && h.size > 0) {{
+      btn.textContent = `Columns (${{h.size}} hidden) ▾`; btn.classList.add("has-hidden");
+      for (const c of h) rules.push(`#${{id}} tr > *:nth-child(${{c + 1}}) {{ display: none; }}`);
+    }} else {{
+      btn.textContent = "Columns ▾"; btn.classList.remove("has-hidden");
+    }}
+  }}
+  colVisStyles.textContent = rules.join("\\n");
+}}
+function renderColVisList() {{
+  if (!openColVisTable) return;
+  const ths = Array.from(document.getElementById(openColVisTable).tHead.rows[0].cells);
+  const h = hiddenColsByTable.get(openColVisTable) || new Set();
+  cvList.innerHTML = "";
+  ths.forEach((th, i) => {{
+    const lbl = document.createElement("label"); lbl.className = "cf-item";
+    const cb = document.createElement("input"); cb.type = "checkbox"; cb.checked = !h.has(i);
+    cb.addEventListener("change", () => {{
+      let cur = hiddenColsByTable.get(openColVisTable);
+      if (!cur) {{ cur = new Set(); hiddenColsByTable.set(openColVisTable, cur); }}
+      if (cb.checked) cur.delete(i); else cur.add(i);
+      applyColVisStyles();
+    }});
+    const sp = document.createElement("span"); sp.textContent = th.textContent.trim();
+    lbl.appendChild(cb); lbl.appendChild(sp); cvList.appendChild(lbl);
+  }});
+}}
+for (const btn of colsBtns) {{
+  btn.addEventListener("click", (ev) => {{
+    ev.stopPropagation();
+    const id = btn.dataset.table;
+    if (openColVisTable === id && colVisMenu.style.display === "flex") {{ colVisMenu.style.display = "none"; openColVisTable = null; return; }}
+    openColVisTable = id; renderColVisList();
+    const r = btn.getBoundingClientRect(); colVisMenu.style.display = "flex";
+    colVisMenu.style.left = `${{Math.min(Math.max(8, r.right - 230), window.innerWidth - 238)}}px`;
+    colVisMenu.style.top = `${{Math.min(r.bottom + 4, window.innerHeight - 330)}}px`;
+  }});
+}}
+document.getElementById("cvShowAll").addEventListener("click", () => {{ if (openColVisTable) {{ hiddenColsByTable.set(openColVisTable, new Set()); renderColVisList(); applyColVisStyles(); }} }});
+document.getElementById("cvReset").addEventListener("click", () => {{ if (openColVisTable) {{ hiddenColsByTable.set(openColVisTable, new Set()); renderColVisList(); applyColVisStyles(); }} }});
+document.addEventListener("click", (ev) => {{ if (colVisMenu.style.display === "flex" && !colVisMenu.contains(ev.target) && !ev.target.classList.contains("cols-btn")) {{ colVisMenu.style.display = "none"; openColVisTable = null; }} }});
+
+renderSummaries();
+</script>
+</body>
+</html>"""
+    out_html_path.parent.mkdir(parents=True, exist_ok=True)
+    out_html_path.write_text(doc, encoding="utf-8")
+    return out_html_path
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="10+ Year Backtest & Monthly-Reset Compounded Zerodha/FY-Tax Simulator.")
     parser.add_argument("--data-root", default=r"C:\Guna\Antigravity\Algo-2\Data")
@@ -321,7 +658,19 @@ def main() -> None:
     parser.add_argument("--leverage", type=float, default=4.5)
     parser.add_argument("--workers", type=int, default=8)
     parser.add_argument("--out-csv", default=r"output\trade_ledger_10y_2016_2026.csv")
+    parser.add_argument("--out-html", default=r"output\trade_ledger_10y_2016_2026.html")
+    parser.add_argument("--html-only", action="store_true", help="Build 10Y HTML viewer directly from --out-csv.")
     args = parser.parse_args()
+
+    out_csv = Path(args.out_csv)
+    if args.html_only:
+        all_rows: list[dict[str, object]] = []
+        with out_csv.open("r", encoding="utf-8", newline="") as f:
+            for r in csv.DictReader(f):
+                all_rows.append(r)
+        html_path = _write_10y_html(all_rows, Path(args.out_html), out_csv.name, args.capital, args.leverage)
+        print(f"Saved 10Y HTML Viewer: {html_path.resolve()} ({len(all_rows)} CSV rows)")
+        return
 
     t0 = time.perf_counter()
     years = list(range(args.start_year, args.end_year + 1))
@@ -380,6 +729,9 @@ def main() -> None:
         for fy in res["fy_rows"]:
             fwr = (fy["W"] / fy["Trades"] * 100.0) if fy["Trades"] else 0.0
             print(f"  {fy['FY']} | Trades={fy['Trades']:4d} (WR={fwr:4.1f}%) | Gross={fy['Gross_INR']:+9,.0f} | Fric={fy['Friction_INR']:7,.0f} | PreTax={fy['PreTax_INR']:+9,.0f} | Tax30%={fy['Tax_30_INR']:8,.0f} | PostTax={fy['PostTax_INR']:+9,.0f}")
+
+    html_path = _write_10y_html(all_rows, Path(args.out_html), out_csv.name, args.capital, args.leverage)
+    print(f"\nSaved 10Y HTML Viewer: {html_path.resolve()}")
 
 
 if __name__ == "__main__":

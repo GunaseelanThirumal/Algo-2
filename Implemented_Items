@@ -120,3 +120,4 @@ Implemented in `run_10y_simulation.py` (`--eod-time 15:10`, `350,231` filled tra
 | **FY 2024-25** | 843 | 18.7% | +₹1,29,170 | ₹1,73,301 | -₹44,131 | ₹0 | **-₹44,131** |
 | **FY 2025-26** | 771 | 17.9% | +₹14,366 | ₹1,58,505 | -₹1,44,139 | ₹0 | **-₹1,44,139** |
 | **FY 2026-27** *(Apr–Nov 2026)* | 484 | 12.2% | -₹1,12,975 | ₹87,676 | -₹2,00,651 | ₹0 | **-₹2,00,651** |
+- **10+ Year On-Demand HTML Ledger Viewer (`output/trade_ledger_10y_2016_2026.html`):** Added `_write_10y_html` & `--html-only` to `run_10y_simulation.py`. Pre-computes all 4 variant summaries + Financial Year (FY) breakdown + `#expDescBox` + `Columns ▾` picker, and loads the `350,231`-row CSV on demand via `Fetch Local CSV` (HTTP) or `Select Local CSV File` (`file://`) with `200`-row pagination.
