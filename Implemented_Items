@@ -81,3 +81,4 @@
   - **4a. Exp 2 (Var B Strict) + 1-Slot (Rank `RR`):** **`122` trades (`2.03/day`)**, `30:60:32` (`24.6%` WR, `17` AMB), **`+₹1,54,536`** (**`+₹1,267/trade`**, PF **`2.18`**, MaxDD **`19.7%`**; Jan `+₹11,596`, Feb `+₹92,609`, Mar `+₹50,330`).
   - **4b. Exp 2 (Var B Strict) + 1-Slot (Rank `RVol`):** `122` trades (`2.03/day`), **`+₹1,32,996`**, PF `1.93`, MaxDD `26.0%`.
 - **HTML Experiment Details Box (`#expDescBox`):** Added plain-language description banner in `run_backtest.py` / `output/trade_ledger_2026_Jan_Mar.html` explaining the active experiment's filters, slot lock, and tie-breaker whenever selected (codified as Rule 13 in `AGENTS.md`).
+- **Sticky Header & Filter Alignment Fix:** Changed `<thead>` to a single `position: sticky; top: 0; z-index: 3;` block with `white-space: nowrap;` on `thead th` in `run_backtest.py` so the filter row never slides over or hides column headers when scrolling.

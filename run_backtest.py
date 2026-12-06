@@ -494,8 +494,9 @@ def _write_ledger_html(
   table {{ width:100%; border-collapse:separate; border-spacing:0; background:#1e222d; font-size:12.5px; font-variant-numeric:tabular-nums; }}
   th, td {{ padding:7px 9px; border-bottom:1px solid #2a2e39; text-align:right; }}
   th:first-child, td:first-child {{ text-align:left; font-weight:600; }}
-  thead th {{ background:#181c27; color:#787b86; font-size:11px; text-transform:uppercase; position:sticky; top:0; z-index:2; border-bottom:1px solid #363a45; }}
-  thead tr.filter-row th {{ top:29px; background:#131722; padding:4px 5px; z-index:2; }}
+  thead {{ position:sticky; top:0; z-index:3; }}
+  thead th {{ background:#181c27; color:#787b86; font-size:11px; text-transform:uppercase; white-space:nowrap; border-bottom:1px solid #363a45; }}
+  thead tr.filter-row th {{ background:#131722; padding:4px 5px; border-bottom:1px solid #363a45; }}
   .cf-btn {{ width:100%; min-width:54px; padding:3px 6px; font-size:11px; border-radius:4px; background:#1e222d; color:#d1d4dc; border:1px solid #2a2e39; cursor:pointer; text-align:left; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; display:flex; justify-content:space-between; align-items:center; gap:4px; }}
   .cf-btn:hover {{ border-color:#4ea1ff; }}
   .cf-btn.active-filter {{ border-color:#4ea1ff; background:#1a2639; color:#fff; font-weight:600; }}
