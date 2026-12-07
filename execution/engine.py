@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Literal
 
 from htf_sr.models import Candle
@@ -59,13 +59,24 @@ def compute_trade_plan(
 class IntradayTradeExecutor:
     """State machine for a single intraday TradePlan starting on the candle after reversal."""
 
-    def __init__(self, plan: TradePlan) -> None:
+    def __init__(self, plan: TradePlan, config: ExecutionConfig | None = None) -> None:
         self.plan = plan
+        self.config = config or ExecutionConfig()
         self.status: Literal["PENDING_ENTRY", "OPEN", "CLOSED"] = "PENDING_ENTRY"
         self.order_placed_time: datetime | None = None
         self.entry_time: datetime | None = None
         self.record: TradeRecord | None = None
         self._last_candle: Candle | None = None
+        self._pending_candles: int = 0
+        self._reached_stagnation_target: bool = False
+        if plan.direction == "SHORT":
+            self._stagnation_level = plan.entry_price - self.config.stagnation_target_pct * (
+                plan.entry_price - plan.target_price
+            )
+        else:
+            self._stagnation_level = plan.entry_price + self.config.stagnation_target_pct * (
+                plan.target_price - plan.entry_price
+            )
 
     def _finish(
         self,
@@ -114,8 +125,19 @@ class IntradayTradeExecutor:
 
         p = self.plan
         if self.status == "PENDING_ENTRY":
+            self._pending_candles += 1
             touched_entry = candle.low <= p.entry_price <= candle.high
             if not touched_entry:
+                if (
+                    self.config.max_entry_candles > 0
+                    and self._pending_candles >= self.config.max_entry_candles
+                ):
+                    return self._finish(
+                        TradeOutcome.UNFILLED,
+                        exit_time=candle.timestamp,
+                        exit_price=None,
+                        note="entry_timeout_candles",
+                    )
                 return None
 
             self.entry_time = candle.timestamp
@@ -159,6 +181,23 @@ class IntradayTradeExecutor:
                 exit_price=p.target_price,
                 note="target_hit",
             )
+        if self.config.stagnation_minutes > 0 and self.entry_time is not None:
+            if p.direction == "SHORT":
+                if candle.low <= self._stagnation_level:
+                    self._reached_stagnation_target = True
+            else:
+                if candle.high >= self._stagnation_level:
+                    self._reached_stagnation_target = True
+            if (
+                not self._reached_stagnation_target
+                and (candle.timestamp - self.entry_time) >= timedelta(minutes=self.config.stagnation_minutes)
+            ):
+                return self._finish(
+                    TradeOutcome.EOD_EXIT,
+                    exit_time=candle.timestamp,
+                    exit_price=candle.close,
+                    note="stagnation_exit",
+                )
         return None
 
     def close_eod(self, eod_candle: Candle | None = None) -> TradeRecord:

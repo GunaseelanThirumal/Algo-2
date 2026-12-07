@@ -19,7 +19,7 @@ from ttf_reversal import TTFConfig, TTFReversalEngine
 
 
 def _run_symbol_backtest(
-    task: tuple[str, str, int, str, str, str, int | None, bool, float, float, str]
+    task: tuple[str, str, int, str, str, str, int | None, bool, float, float, str, int, int, float]
 ) -> tuple[str, list[dict[str, object]], str | None]:
     (
         sym,
@@ -33,6 +33,9 @@ def _run_symbol_backtest(
         entry_offset_pct,
         sl_offset_pct,
         eod_time,
+        max_entry_candles,
+        stagnation_minutes,
+        stagnation_target_pct,
     ) = task
     try:
         candles = load_symbol_5m_candles(
@@ -55,7 +58,13 @@ def _run_symbol_backtest(
         ordered_days = sorted(by_day.keys())
         htf_engine = HTFSREngine(config=HTFSRConfig(max_window_days=max_lookback_days))
         ttf_cfg = TTFConfig(require_full_htf_levels=require_full_htf)
-        exec_cfg = ExecutionConfig(entry_offset_pct=entry_offset_pct, sl_offset_pct=sl_offset_pct)
+        exec_cfg = ExecutionConfig(
+            entry_offset_pct=entry_offset_pct,
+            sl_offset_pct=sl_offset_pct,
+            max_entry_candles=max_entry_candles,
+            stagnation_minutes=stagnation_minutes,
+            stagnation_target_pct=stagnation_target_pct,
+        )
 
         recent_5m: list[Candle] = []
         daily_turnovers: list[float] = []
@@ -125,7 +134,7 @@ def _run_symbol_backtest(
                     break
 
             if chosen_sig is not None and chosen_plan is not None:
-                ex = IntradayTradeExecutor(chosen_plan)
+                ex = IntradayTradeExecutor(chosen_plan, exec_cfg)
                 rec = None
                 intraday_bars = [c for c in day_candles if c.timestamp.strftime("%H:%M") < eod_time]
                 for c in intraday_bars:
@@ -1872,6 +1881,9 @@ def main() -> None:
     parser.add_argument("--entry-offset-pct", type=float, default=0.001)
     parser.add_argument("--sl-offset-pct", type=float, default=0.001)
     parser.add_argument("--eod-time", default="15:10", help="Intraday EOD square-off & cutoff time HH:MM IST (default 15:10).")
+    parser.add_argument("--max-entry-candles", type=int, default=0, help="Skip trade if entry not hit within N candles after reversal (0=disabled).")
+    parser.add_argument("--stagnation-minutes", type=int, default=0, help="Stagnation exit if stagnation-target-pct not reached within M minutes (0=disabled).")
+    parser.add_argument("--stagnation-target-pct", type=float, default=0.50, help="Fraction of Entry->Target distance required within stagnation-minutes (default 0.50).")
     parser.add_argument("--capital", type=float, default=100000.0)
     parser.add_argument("--leverage", type=float, default=4.5)
     parser.add_argument("--min-entry-price", type=float, default=100.0)
@@ -1932,6 +1944,9 @@ def main() -> None:
             args.entry_offset_pct,
             args.sl_offset_pct,
             args.eod_time,
+            args.max_entry_candles,
+            args.stagnation_minutes,
+            args.stagnation_target_pct,
         )
         for sym in year_symbols
     ]

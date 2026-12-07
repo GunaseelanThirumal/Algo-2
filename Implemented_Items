@@ -199,3 +199,33 @@ All three offsets were backtested on `2026-01-01` to `2026-03-30` (399 symbols, 
 | **`0.20%`** | Exp 2 (`Var B` + 1-Slot RR) | 125 (`31:59:35`) | 24.8% | 0 | +₹1,06,952 | ₹25,679 | +₹81,272 | ₹24,382 | **+₹56,891** |
 
 - **Takeaway:** `0.15%` improved **Exp 2 (`Var B` + Rank RR)** to **+₹99,166 post-tax** (`28.3%` WR vs `25.2%` at `0.10%`), whereas `0.10%` remained better for **Exp 1 (`Var A`)** (`+₹80,840` vs `+₹65,094`). `0.20%` degraded all filtered experiments because deeper entry compresses Target distance too much.
+
+---
+
+## 9. Entry Timeout (`<= 5` Candles) & Stagnation Exit (`60m < 50% Target`) Experiments
+
+### 9.1 Configurable Engine & CLI Flags (`execution/models.py`, `execution/engine.py`, `run_backtest.py`)
+- Added `max_entry_candles: int = 0`, `stagnation_minutes: int = 0`, and `stagnation_target_pct: float = 0.50` to `ExecutionConfig` (`0` = disabled, preserving baseline defaults).
+- Added `--max-entry-candles`, `--stagnation-minutes`, and `--stagnation-target-pct` CLI flags to `run_backtest.py`.
+- **Zero-lookahead behavior:**
+  - `max_entry_candles`: counts completed 5m bars after `reversal_time`; if entry is not touched within `N` bars, marks `UNFILLED` (`entry_timeout_candles`).
+  - `stagnation_minutes`: checks `SL` and `Target` first on every `OPEN` bar; if `stagnation_target_pct` (`50%` of Entry→Target) was not reached on any `OPEN` bar by `entry_time + M minutes`, exits at that bar's `close` (`EOD_EXIT`, `note="stagnation_exit"`).
+
+### 9.2 Q1 2026 Side-by-Side Comparison (`15:10 IST` EOD, `0.10%` Offset, After 1m + Confirmed-SL Resolution)
+
+| Variant | Configuration | Trades (`W:L:E` \| `Stag`) | WR | Gross PnL (₹) | Friction (₹) | Pre-Tax (₹) | Tax 30% (₹) | Post-Tax (₹) |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| **Baseline (Off)** | Unfiltered | 3,389 (`761:2261:367` \| `0`) | 22.5% | -₹91,579 | ₹6,96,161 | -₹7,87,740 | ₹0 | **-₹7,87,740** |
+| **Baseline (Off)** | Exp 1 (`Var A` + 1-Slot RR) | 163 (`42:86:35` \| `0`) | 25.8% | +₹1,48,981 | ₹33,495 | +₹1,15,486 | ₹34,646 | **+₹80,840** |
+| **Baseline (Off)** | **Exp 2 (`Var B` + 1-Slot RR)** | **123 (`31:60:32` \| `0`)** | **25.2%** | **+₹1,58,486** | **₹25,284** | **+₹1,33,201** | **₹39,960** | **+₹93,241** |
+| **Entry `<= 5` Candles** | Unfiltered | 2,809 (`672:1872:265` \| `0`) | 23.9% | -₹34,349 | ₹5,76,986 | -₹6,11,335 | ₹0 | **-₹6,11,335** |
+| **Entry `<= 5` Candles** | Exp 1 (`Var A` + 1-Slot RR) | 157 (`41:84:32` \| `0`) | 26.1% | +₹1,14,657 | ₹32,266 | +₹82,391 | ₹24,717 | **+₹57,674** |
+| **Entry `<= 5` Candles** | Exp 2 (`Var B` + 1-Slot RR) | 108 (`27:52:29` \| `0`) | 25.0% | +₹1,34,601 | ₹22,194 | +₹1,12,406 | ₹33,722 | **+₹78,684** |
+| **Stagnation `60m (<50%)`** | Unfiltered | 3,389 (`712:2042:635` \| `464`) | 21.0% | -₹69,538 | ₹6,96,154 | -₹7,65,693 | ₹0 | **-₹7,65,693** |
+| **Stagnation `60m (<50%)`** | Exp 1 (`Var A` + 1-Slot RR) | 197 (`40:89:68` \| `47`) | 20.3% | +₹85,739 | ₹40,479 | +₹45,260 | ₹13,578 | **+₹31,682** |
+| **Stagnation `60m (<50%)`** | Exp 2 (`Var B` + 1-Slot RR) | 147 (`29:61:57` \| `40`) | 19.7% | +₹1,17,673 | ₹30,212 | +₹87,461 | ₹26,238 | **+₹61,223** |
+| **Combined (`Ent<=5 + Stag60m`)** | Unfiltered | 2,809 (`630:1685:494` \| `366`) | 22.4% | +₹2,291 | ₹5,76,981 | -₹5,74,690 | ₹0 | **-₹5,74,690** |
+| **Combined (`Ent<=5 + Stag60m`)** | Exp 1 (`Var A` + 1-Slot RR) | 182 (`40:82:60` \| `40`) | 22.0% | +₹81,474 | ₹37,399 | +₹44,075 | ₹13,222 | **+₹30,852** |
+| **Combined (`Ent<=5 + Stag60m`)** | Exp 2 (`Var B` + 1-Slot RR) | 130 (`27:52:51` \| `36`) | 20.8% | +₹1,21,953 | ₹26,713 | +₹95,240 | ₹28,572 | **+₹66,668** |
+
+- **Decision:** Neither rule improved the filtered `1-Slot` experiments (`Exp 1` dropped from `+₹80,840` to `+₹57,674` / `+₹31,682` / `+₹30,852`; `Exp 2` dropped from `+₹93,241` to `+₹78,684` / `+₹61,223` / `+₹66,668`). Both remain **disabled by default (`0`)** while kept configurable via CLI flags.

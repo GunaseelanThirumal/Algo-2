@@ -25,6 +25,9 @@ class ExecutionConfig:
     entry_offset_pct: float = 0.001   # 0.10% (preferred start of 0.1% - 0.2%)
     sl_offset_pct: float = 0.001      # 0.10% (preferred start of 0.1% - 0.2%)
     one_trade_per_day: bool = True
+    max_entry_candles: int = 0        # 0 = disabled; >0 skips if unfilled within N candles
+    stagnation_minutes: int = 0       # 0 = disabled; >0 exits if target % not reached in M mins
+    stagnation_target_pct: float = 0.50  # 0.50 = 50% of distance from entry to target
 
 
 @dataclass(frozen=True, slots=True)
