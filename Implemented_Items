@@ -167,3 +167,35 @@ Resolved 5m same-bar `AMB` trades (`same_bar_entry_and_sl` / `same_bar_target_an
 | **Exp 2 + Colour Streak `>= 5`** | 243 | 9.9% | 4 | +₹11,434 | ₹49,900 | -₹38,467 | ₹0 | **-₹38,467 (-38.5%)** |
 
 **Decision:** 1-minute resolution turned `Exp 1 + Streak >= 3` positive (`+₹13,289` / `+13.3%` post-tax), but it still fell short of the **`>= +70%` (`+₹70,000`)** gate.
+
+---
+
+## 8. Confirmed-SL 1m Resolution, Ledger Brokerage/Tax UI & `0.15%` / `0.20%` Entry Offset Experiment
+
+### 8.1 Confirmed-SL Resolution on `same_1m_entry_and_sl` (`resolve_amb_1m.py`)
+- Updated `resolve_trade_1m()` so that when a 1m bar touches both `Entry` and `SL` (`same_1m_entry_and_sl`), subsequent 1m bars up to `eod_time` (`15:10 IST`) are checked: if `SL` is hit before `Target`, the trade is classified as a confirmed `LOSS` (`stop_loss_hit_1m_confirmed`) rather than `AMB`.
+- Also added native `TIMESTAMPTZ` range pushdown for DuckDB HF 1m parquet queries.
+- **Q1 2026 (`0.10%`) verification:** `python resolve_amb_1m.py --csv output\trade_ledger_2026_Jan_Mar.csv`
+  - Resolved **`203`** additional `LOSS` trades (`stop_loss_hit_1m_confirmed`), leaving **`20`** true `AMB` rows (`17` `same_1m_entry_and_sl`, `2` `same_1m_target_and_sl`, `1` `missing_1m` for `HEGAM`).
+
+### 8.2 Zerodha MIS Friction & 30% Tax in Q1 2026 HTML Ledger (`run_backtest.py`)
+- Added `data-exitpx` on each `<tr>`, `calcOrderFrictionJS()` / `calcTradeFrictionJS()` (exact Zerodha MIS brokerage + Exchange + SEBI + 18% GST + Stamp + STT) and 30% tax calculation across `calcExpMetrics()`, `renderProposalMatrix()`, and `recalcStats()`.
+- Added **Zerodha Friction** (`#kpiFricRs`) and **Net Post-Tax (₹)** (`#kpiPostTaxRs`) KPI cards plus `Friction (₹)` and `Post-Tax (₹)` columns in `#expTable`.
+- Regenerated `output/trade_ledger_2026_Jan_Mar.html` via `python run_backtest.py --html-only`.
+
+### 8.3 Entry Offset Experiment: `0.10%` vs `0.15%` vs `0.20%` (Q1 2026, `15:10 IST` EOD, After 1m + Confirmed-SL Resolution)
+All three offsets were backtested on `2026-01-01` to `2026-03-30` (399 symbols, `₹1,00,000` capital, `4.5x` MIS leverage, `₹4,50,000` notional per 1-slot trade) and resolved via `resolve_amb_1m.py`:
+
+| Entry Offset | Configuration | Trades (`W:L:E`) | WR | AMB | Gross PnL (₹) | Friction (₹) | Pre-Tax (₹) | Tax 30% (₹) | Post-Tax (₹) |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| **`0.10%`** | Baseline (Unfiltered) | 3,389 (`761:2261:367`) | 22.5% | 20 | -₹91,579 | ₹6,96,161 | -₹7,87,740 | ₹0 | **-₹7,87,740** |
+| **`0.10%`** | Exp 1 (`Var A` + 1-Slot RR) | 163 (`42:86:35`) | 25.8% | 0 | +₹1,48,981 | ₹33,495 | +₹1,15,486 | ₹34,646 | **+₹80,840** |
+| **`0.10%`** | Exp 2 (`Var B` + 1-Slot RR) | 123 (`31:60:32`) | 25.2% | 0 | +₹1,58,486 | ₹25,284 | +₹1,33,201 | ₹39,960 | **+₹93,241** |
+| **`0.15%`** | Baseline (Unfiltered) | 3,393 (`852:2138:403`) | 25.1% | 17 | -₹46,813 | ₹6,96,946 | -₹7,43,759 | ₹0 | **-₹7,43,759** |
+| **`0.15%`** | Exp 1 (`Var A` + 1-Slot RR) | 162 (`41:88:33`) | 25.3% | 0 | +₹1,26,276 | ₹33,285 | +₹92,991 | ₹27,897 | **+₹65,094** |
+| **`0.15%`** | **Exp 2 (`Var B` + 1-Slot RR)** | **120 (`34:53:33`)** | **28.3%** | **0** | **+₹1,66,340** | **₹24,675** | **+₹1,41,665** | **₹42,500** | **+₹99,166** |
+| **`0.20%`** | Baseline (Unfiltered) | 3,393 (`931:2014:448`) | 27.4% | 20 | +₹4,204 | ₹6,96,941 | -₹6,92,737 | ₹0 | **-₹6,92,737** |
+| **`0.20%`** | Exp 1 (`Var A` + 1-Slot RR) | 163 (`42:86:35`) | 25.8% | 0 | +₹70,179 | ₹33,501 | +₹36,679 | ₹11,004 | **+₹25,675** |
+| **`0.20%`** | Exp 2 (`Var B` + 1-Slot RR) | 125 (`31:59:35`) | 24.8% | 0 | +₹1,06,952 | ₹25,679 | +₹81,272 | ₹24,382 | **+₹56,891** |
+
+- **Takeaway:** `0.15%` improved **Exp 2 (`Var B` + Rank RR)** to **+₹99,166 post-tax** (`28.3%` WR vs `25.2%` at `0.10%`), whereas `0.10%` remained better for **Exp 1 (`Var A`)** (`+₹80,840` vs `+₹65,094`). `0.20%` degraded all filtered experiments because deeper entry compresses Target distance too much.

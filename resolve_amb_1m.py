@@ -103,7 +103,7 @@ def resolve_trade_1m(
     entry_ep: int | None = None
     last_bar = None
 
-    for ep, o, h, l, c in bars_1m:
+    for idx_b, (ep, o, h, l, c) in enumerate(bars_1m):
         if ep < start_ep:
             continue
         hhmm = datetime.fromtimestamp(ep).strftime("%H:%M")
@@ -116,7 +116,25 @@ def resolve_trade_1m(
                 entry_ep = ep
                 hit_sl = (h >= sl_px) if direction == "SHORT" else (l <= sl_px)
                 if hit_sl:
-                    return ("LOSS", entry_ep, ep, sl_px, "same_1m_entry_and_sl")
+                    # Check if subsequent 1m bars before EOD hit SL before Target (confirming definite LOSS regardless of intrabar order)
+                    sl_confirmed = False
+                    for ep2, _, h2, l2, _ in bars_1m[idx_b + 1:]:
+                        if datetime.fromtimestamp(ep2).strftime("%H:%M") >= eod_hhmm:
+                            break
+                        if direction == "SHORT":
+                            if h2 >= sl_px:
+                                sl_confirmed = True
+                                break
+                            if l2 <= tgt_px:
+                                break
+                        else:
+                            if l2 <= sl_px:
+                                sl_confirmed = True
+                                break
+                            if h2 >= tgt_px:
+                                break
+                    note = "stop_loss_hit_1m_confirmed" if sl_confirmed else "same_1m_entry_and_sl"
+                    return ("LOSS", entry_ep, ep, sl_px, note)
                 status = "OPEN"
             continue
 
@@ -149,7 +167,7 @@ def main() -> None:
 
     t0 = time.perf_counter()
     df = pd.read_csv(args.csv)
-    amb_mask = df["Note"].isin(["same_bar_entry_and_sl", "same_bar_target_and_sl"])
+    amb_mask = df["Note"].isin(["same_bar_entry_and_sl", "same_bar_target_and_sl", "same_1m_entry_and_sl"])
     amb_df = df[amb_mask]
     print(f"Loaded {len(df)} rows | AMB rows to resolve: {len(amb_df)}", flush=True)
 

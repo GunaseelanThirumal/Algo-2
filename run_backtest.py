@@ -424,6 +424,7 @@ def _write_ledger_html(
         vs_vwap_color = "#26a69a" if vs_vwap_str == "ABOVE" else ("#ef5350" if vs_vwap_str == "BELOW" else "#787b86")
         sl_px = float(r["SL_Price"])
         tgt_px = float(r["Target_Price"])
+        exit_px_num = float(r["Exit_Price"]) if r.get("Exit_Price") not in (None, "") else 0.0
         sl_dist = abs(entry_px - sl_px)
         sl_pct_val = (sl_dist / entry_px) if entry_px > 0 else 0.0
         rr_val = (abs(tgt_px - entry_px) / sl_dist) if sl_dist > 0 else 0.0
@@ -432,7 +433,7 @@ def _write_ledger_html(
             f'<tr data-sym="{html.escape(sym)}" data-date="{html.escape(str(r["Date"]))}" '
             f'data-out="{out}" data-sc="{sc}" data-dir="{direction}" '
             f'data-amb="{is_amb}" data-r1="{is_r1}" data-r1tag="{r1_tag}" '
-            f'data-entrypx="{entry_px:.4f}" data-pnlpts="{pnl_pts:.6f}" '
+            f'data-entrypx="{entry_px:.4f}" data-exitpx="{exit_px_num:.4f}" data-pnlpts="{pnl_pts:.6f}" '
             f'data-slpct="{sl_pct_val:.6f}" data-rr="{rr_val:.4f}" '
             f'data-rvol="{rvol_str if rvol_str != "-" else "0"}" '
             f'data-to20="{to_20d_str if to_20d_str != "-" else "0"}" '
@@ -537,6 +538,8 @@ def _write_ledger_html(
     <div class="kpi"><div class="kpi-lbl">Peak Concurrent</div><div class="kpi-val" id="kpiPeak">{peak_concurrent}</div><div class="kpi-sub" id="kpiPeakSub"></div></div>
     <div class="kpi"><div class="kpi-lbl">Sum PnL %</div><div class="kpi-val" id="kpiPnl" style="color:{"#26a69a" if total_pnl_pct>=0 else "#ef5350"};">{total_pnl_pct:+.2f}%</div><div class="kpi-sub" id="kpiPnlSub"></div></div>
     <div class="kpi"><div class="kpi-lbl">Sum PnL (&#8377;)</div><div class="kpi-val" id="kpiPnlRs">&#8377;0</div><div class="kpi-sub" id="kpiPnlRsSub"></div></div>
+    <div class="kpi"><div class="kpi-lbl">Zerodha Friction</div><div class="kpi-val" id="kpiFricRs" style="color:#f5c542;">&#8377;0</div><div class="kpi-sub" id="kpiFricSub">MIS + STT + Taxes</div></div>
+    <div class="kpi"><div class="kpi-lbl">Net Post-Tax (&#8377;)</div><div class="kpi-val" id="kpiPostTaxRs">&#8377;0</div><div class="kpi-sub" id="kpiPostTaxSub"></div></div>
   </div>
 
   <div class="h2-row">
@@ -553,6 +556,8 @@ def _write_ledger_html(
           <th>Win Rate</th>
           <th>AMB</th>
           <th>Net PnL (&#8377;)</th>
+          <th>Friction (&#8377;)</th>
+          <th>Post-Tax (&#8377;)</th>
           <th>Avg / Trade</th>
           <th>PF</th>
           <th>Max DD (&#8377; | % of Cap)</th>
@@ -903,6 +908,25 @@ function formatINR(v) {{
   return `${{sign}}&#8377;${{Math.round(Math.abs(v)).toLocaleString("en-IN")}}`;
 }}
 
+function calcOrderFrictionJS(price, qty, side) {{
+  const to = price * qty;
+  const brok = Math.min(20.0, 0.0003 * to);
+  const exch = 0.0000297 * to;
+  const sebi = 0.000001 * to;
+  const gst = 0.18 * (brok + exch + sebi);
+  const stamp = side === "BUY" ? 0.00003 * to : 0.0;
+  const stt = side === "SELL" ? 0.00025 * to : 0.0;
+  return brok + exch + sebi + gst + stamp + stt;
+}}
+
+function calcTradeFrictionJS(entryPx, exitPx, qty, dir) {{
+  if (qty <= 0 || entryPx <= 0 || exitPx <= 0) return 0.0;
+  if (dir === "LONG") {{
+    return calcOrderFrictionJS(entryPx, qty, "BUY") + calcOrderFrictionJS(exitPx, qty, "SELL");
+  }}
+  return calcOrderFrictionJS(entryPx, qty, "SELL") + calcOrderFrictionJS(exitPx, qty, "BUY");
+}}
+
 function getNotionalPerTrade() {{
   const cap = Math.max(1000, parseFloat(capInput.value) || 100000);
   const lev = Math.max(1, parseFloat(levInput.value) || 4.5);
@@ -1149,22 +1173,26 @@ function calcExpMetrics(rowsList, notional) {{
   const ordered = [...rowsList].sort((a, b) => (parseInt(a.dataset.outep || "0", 10) - parseInt(b.dataset.outep || "0", 10)) || (parseInt(a.dataset.inep || "0", 10) - parseInt(b.dataset.inep || "0", 10)));
   const cap = Math.max(1000, parseFloat(capInput.value) || 100000);
   let eq = cap, peak = cap, maxDdRs = 0;
-  let wins = 0, losses = 0, eods = 0, amb = 0, gwRs = 0, glRs = 0, netRs = 0;
+  let wins = 0, losses = 0, eods = 0, amb = 0, gwRs = 0, glRs = 0, netRs = 0, fricRs = 0;
   const mRs = {{ "2026-01": 0, "2026-02": 0, "2026-03": 0 }};
   for (const tr of ordered) {{
     const out = tr.dataset.out;
     if (out === "UNFILLED") continue;
     const entryPx = parseFloat(tr.dataset.entrypx || "0");
+    const exitPx = parseFloat(tr.dataset.exitpx || "0");
     const pnlPts = parseFloat(tr.dataset.pnlpts || "0");
     const qty = entryPx > 0 ? Math.floor(notional / entryPx) : 0;
-    const rs = qty * pnlPts;
+    const gross = qty * pnlPts;
+    const f = calcTradeFrictionJS(entryPx, exitPx, qty, tr.dataset.dir);
+    const rs = gross - f;
     if (out === "WIN") wins++;
     else if (out === "LOSS") losses++;
     else if (out === "EOD_EXIT") eods++;
     if (tr.dataset.amb === "1") amb++;
-    netRs += rs;
-    if (rs > 0) gwRs += rs;
-    else if (rs < 0) glRs += -rs;
+    netRs += gross;
+    fricRs += f;
+    if (gross > 0) gwRs += gross;
+    else if (gross < 0) glRs += -gross;
     const ym = tr.dataset.date.slice(0, 7);
     if (ym in mRs) mRs[ym] += rs;
     eq += rs;
@@ -1174,10 +1202,13 @@ function calcExpMetrics(rowsList, notional) {{
   }}
   const n = wins + losses + eods;
   const wr = n > 0 ? (wins / n) * 100 : 0;
+  const preTaxRs = netRs - fricRs;
+  const taxRs = preTaxRs > 0 ? preTaxRs * 0.30 : 0;
+  const postTaxRs = preTaxRs - taxRs;
   const avgRs = n > 0 ? netRs / n : 0;
   const pf = glRs > 0 ? (gwRs / glRs).toFixed(2) : (gwRs > 0 ? "INF" : "0.00");
   const ddPct = (maxDdRs / cap) * 100;
-  return {{ n, wins, losses, eods, wr, amb, netRs, avgRs, pf, maxDdRs, ddPct, mRs }};
+  return {{ n, wins, losses, eods, wr, amb, netRs, fricRs, postTaxRs, avgRs, pf, maxDdRs, ddPct, mRs }};
 }}
 
 function renderProposalMatrix() {{
@@ -1213,6 +1244,8 @@ function renderProposalMatrix() {{
       `<td>${{m.wr.toFixed(1)}}%</td>` +
       `<td>${{m.amb}}</td>` +
       `<td style="color:${{m.netRs >= 0 ? "#26a69a" : "#ef5350"}};font-weight:700;">${{formatINR(m.netRs)}}</td>` +
+      `<td style="color:#f5c542;">&#8377;${{Math.round(m.fricRs).toLocaleString("en-IN")}}</td>` +
+      `<td style="color:${{m.postTaxRs >= 0 ? "#26a69a" : "#ef5350"}};font-weight:700;">${{formatINR(m.postTaxRs)}}</td>` +
       `<td style="color:${{m.avgRs >= 0 ? "#26a69a" : "#ef5350"}};">${{formatINR(m.avgRs)}}</td>` +
       `<td><b>${{m.pf}}</b></td>` +
       `<td>&#8377;${{Math.round(m.maxDdRs).toLocaleString("en-IN")}} (${{m.ddPct.toFixed(1)}}%)</td>` +
@@ -1324,7 +1357,7 @@ function renderR1Summary(scopeRows, includeAmb) {{
 
 function recalcStats(activeRows) {{
   let wins = 0, losses = 0, eods = 0, unfilled = 0;
-  let grossWin = 0, grossLoss = 0, totalPnl = 0, totalPnlRs = 0;
+  let grossWin = 0, grossLoss = 0, totalPnl = 0, totalPnlRs = 0, totalFricRs = 0;
   const byDay = new Map();
 
   for (const tr of activeRows) {{
@@ -1343,6 +1376,12 @@ function recalcStats(activeRows) {{
     if (out !== "UNFILLED") {{
       totalPnl += pnl;
       totalPnlRs += pnlRs;
+      totalFricRs += calcTradeFrictionJS(
+        parseFloat(tr.dataset.entrypx || "0"),
+        parseFloat(tr.dataset.exitpx || "0"),
+        parseInt(tr.dataset.qty || "0", 10),
+        tr.dataset.dir
+      );
       if (pnl > 0) grossWin += pnl;
       else if (pnl < 0) grossLoss += -pnl;
     }}
@@ -1429,6 +1468,14 @@ function recalcStats(activeRows) {{
   const cap = Math.max(1000, parseFloat(capInput.value) || 100000);
   const roi = (totalPnlRs / cap) * 100;
   document.getElementById("kpiPnlRsSub").textContent = `ROI on Cap: ${{roi >= 0 ? "+" : ""}}${{roi.toFixed(2)}}%`;
+  document.getElementById("kpiFricRs").innerHTML = `&#8377;${{Math.round(totalFricRs).toLocaleString("en-IN")}}`;
+  const preTaxRs = totalPnlRs - totalFricRs;
+  const tax30Rs = preTaxRs > 0 ? preTaxRs * 0.30 : 0;
+  const postTaxRs = preTaxRs - tax30Rs;
+  const kpiPostTax = document.getElementById("kpiPostTaxRs");
+  kpiPostTax.innerHTML = formatINR(postTaxRs);
+  kpiPostTax.style.color = postTaxRs >= 0 ? "#26a69a" : "#ef5350";
+  document.getElementById("kpiPostTaxSub").innerHTML = `Pre-tax: ${{formatINR(preTaxRs)}} &middot; Tax 30%: &#8377;${{Math.round(tax30Rs).toLocaleString("en-IN")}}`;
   document.getElementById("dailyDayCount").textContent = String(sortedDates.length);
   dailyTbody.innerHTML = dailyHtml.join("");
 }}
