@@ -382,7 +382,7 @@ def _write_ledger_html(
         sc = str(r["Scenario"])
         direction = str(r["Direction"])
         note = str(r.get("Note") or "")
-        is_amb = "1" if note in ("same_bar_entry_and_sl", "same_bar_target_and_sl") else "0"
+        is_amb = "1" if note in ("same_bar_entry_and_sl", "same_bar_target_and_sl", "same_1m_entry_and_sl", "same_1m_target_and_sl") else "0"
         entry_px = float(r["Entry_Price"])
         pnl_pts = float(r["PnL_Pts"])
         pnl_pct = float(r["PnL_Pct"])

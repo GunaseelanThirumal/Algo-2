@@ -141,3 +141,29 @@ Tested on `2025` (`57,918` filled trades) with monthly `₹1L` reset, daily comp
 | **Exp 2 + Colour Streak `>= 5`** | 243 | 9.9% | 29 | +₹11,433 | ₹49,901 | -₹38,467 | ₹0 | **-₹38,467 (-38.5%)** |
 
 **Decision:** Although `Streak >= 3` reduced trades and improved 2025 Gross PnL (flipping `Exp 1` from `-₹8.6k` to `+₹1.45L` gross), **no variant reached the `>= +70%` post-tax gate in 2025** (best was `-₹3,030` / `-3.0%`), so it was **not** promoted to the 10+ year run.
+
+---
+
+## 7. 1-Minute Ambiguity (`AMB`) Resolution & Updated 2025 `3/4/5` Candle Results (`resolve_amb_1m.py`)
+
+Resolved 5m same-bar `AMB` trades (`same_bar_entry_and_sl` / `same_bar_target_and_sl`) by replaying 1-minute OHLCV bars from `AlgoTrading-OpenAlgo/data/raw_parquet/` (`minute/` & `minute_kite_missing/`).
+
+### 7.1 Q1 2026 Ledger (`output/trade_ledger_2026_Jan_Mar.csv` & `.html`)
+- **Coverage:** `596 / 597` (`99.8%`) resolved; **`1` missing (`HEGAM`)**.
+- **Breakdown:** `329` clean 1m SL (`stop_loss_hit_1m`), `24` flipped to `WIN` (`target_hit_1m`), `15` flipped to `UNFILLED` (`entry_not_filled_eod_1m`), `6` flipped to `EOD_EXIT` (`squared_off_eod_1m`), `222` remained 1m-ambiguous (`220` `same_1m_entry_and_sl` + `2` `same_1m_target_and_sl`) → total `AMB` reduced from **`597` → `223`**.
+
+### 7.2 2025 Full-Year 1m Resolution & Updated `3 / 4 / 5` Consecutive Candle Test
+- **Coverage:** `11,329 / 11,330` (`99.99%`) resolved; **`1` missing (`NIFTY 50`)**.
+- **Breakdown:** `6,415` clean 1m SL, `227` flipped to `WIN`, `69` flipped to `UNFILLED`, `75` flipped to `EOD_EXIT`, `4,543` remained 1m-ambiguous (`4,531` `same_1m_entry_and_sl` + `12` `same_1m_target_and_sl`).
+
+| Configuration (2025 After 1m AMB Resolution) | Trades | WR | AMB | Gross PnL (₹) | Friction (₹) | Pre-Tax (₹) | Tax (₹) | Post-Tax (₹ \| %) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| **Baseline Unfiltered + 1-Slot (`Rank RVol`)** | 1,750 | 16.3% | 291 | -₹2,82,860 | ₹2,98,306 | -₹5,81,166 | ₹0 | **-₹5,81,166 (-581.2%)** |
+| **Exp 1 (`Var A`) + 1-Slot (`Rank RVol`)** | 963 | 18.5% | 24 | -₹27,327 | ₹1,83,533 | -₹2,10,860 | ₹0 | **-₹2,10,860 (-210.9%)** |
+| **Exp 1 + Close Streak `>= 3`** *(best 2025)* | 595 | 13.8% | 17 | **+₹1,50,436** | ₹1,24,701 | **+₹25,735** | ₹12,447 | **+₹13,289 (+13.3%)** |
+| **Exp 1 + Colour Streak `>= 3`** | 614 | 12.9% | 15 | **+₹1,50,361** | ₹1,29,077 | **+₹21,284** | ₹18,875 | **+₹2,409 (+2.4%)** |
+| **Exp 2 (`Var B`) + 1-Slot (`Rank RVol`)** | 835 | 19.4% | 20 | +₹21,011 | ₹1,69,520 | -₹1,48,509 | ₹0 | **-₹1,48,509 (-148.5%)** |
+| **Exp 2 + Close Streak `>= 3`** | 501 | 12.4% | 16 | +₹61,565 | ₹1,02,492 | -₹40,927 | ₹0 | **-₹40,927 (-40.9%)** |
+| **Exp 2 + Colour Streak `>= 5`** | 243 | 9.9% | 4 | +₹11,434 | ₹49,900 | -₹38,467 | ₹0 | **-₹38,467 (-38.5%)** |
+
+**Decision:** 1-minute resolution turned `Exp 1 + Streak >= 3` positive (`+₹13,289` / `+13.3%` post-tax), but it still fell short of the **`>= +70%` (`+₹70,000`)** gate.
