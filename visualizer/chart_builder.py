@@ -44,7 +44,15 @@ def _serialize_htf_bars(bars: Sequence[HTFBar]) -> list[dict]:
 
 
 def _level_key(lv: HTFLevel) -> tuple:
-    return (lv.kind, lv.price, lv.pivot_time_30m, lv.pivot_time_2h, lv.confirmed_at, lv.window_days_used)
+    return (
+        lv.kind,
+        lv.price,
+        lv.pivot_time_30m,
+        lv.pivot_time_2h,
+        lv.confirmed_at,
+        lv.window_days_used,
+        lv.fractal_depth,
+    )
 
 
 def _serialize_level(lv: HTFLevel) -> dict:
@@ -58,6 +66,7 @@ def _serialize_level(lv: HTFLevel) -> dict:
         "tconf": int(lv.confirmed_at.timestamp()),
         "tsconf": lv.confirmed_at.strftime("%Y-%m-%d %H:%M"),
         "win": lv.window_days_used,
+        "depth": lv.fractal_depth,
     }
 
 
@@ -73,6 +82,9 @@ def _compress_states(states: Sequence[SRState]) -> tuple[list[dict], list[int]]:
             tuple(_level_key(lv) for lv in st.lowest_levels),
             st.window_days_highest,
             st.window_days_lowest,
+            st.market_regime.value,
+            st.regime_swing.value,
+            st.regime_ema_adx.value,
         )
         idx = key_to_idx.get(sig)
         if idx is None:
@@ -84,6 +96,9 @@ def _compress_states(states: Sequence[SRState]) -> tuple[list[dict], list[int]]:
                     "lo": [_serialize_level(lv) for lv in st.lowest_levels],
                     "win_hi": st.window_days_highest,
                     "win_lo": st.window_days_lowest,
+                    "reg": st.market_regime.value,
+                    "regSw": st.regime_swing.value,
+                    "regAdx": st.regime_ema_adx.value,
                 }
             )
         state_indices.append(idx)
@@ -96,12 +111,20 @@ def _serialize_ttf_signal(sig: ReversalSignal) -> dict:
         "scenario": sig.scenario.value,
         "kind": sig.level.kind,
         "levelPrice": sig.level.price,
+        "depth": sig.level.fractal_depth,
         "tTouch": int(sig.touch_time.timestamp()),
         "tsTouch": sig.touch_time.strftime("%Y-%m-%d %H:%M"),
         "tRev": int(sig.reversal_time.timestamp()),
         "tsRev": sig.reversal_time.strftime("%Y-%m-%d %H:%M"),
         "revHigh": sig.reversed_candle_high,
         "revLow": sig.reversed_candle_low,
+        "revClose": sig.reversed_candle_close,
+        "boHigh": sig.breakout_candle_high,
+        "boLow": sig.breakout_candle_low,
+        "boClose": sig.breakout_candle_close,
+        "bemPct": round(sig.bem_pct * 100.0, 4),
+        "atr5m": round(sig.atr_5m, 4) if sig.atr_5m is not None else None,
+        "regime": sig.market_regime,
         "tgtPrice": sig.target_price,
         "tTgt": int(sig.target_pivot_time.timestamp()) if sig.target_pivot_time else None,
         "tsTgt": sig.target_pivot_time.strftime("%Y-%m-%d %H:%M") if sig.target_pivot_time else None,
@@ -135,6 +158,8 @@ def build_verification_html(
         session_start_hour=config.session_start_hour,
         session_start_minute=config.session_start_minute,
         include_partial_eod_bar=config.include_partial_eod_bar,
+        exclude_evening_sessions=config.exclude_evening_sessions,
+        max_session_open_delay_minutes=config.max_session_open_delay_minutes,
     )
     for c in candles_5m:
         htf_resampler.update(c)
@@ -154,13 +179,13 @@ def build_verification_html(
             raise ValueError(
                 f"Length mismatch: got {len(candles_5m)} candles and {len(ttf_states)} ttf_states."
             )
-        seen_days: set[str] = set()
+        seen_sigs: set[tuple] = set()
         for st in ttf_states:
             for sig in st.new_signals:
-                day_key = sig.reversal_time.strftime("%Y-%m-%d")
-                if day_key in seen_days:
+                sig_key = (sig.reversal_time, sig.level.kind, sig.level.price)
+                if sig_key in seen_sigs:
                     continue
-                seen_days.add(day_key)
+                seen_sigs.add(sig_key)
                 ttf_signals_serialized.append(_serialize_ttf_signal(sig))
 
     payload = {
@@ -427,6 +452,14 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
         </div>
       </div>
 
+      <div class="card" id="tradeAuditCard" style="display:none;">
+        <div class="card-title">
+          <span style="color:#4ea1ff;">Trade Decision Audit</span>
+          <span id="tradeAuditBadge"></span>
+        </div>
+        <div id="tradeAuditBody" style="font-size:11.5px;line-height:1.5;"></div>
+      </div>
+
       <div class="card">
         <div class="card-title">
           <span style="color:#f23645;">Highest (Resistance)</span>
@@ -471,6 +504,9 @@ const winLoBadge = document.getElementById("winLoBadge");
 const ttfCard = document.getElementById("ttfCard");
 const ttfList = document.getElementById("ttfList");
 const ttfCountBadge = document.getElementById("ttfCountBadge");
+const tradeAuditCard = document.getElementById("tradeAuditCard");
+const tradeAuditBadge = document.getElementById("tradeAuditBadge");
+const tradeAuditBody = document.getElementById("tradeAuditBody");
 const noTtfBanner = document.getElementById("noTtfBanner");
 const clickAuditChk = document.getElementById("clickAuditChk");
 const tfLinesChk = document.getElementById("tfLinesChk");
@@ -486,9 +522,39 @@ const _urlParams = new URLSearchParams(window.location.search);
 const _deepTs = _urlParams.get("ts") ? parseInt(_urlParams.get("ts"), 10) : null;
 const _deepEntry = _urlParams.get("entry") ? parseFloat(_urlParams.get("entry")) : null;
 const _deepSl = _urlParams.get("sl") ? parseFloat(_urlParams.get("sl")) : null;
+const _deepTgt = _urlParams.get("tgt") ? parseFloat(_urlParams.get("tgt")) : null;
 const _deepInTs = _urlParams.get("in_ts") ? parseInt(_urlParams.get("in_ts"), 10) : null;
 const _deepOutTs = _urlParams.get("out_ts") ? parseInt(_urlParams.get("out_ts"), 10) : null;
 const _deepOut = _urlParams.get("out") || null;
+const _deepMeta = {
+  dir: _urlParams.get("dir"),
+  prevC: _urlParams.get("prev_c"),
+  boC: _urlParams.get("bo_c"),
+  boH: _urlParams.get("bo_h"),
+  boL: _urlParams.get("bo_l"),
+  revC: _urlParams.get("rev_c"),
+  bem: _urlParams.get("bem"),
+  br1: _urlParams.get("br1"),
+  br2: _urlParams.get("br2"),
+  ra1: _urlParams.get("ra1"),
+  ra2: _urlParams.get("ra2"),
+  atr: _urlParams.get("atr"),
+  reg: _urlParams.get("reg"),
+  regSw: _urlParams.get("reg_sw"),
+  regAdx: _urlParams.get("reg_adx"),
+  depth: _urlParams.get("depth"),
+  rPts: _urlParams.get("r_pts"),
+  slPct: _urlParams.get("sl_pct"),
+  rmult: _urlParams.get("rmult"),
+  qty: _urlParams.get("qty"),
+  gross: _urlParams.get("gross"),
+  fric: _urlParams.get("fric"),
+  net: _urlParams.get("net"),
+  to20: _urlParams.get("to20"),
+  rvol: _urlParams.get("rvol"),
+  note: _urlParams.get("note"),
+  exitPx: _urlParams.get("exit_px"),
+};
 replaySlider.max = String(DATA.c5m.length - 1);
 replaySlider.value = String(asOf5mIdx);
 
@@ -622,14 +688,15 @@ function formatNum(v) {
 function updateSidebar() {
   const bar5 = DATA.c5m[asOf5mIdx];
   const st = getAsOfState();
-  asOfPill.textContent = `As-Of 5m: ${bar5.ts} IST`;
+  const regBadge = st.reg ? ` · Regime: ${st.reg}` : "";
+  asOfPill.textContent = `As-Of 5m: ${bar5.ts} IST${regBadge}`;
   winHiBadge.textContent = `Win: ${st.win_hi}d`;
   winLoBadge.textContent = `Win: ${st.win_lo}d`;
 
   hiList.innerHTML = st.hi.length
     ? st.hi.map((lv, i) => `
         <div class="level-row hi">
-          <div class="level-price"><span>H${i + 1}</span><span>${formatNum(lv.price)}</span></div>
+          <div class="level-price"><span>H${i + 1} (${lv.depth || 2}L/${lv.depth || 2}R)</span><span>${formatNum(lv.price)}</span></div>
           <div class="level-sub">30m: ${lv.ts30} · 2h: ${lv.ts2h}</div>
           <div class="level-sub">Confirmed: ${lv.tsconf} (${lv.win}d)</div>
         </div>`).join("")
@@ -638,7 +705,7 @@ function updateSidebar() {
   loList.innerHTML = st.lo.length
     ? st.lo.map((lv, i) => `
         <div class="level-row lo">
-          <div class="level-price"><span>L${i + 1}</span><span>${formatNum(lv.price)}</span></div>
+          <div class="level-price"><span>L${i + 1} (${lv.depth || 2}L/${lv.depth || 2}R)</span><span>${formatNum(lv.price)}</span></div>
           <div class="level-sub">30m: ${lv.ts30} · 2h: ${lv.ts2h}</div>
           <div class="level-sub">Confirmed: ${lv.tsconf} (${lv.win}d)</div>
         </div>`).join("")
@@ -652,24 +719,59 @@ function updateSidebar() {
   if (!activeSig && daySigs.length > 0) {
     activeSig = daySigs[daySigs.length - 1];
   }
+  if (activeSig && ((_deepTs !== null && activeSig.tRev === _deepTs) || activeSig.scenario === "bof_strict")) {
+    tradeAuditCard.style.display = "block";
+    const m = _deepMeta;
+    const isDeep = (_deepTs !== null && activeSig.tRev === _deepTs);
+    const dir = (isDeep && m.dir) ? m.dir : (activeSig.kind === "highest" ? "SHORT" : "LONG");
+    const tgtShow = (isDeep && _deepTgt !== null && !isNaN(_deepTgt)) ? _deepTgt : activeSig.tgtPrice;
+    const entShow = (isDeep && _deepEntry !== null && !isNaN(_deepEntry)) ? _deepEntry : activeSig.revClose;
+    const slShow = (isDeep && _deepSl !== null && !isNaN(_deepSl)) ? _deepSl : (dir === "SHORT" ? Math.max(activeSig.revHigh, activeSig.boHigh || 0) : Math.min(activeSig.revLow, activeSig.boLow || 1e12));
+    tradeAuditBadge.textContent = (isDeep && _deepOut) ? _deepOut : dir;
+    tradeAuditBadge.style.color = _deepOut === "WIN" ? "#26a69a" : (_deepOut === "LOSS" ? "#ef5350" : "#f5c542");
+    const row = (k, v, c) => `<div style="display:flex;justify-content:space-between;gap:8px;border-bottom:1px solid rgba(255,255,255,0.05);padding:2px 0;"><span style="color:#787b86;">${k}</span><span style="font-weight:600;color:${c || '#d1d4dc'};">${v}</span></div>`;
+    let htmlRows = "";
+    htmlRows += row("Direction / Rule", `${dir} · ${activeSig.scenario === "bof_strict" ? "BOF Strict" : activeSig.scenario}`, dir === "SHORT" ? "#ef5350" : "#26a69a");
+    htmlRows += row("VRZ Level / Depth", `${formatNum(activeSig.levelPrice)} (${(isDeep && m.depth) ? m.depth : (activeSig.depth || 2)}L/R)`);
+    htmlRows += row("HTF Regime (Sw2h / ADX)", `${(isDeep && m.regSw) ? m.regSw : (st.regSw || activeSig.regime || "-")} / ${(isDeep && m.regAdx) ? m.regAdx : (st.regAdx || "-")}`);
+    htmlRows += row("Breakout t (PrevC → C_t)", `${activeSig.tsTouch.slice(11)} · ${(isDeep && m.prevC) ? m.prevC : "-"} &rarr; ${activeSig.boClose ? formatNum(activeSig.boClose) : (m.boC || "-")}`);
+    htmlRows += row("BEM % (<=1.00%)", `${(activeSig.bemPct !== undefined && activeSig.bemPct !== null) ? Number(activeSig.bemPct).toFixed(3) : (m.bem || "-")}%`);
+    if (activeSig.boHigh || m.boH) htmlRows += row("BO Extreme H_t / L_t", `${activeSig.boHigh ? formatNum(activeSig.boHigh) : m.boH} / ${activeSig.boLow ? formatNum(activeSig.boLow) : m.boL}`);
+    if (isDeep && m.br1) htmlRows += row("Candle t Body% / ATRx", `${m.br1}% / ${m.ra1 || "-"}x`);
+    htmlRows += row("Failure t+1 (RevC)", `${activeSig.tsRev.slice(11)} · ${activeSig.revClose ? formatNum(activeSig.revClose) : (m.revC || "-")}`);
+    if (isDeep && m.br2) htmlRows += row("Candle t+1 Body% / ATRx", `${m.br2}% / ${m.ra2 || "-"}x`);
+    htmlRows += row("5m ATR(14)", activeSig.atr5m ? Number(activeSig.atr5m).toFixed(2) : (m.atr || "-"));
+    if (entShow) htmlRows += row("Entry (t+2 Open)", formatNum(entShow), "#4ea1ff");
+    if (slShow) htmlRows += row("SL (2-Bar Extreme)", `${formatNum(slShow)}${(isDeep && m.slPct) ? ` (${m.slPct}%)` : ""}`, "#ff9800");
+    if (tgtShow !== null && tgtShow !== undefined) htmlRows += row("Target (3R)", formatNum(tgtShow), "#f5c542");
+    if (isDeep && m.rPts) htmlRows += row("Risk R / Qty", `&#8377;${m.rPts} × ${m.qty || 0} sh`);
+    if (isDeep && _deepOut) htmlRows += row("Exit / Realized R", `${m.exitPx || "-"} (${m.rmult ? Number(m.rmult).toFixed(2) + "R" : "-"})`, _deepOut === "WIN" ? "#26a69a" : "#ef5350");
+    if (isDeep && m.net) htmlRows += row("Gross / Fric / Net ₹", `${m.gross} / ${m.fric} / ${m.net}`, Number(m.net) >= 0 ? "#26a69a" : "#ef5350");
+    if (isDeep && (m.to20 || m.rvol)) htmlRows += row("20D TO / RVol", `&#8377;${m.to20 || "-"}Cr / ${m.rvol || "-"}x`);
+    if (isDeep && m.note) htmlRows += row("Exit Note", m.note);
+    tradeAuditBody.innerHTML = htmlRows;
+  } else {
+    tradeAuditCard.style.display = "none";
+  }
+
   if (allSigs.length > 0) {
     ttfCard.style.display = "block";
     ttfCountBadge.textContent = `${visibleSigs.length}/${allSigs.length}`;
     noTtfBanner.style.display = activeSig ? "none" : "block";
     const statusHeader = activeSig
       ? ""
-      : `<div style="background:rgba(239,83,80,0.16);border:1px solid #ef5350;color:#ff8a80;padding:6px 8px;border-radius:4px;margin-bottom:8px;font-weight:600;">No valid TTF scenario on ${barDay} up to ${bar5.ts.slice(11)}</div>`;
+      : `<div style="background:rgba(239,83,80,0.16);border:1px solid #ef5350;color:#ff8a80;padding:6px 8px;border-radius:4px;margin-bottom:8px;font-weight:600;">No valid TTF/BOF signal on ${barDay} up to ${bar5.ts.slice(11)}</div>`;
     ttfList.innerHTML = statusHeader + (visibleSigs.length
       ? visibleSigs.slice().reverse().map((s) => {
-          const scLabel = s.scenario.replace("scenario_", "Scenario ");
+          const scLabel = s.scenario === "bof_strict" ? "BOF Strict" : s.scenario.replace("scenario_", "Scenario ");
           const dir = s.kind === "highest" ? "SHORT" : "LONG";
-          const tgtTxt = s.tgtPrice !== null ? `${formatNum(s.tgtPrice)} (${s.tsTgt})` : "None";
+          const tgtTxt = s.tgtPrice !== null ? `${formatNum(s.tgtPrice)}${s.tsTgt ? ` (${s.tsTgt})` : " (3R)"}` : "None";
           const isSel = activeSig && activeSig.tRev === s.tRev && activeSig.levelPrice === s.levelPrice;
           const bgStyle = isSel ? "background:rgba(245,197,66,0.14);" : "";
           return `
-            <div class="level-row" onclick="jumpToSignal(${s.tRev})" style="border-left-color:#f5c542;cursor:pointer;${bgStyle}" title="Click to inspect this signal & its 1 target line">
+            <div class="level-row" onclick="jumpToSignal(${s.tRev})" style="border-left-color:#f5c542;cursor:pointer;${bgStyle}" title="Click to inspect this signal & its target line">
               <div class="level-price"><span>${scLabel} · ${dir}</span><span>@${formatNum(s.levelPrice)}</span></div>
-              <div class="level-sub">Break: ${s.tsTouch} · Rev: ${s.tsRev}</div>
+              <div class="level-sub">Break: ${s.tsTouch} · Rev: ${s.tsRev}${s.bemPct ? ` · BEM ${Number(s.bemPct).toFixed(2)}%` : ""}</div>
               <div class="level-sub" style="color:#f5c542;">Target: ${tgtTxt}</div>
             </div>`;
         }).join("")
@@ -902,7 +1004,7 @@ function draw() {
     targetSig = daySigs[daySigs.length - 1];
   }
   for (const s of visSigs) {
-    const scShort = s.scenario.replace("scenario_", "S");
+    const scShort = s.scenario === "bof_strict" ? "BOF" : s.scenario.replace("scenario_", "S");
     const touchX = findPivotX(s.tTouch);
     const revX = findPivotX(s.tRev);
     const revBarIdx = bars.findIndex((b) => b.t >= s.tRev);
@@ -910,7 +1012,7 @@ function draw() {
       ? (yForPrice(bars[revBarIdx].h) - 14)
       : yForPrice(s.levelPrice);
 
-    // Touch dot (blue)
+    // Touch / Breakout candle marker (blue dot)
     if (touchX >= PAD.left && touchX <= PAD.left + plotW) {
       ctx.fillStyle = "#4ea1ff";
       ctx.beginPath();
@@ -918,21 +1020,26 @@ function draw() {
       ctx.fill();
     }
 
-    // Reversal badge (S1 / S2 / S3)
+    // Reversal / BOF badge
     if (revX >= PAD.left && revX <= PAD.left + plotW) {
       const isSelected = targetSig && targetSig.tRev === s.tRev && targetSig.levelPrice === s.levelPrice;
+      const bw = scShort.length > 2 ? 32 : 26;
       ctx.fillStyle = isSelected ? "#f5c542" : "#2962ff";
-      ctx.fillRect(revX - 13, markerY - 11, 26, 16);
+      ctx.fillRect(revX - bw / 2, markerY - 11, bw, 16);
       ctx.fillStyle = isSelected ? "#131722" : "#ffffff";
       ctx.font = "bold 10px -apple-system, sans-serif";
-      ctx.fillText(scShort, revX - 7, markerY + 1);
+      ctx.fillText(scShort, revX - bw / 2 + 5, markerY + 1);
     }
   }
 
-  // Draw Step 3 Target line (yellow dashed) ONLY for the single selected/active signal
-  if (targetSig && targetSig.tgtPrice !== null && targetSig.tTgt !== null) {
-    const ty = yForPrice(targetSig.tgtPrice);
-    const tx1 = Math.max(PAD.left, Math.min(rayEndX, findPivotX(targetSig.tTgt)));
+  // Draw Target line (yellow dashed) — supports both Step 3 5m pivot targets (tTgt) and V3 fixed 3R targets (_deepTgt / tRev)
+  const activeTgtPrice = (targetSig && _deepTgt !== null && !isNaN(_deepTgt) && targetSig.tRev === _deepTs)
+    ? _deepTgt
+    : (targetSig ? targetSig.tgtPrice : null);
+  if (targetSig && activeTgtPrice !== null) {
+    const ty = yForPrice(activeTgtPrice);
+    const tgtStartTs = targetSig.tTgt !== null ? targetSig.tTgt : targetSig.tRev;
+    const tx1 = Math.max(PAD.left, Math.min(rayEndX, findPivotX(tgtStartTs)));
     ctx.strokeStyle = "#f5c542";
     ctx.lineWidth = 1.8;
     ctx.setLineDash([4, 4]);
@@ -942,18 +1049,20 @@ function draw() {
     ctx.stroke();
     ctx.setLineDash([]);
 
-    const rawTgtX = findPivotX(targetSig.tTgt);
-    if (rawTgtX >= PAD.left && rawTgtX <= PAD.left + plotW) {
-      ctx.fillStyle = "#f5c542";
-      ctx.beginPath();
-      ctx.arc(rawTgtX, ty, 4, 0, Math.PI * 2);
-      ctx.fill();
+    if (targetSig.tTgt !== null) {
+      const rawTgtX = findPivotX(targetSig.tTgt);
+      if (rawTgtX >= PAD.left && rawTgtX <= PAD.left + plotW) {
+        ctx.fillStyle = "#f5c542";
+        ctx.beginPath();
+        ctx.arc(rawTgtX, ty, 4, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
     ctx.fillStyle = "#f5c542";
     ctx.fillRect(PAD.left + plotW + 2, ty - 9, PAD.right - 4, 18);
     ctx.fillStyle = "#131722";
     ctx.font = "bold 11px -apple-system, sans-serif";
-    ctx.fillText(`TGT ${targetSig.tgtPrice.toFixed(1)}`, PAD.left + plotW + 4, ty + 4);
+    ctx.fillText(`TGT ${activeTgtPrice.toFixed(1)}`, PAD.left + plotW + 4, ty + 4);
   }
 
   // Draw Entry & SL lines when opened via Trade Ledger deep-link (?ts=...&entry=...&sl=...)
@@ -1005,8 +1114,8 @@ function draw() {
       let outStack = 0;
       if (_deepOutTs === targetSig.tRev) outStack += 1;
       if (_deepInTs !== null && _deepOutTs === _deepInTs) outStack += 1;
-      if (_deepOut === "WIN" && targetSig.tgtPrice !== null) {
-        drawTradeBadge(_deepOutTs, targetSig.tgtPrice, "#f5c542", "#131722", "T", outStack);
+      if (_deepOut === "WIN" && activeTgtPrice !== null) {
+        drawTradeBadge(_deepOutTs, activeTgtPrice, "#f5c542", "#131722", "T", outStack);
       } else if (_deepOut === "LOSS" && _deepSl !== null && !isNaN(_deepSl)) {
         drawTradeBadge(_deepOutTs, _deepSl, "#ff9800", "#131722", "SL", outStack);
       } else if (_deepOut === "EOD_EXIT") {
