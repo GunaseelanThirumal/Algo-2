@@ -1,7 +1,7 @@
 """Core HTF Support/Resistance Engine (zero-lookahead, live-ready)."""
 
 from .engine import HTFSREngine
-from .models import Candle, HTFLevel, HTFSRConfig, SRState, UncrossedMode
+from .models import Candle, HTFLevel, HTFSRConfig, MarketRegime, SRState, UncrossedMode
 from .resampler import CausalHTFResampler
 
 __all__ = [
@@ -10,6 +10,7 @@ __all__ = [
     "HTFLevel",
     "HTFSRConfig",
     "HTFSREngine",
+    "MarketRegime",
     "SRState",
     "UncrossedMode",
 ]

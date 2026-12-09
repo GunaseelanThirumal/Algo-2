@@ -2,6 +2,7 @@
 
 from .engine import TTFReversalEngine
 from .models import (
+    BreakoutEvent,
     ReversalScenario,
     ReversalSignal,
     TTFConfig,
@@ -10,6 +11,7 @@ from .models import (
 )
 
 __all__ = [
+    "BreakoutEvent",
     "ReversalScenario",
     "ReversalSignal",
     "TTFConfig",

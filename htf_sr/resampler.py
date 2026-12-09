@@ -64,17 +64,23 @@ class CausalHTFResampler:
         session_start_hour: int = 9,
         session_start_minute: int = 15,
         include_partial_eod_bar: bool = True,
+        exclude_evening_sessions: bool = False,
+        max_session_open_delay_minutes: int | None = None,
     ) -> None:
         self._session_start_time = time(session_start_hour, session_start_minute)
         self._regular_eod_time = time(15, 30)
         self._include_partial_eod_bar = include_partial_eod_bar
+        self._exclude_evening_sessions = exclude_evening_sessions
+        self._max_session_open_delay_minutes = max_session_open_delay_minutes
 
         self.bars_30m: list[HTFBar] = []
         self.bars_2h: list[HTFBar] = []
         self.completed_2h_index: dict[tuple[date, int], int] = {}
         self.trading_days: list[date] = []
+        self.day_to_idx: dict[date, int] = {}
 
         self._day_anchors: dict[date, datetime] = {}
+        self._skipped_days: set[date] = set()
         self._open_30m: _OpenBucket | None = None
         self._open_2h: _OpenBucket | None = None
         self._last_5m_ts: datetime | None = None
@@ -92,6 +98,7 @@ class CausalHTFResampler:
     def _get_session_anchor(self, ts: datetime) -> tuple[datetime, datetime | None]:
         d = ts.date()
         if d not in self._day_anchors:
+            self.day_to_idx[d] = len(self.trading_days)
             self.trading_days.append(d)
             if ts.time() >= self._regular_eod_time:
                 # Special evening session (e.g., Muhurat trading): anchor to first bar.
@@ -156,6 +163,33 @@ class CausalHTFResampler:
                 f"5m candles must be strictly chronological: got {ts} after {self._last_5m_ts}"
             )
         self._last_5m_ts = ts
+        d = ts.date()
+
+        if self._exclude_evening_sessions and ts.time() >= self._regular_eod_time:
+            if self._open_30m is not None and self._open_30m.trading_date != d:
+                self._flush_30m()
+            if self._open_2h is not None and self._open_2h.trading_date != d:
+                self._flush_2h()
+            return
+
+        if d in self._skipped_days:
+            return
+
+        if self._max_session_open_delay_minutes is not None and d not in self._day_anchors:
+            nominal_open = ts.replace(
+                hour=self._session_start_time.hour,
+                minute=self._session_start_time.minute,
+                second=0,
+                microsecond=0,
+            )
+            if (ts - nominal_open).total_seconds() > self._max_session_open_delay_minutes * 60:
+                if self._open_30m is not None:
+                    self._flush_30m()
+                if self._open_2h is not None:
+                    self._flush_2h()
+                self._skipped_days.add(d)
+                return
+
         bar_close_ts = ts + timedelta(minutes=5)
 
         key_30m, start_30m, end_30m = self._compute_bucket_bounds(ts, 30)

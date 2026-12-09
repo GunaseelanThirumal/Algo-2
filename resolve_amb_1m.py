@@ -92,6 +92,7 @@ def resolve_trade_1m(
     rev_epoch: int,
     eod_hhmm: str,
     bars_1m: list[tuple[int, float, float, float, float]],
+    entry_mode: str = "level_limit_offset",
 ) -> tuple[str, int | None, int | None, float | None, str]:
     """Replay trade after rev_epoch on 1m bars up to eod_hhmm.
 
@@ -112,31 +113,36 @@ def resolve_trade_1m(
         last_bar = (ep, o, h, l, c)
 
         if status == "PENDING":
-            if l <= entry_px <= h:
+            if entry_mode == "failure_close":
+                # Market fill at t+2 Open: immediately open and evaluate this 1m bar.
                 entry_ep = ep
-                hit_sl = (h >= sl_px) if direction == "SHORT" else (l <= sl_px)
-                if hit_sl:
-                    # Check if subsequent 1m bars before EOD hit SL before Target (confirming definite LOSS regardless of intrabar order)
-                    sl_confirmed = False
-                    for ep2, _, h2, l2, _ in bars_1m[idx_b + 1:]:
-                        if datetime.fromtimestamp(ep2).strftime("%H:%M") >= eod_hhmm:
-                            break
-                        if direction == "SHORT":
-                            if h2 >= sl_px:
-                                sl_confirmed = True
-                                break
-                            if l2 <= tgt_px:
-                                break
-                        else:
-                            if l2 <= sl_px:
-                                sl_confirmed = True
-                                break
-                            if h2 >= tgt_px:
-                                break
-                    note = "stop_loss_hit_1m_confirmed" if sl_confirmed else "same_1m_entry_and_sl"
-                    return ("LOSS", entry_ep, ep, sl_px, note)
                 status = "OPEN"
-            continue
+            else:
+                if l <= entry_px <= h:
+                    entry_ep = ep
+                    hit_sl = (h >= sl_px) if direction == "SHORT" else (l <= sl_px)
+                    if hit_sl:
+                        # Check if subsequent 1m bars before EOD hit SL before Target (confirming definite LOSS regardless of intrabar order)
+                        sl_confirmed = False
+                        for ep2, _, h2, l2, _ in bars_1m[idx_b + 1:]:
+                            if datetime.fromtimestamp(ep2).strftime("%H:%M") >= eod_hhmm:
+                                break
+                            if direction == "SHORT":
+                                if h2 >= sl_px:
+                                    sl_confirmed = True
+                                    break
+                                if l2 <= tgt_px:
+                                    break
+                            else:
+                                if l2 <= sl_px:
+                                    sl_confirmed = True
+                                    break
+                                if h2 >= tgt_px:
+                                    break
+                        note = "stop_loss_hit_1m_confirmed" if sl_confirmed else "same_1m_entry_and_sl"
+                        return ("LOSS", entry_ep, ep, sl_px, note)
+                    status = "OPEN"
+                continue
 
         # status == "OPEN"
         if direction == "SHORT":
@@ -191,9 +197,10 @@ def main() -> None:
         sl_px = float(df.at[idx, "SL_Price"])
         tgt_px = float(df.at[idx, "Target_Price"])
         rev_ep = int(df.at[idx, "Rev_Epoch"])
+        entry_mode = str(df.at[idx, "Entry_Mode"]) if "Entry_Mode" in df.columns else "level_limit_offset"
 
         out, in_ep, out_ep, exit_px, note = resolve_trade_1m(
-            direction, entry_px, sl_px, tgt_px, rev_ep, args.eod_time, bars
+            direction, entry_px, sl_px, tgt_px, rev_ep, args.eod_time, bars, entry_mode=entry_mode
         )
         resolved_counts[note] += 1
 
@@ -208,10 +215,15 @@ def main() -> None:
             pts = (entry_px - exit_px) if direction == "SHORT" else (exit_px - entry_px)
             df.at[idx, "PnL_Pts"] = round(pts, 2)
             df.at[idx, "PnL_Pct"] = round(pts / entry_px * 100.0, 3)
+            if "R_Pts" in df.columns and "R_Multiple" in df.columns:
+                r_pts = float(df.at[idx, "R_Pts"])
+                df.at[idx, "R_Multiple"] = round(pts / r_pts, 4) if r_pts > 0 else 0.0
         else:
             df.at[idx, "Exit_Price"] = float("nan")
             df.at[idx, "PnL_Pts"] = 0.0
             df.at[idx, "PnL_Pct"] = 0.0
+            if "R_Multiple" in df.columns:
+                df.at[idx, "R_Multiple"] = 0.0
 
     print("Resolution breakdown:", dict(resolved_counts), flush=True)
     out_path = Path(args.out_csv) if args.out_csv else Path(args.csv)

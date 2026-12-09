@@ -229,3 +229,55 @@ All three offsets were backtested on `2026-01-01` to `2026-03-30` (399 symbols, 
 | **Combined (`Ent<=5 + Stag60m`)** | Exp 2 (`Var B` + 1-Slot RR) | 130 (`27:52:51` \| `36`) | 20.8% | +₹1,21,953 | ₹26,713 | +₹95,240 | ₹28,572 | **+₹66,668** |
 
 - **Decision:** Neither rule improved the filtered `1-Slot` experiments (`Exp 1` dropped from `+₹80,840` to `+₹57,674` / `+₹31,682` / `+₹30,852`; `Exp 2` dropped from `+₹93,241` to `+₹78,684` / `+₹61,223` / `+₹66,668`). Both remain **disabled by default (`0`)** while kept configurable via CLI flags.
+
+---
+
+## 10. Trading Instruction V3 (BOF-Aligned / `ssrn-5851462.pdf`) Implementation & Research (`bof_research` Branch)
+
+### 10.1 Configurable V3 Architecture (Preserving V2 Defaults & Causal Unit Tests)
+- **`htf_sr/` (`models.py`, `resampler.py`, `engine.py`, `__init__.py`):**
+  - Added `fractal_depth: int = 2` on `HTFLevel` (counts symmetric confirming 30m bars beyond `2L/2R`).
+  - Added `MarketRegime` (`UPTREND`, `DOWNTREND`, `RANGING`) on `SRState` computed causally at `TD-1` close, supporting pure price-action `swing_structure` (`2h`/`30m` HH+HL vs LH+LL with MSB check), `ema_adx` (EMA slope + Wilder ADX), and `none`.
+  - Added configurable `require_2h_confirmation`, `exclude_evening_sessions`, `max_session_open_delay_minutes`, lazy fractal scanning, and tail-windowed ADX/EMA (`~4.2x` speedup on 11-year symbol runs).
+- **`ttf_reversal/` (`models.py`, `engine.py`, `__init__.py`):**
+  - Added `ReversalScenario.BOF_STRICT` and V3 fields (`bof_mode`, `require_structural_break`, `max_bem_pct`, `max_bem_atr_mult`, `max_bof_per_level_per_side`, `bof_cap_scope` [`per_day` vs `per_vrz_lifetime`], `target_mode`, `regime_filter_enabled`, `min_body_to_range_ratio`, `max_candle_atr_mult`, `atr_period`, `no_new_entry_after_time`, `exclude_evening_sessions`, `max_session_open_delay_minutes`) + `TTFConfig.v3_bof_preset()`.
+  - Added `BreakoutEvent` and cumulative `n_bo`, `n_bof`, `n_bof_raw` counters on `TTFState` for $P(\text{BOF}) = N_{\text{BOF}} / N_{\text{BO}}$ reporting.
+- **`execution/` (`models.py`, `engine.py`) & `resolve_amb_1m.py`:**
+  - Added `entry_mode` (`level_limit_offset` vs `failure_close` filling at `t+2` Open), `sl_mode` (`reversed_candle` vs `sequence_extreme` $\max(H_t,H_{t+1}) / \min(L_t,L_{t+1})$), `target_mode` (`pivot_5m` vs `fixed_3r`), `sl_buffer_pct`, `fixed_risk_per_trade`, `max_notional_cap`, `min_sl_pct`, `recalc_r_at_fill`, and realized `r_multiple` on `TradeRecord` + `ExecutionConfig.v3_bof_preset()`.
+  - Extended `resolve_trade_1m()` in `resolve_amb_1m.py` with `entry_mode="failure_close"` 1m resolution.
+- **Unit & Zero-Lookahead Verification (`tests/test_bof_v3_causal.py`):**
+  - Verified close-only breakout trigger, structural break ($C_{t+1} < L_t$ / $> H_t$), BEM cap, body/range & ATR filters, `14:45` cutoff, regime gating, lifetime VRZ cap, `t+2` Open fill + 2-bar SL + `3R` + risk sizing, Muhurat session exclusion, 1m `failure_close` replay, and streaming vs stateless + future-mutation invariance (`14/14` tests passing).
+
+### 10.2 Q1 2026 Stepwise Ablation & Rule Isolation (`run_bof_research.py`, `399` Symbols, `15:10` EOD, 1m Resolved)
+
+| Experiment (`output/bof_v3_q1_2026_report.html`) | `N_BO` | `N_BOF` (`P`) | Filled (`W:L:E`) | WR | AMB | Total R (`Avg R`) | Uncapped Post-Tax | 1-Slot Post-Tax (DD) |
+|---|---:|---:|---|---:|---:|---:|---:|---:|
+| **0. V2 Baseline (`15:10` EOD)** | - | - | 3,207 (`728:2135:344`) | 22.7% | 20 | -120.4R (`-0.038R`) | -₹7,26,648 | -₹32,088 (`44.8%`) |
+| **1. + V3 Signal Only** (`Close BO + Struct Break`, V2 Exec/5mPiv) | 17,345 | 1,277 (`7.4%`) | 867 (`279:480:108`) | **32.2%** | 4 | **+19.2R (`+0.022R`)** | -₹1,22,265 | -₹15,754 (`43.3%`) |
+| **2. + V3 Execution** (`t+2 Open + 2-Bar SL + 3R`) | 17,345 | 1,277 (`7.4%`) | 1,097 (`166:636:295`) | 15.1% | **0** | **+20.1R (`+0.018R`)** | -₹1,40,118 | **-₹4,122 (`11.7%`)** |
+| **3. + Quality/BEM/Cutoff** (`Body>=0.35, ATR<=2.5x, BEM<=1%, 14:45`) | 17,929 | 752 (`4.2%`) | 703 (`117:461:125`) | 16.6% | 0 | -23.9R (`-0.034R`) | -₹1,20,621 | -₹25,905 (`24.2%`) |
+| **4a. V3 Full (`Per-Day + Swing 2h`)** | 18,278 | 551 (`3.0%`) | 518 (`85:342:91`) | 16.4% | 0 | -30.4R (`-0.059R`) | -₹1,00,905 | -₹25,390 (`26.4%`) |
+| **4c. V3 Full (`Per-Day + EMA20/ADX14 30m`)** | 18,484 | 451 (`2.4%`) | 428 (`70:283:75`) | 16.4% | 0 | -27.1R (`-0.063R`) | -₹90,557 | -₹5,119 (`12.7%`) |
+| **6. V3 Pure `30m-Only` VRZ (`No 2h Conf + Swing 2h`)** | 60,730 | 1,953 (`3.2%`) | 1,809 (`300:1212:297`) | 16.6% | 0 | -114.9R (`-0.064R`) | -₹3,77,971 | -₹48,642 (`29.1%`) |
+
+- **Q1 2026 Single-Rule Isolation (`output/bof_v3_q1_2026_isolation.html`, over Base V3 `A0 = +20.1R`):**
+  - `A3 (Max Candle <= 2.5x ATR)`: **-39.3R impact** (`+20.1R → -19.2R`) — hurts because strong BOFs occur on high-range reversal candles.
+  - `A1 (14:45 Cutoff)`: `-11.2R` (`+20.1R → +8.9R`).
+  - `A6 (0.10% SL Buffer)`: **`+23.1R` gain** (`+20.1R → +43.2R`, `AvgR +0.039R`, `1-Slot +₹454`).
+  - `A7 (Min SL >= 0.25%)`: **`+13.4R` gain** (`+33.5R`, `AvgR +0.040R`).
+  - `A8 (5m Pivot Target + V3 Signal/Entry/SL)`: **`+50.6R` gain** (`+70.7R`, `AvgR +0.065R`, `41.1% WR`).
+
+### 10.3 10+ Year Unified PDF Evaluation (`2016–2026`, `752` Symbols, `run_bof_10y.py`, `15:10` EOD, 1m Resolved)
+
+Evaluated strictly the unified `ssrn-5851462.pdf` strategy (`per_vrz_lifetime`, indicator-free swing regime, `body>=0.35`, `ATR<=2.5x`, `BEM<=1%`, `t+2 Open`, 2-bar SL, `3R`, `14:45` cutoff, `₹1,000` fixed risk / `1%` equity capped at `4.5x` MIS, Zerodha friction & 30% FY tax) on `output/bof_v3_10y_report.html` (`errors=3`):
+
+| Strategy (`2016–2026`, `Entry >= ₹100`) | `N_BO` | `N_BOF` (`P`) | Filled (`W:L:E`) | WR | AMB | Unconstrained `TotR` (`AvgR`) | Unconst. Gross / Post-Tax | `1-Slot` `TotR` / Post-Tax (DD) | `5-Slot` Post-Tax (DD) |
+|---|---:|---:|---|---:|---:|---:|---:|---:|---:|
+| **0. V2 Baseline (`15:10` EOD)** | - | - | 304,869 (`65,939:199,795:39,135`) | 21.6% | 58,040 | `+12,124.8R` (`+0.040R`) | +₹2.53Cr / -₹3.73Cr | `+712.7R` / **-₹21,58,667** (`89.2%`) | **-₹42,57,474** (`75.1%`) |
+| **1. Unified V3 BOF (`30m+2h` VRZ, `2h` Swing)** | 1,894,703 | 44,785 (`2.36%`) | 38,747 (`6,132:24,819:7,796`) | 15.8% | **16** | `-781.2R` (`-0.020R`) | -₹8.14L / -₹63.27L | **`+25.4R`** / **-₹10,80,988** (`37.1%`) | **-₹22,05,334** (`39.0%`) |
+| **2. Literal PDF BOF (`30m-Only` VRZ, `30m` Swing)** | 4,218,872 | 112,292 (`2.66%`) | 95,887 (`15,687:62,864:17,336`) | 16.4% | 39 | `-3,374.2R` (`-0.035R`) | -₹35.26L / -₹1.74Cr | `-269.4R` / **-₹14,83,222** (`48.0%`) | **-₹36,12,092** (`51.2%`) |
+
+- **Retirement & Research Conclusion:**
+  1. **`30m-Only` VRZ (Literal PDF without `2h` confirmation) is decisively retired:** Underperformed `30m+2h` across every metric (`-3,374.2R` vs `-781.2R` unconstrained; `-269.4R` vs `+25.4R` on 1-Slot; `-₹14.83L` vs `-₹10.81L` post-tax; `48.0%` vs `37.1%` MaxDD).
+  2. **V3 BOF Signal & `t+2` Open Execution drastically cut ambiguity and trade spam** (`AMB` dropped `58,040 → 16`; `1-Slot` Gross/TotR turned positive `+25.4R` across 8,004 trades, positive gross in 6/12 FYs peaking at `+91.0R` / `+₹80,646` in FY 2020-21), **but the strict literal V3 filter stack (`ATR<=2.5x`, `0%` SL buffer, fixed `3R`, no liquidity/RVol/Min-SL filter) failed to overcome `₹10.64L` (`1-Slot`) / `₹55.13L` (`Unconstrained`) Zerodha MIS friction** over 10 years.
+  3. **Core `main` defaults remain preserved as V2** until next-stage V3 refinements (removing the `-39.3R` `ATR<=2.5x` cap, adding `0.10%` SL buffer, testing `5m_pivot` vs `3R` + `RVol`/`TO`/`Min-SL` quality gates) are validated side-by-side over 10 years.
