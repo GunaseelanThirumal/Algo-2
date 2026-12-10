@@ -292,3 +292,25 @@ Evaluated strictly the unified `ssrn-5851462.pdf` strategy (`per_vrz_lifetime`, 
   - Produces `output/bof_v3_ledger_2026_Jan_Mar.html` (37-column trade decision audit table + scenario/breakdown/daily views), `output/bof_v3_ledger_2026_Jan_Mar.csv` (45 columns), and `279` per-symbol TradingView-style HTML charts under `charts/bof_v3_2026_Jan_Mar/` linked via deep-link URL parameters (`545/545` links resolved).
   - Q1 2026 Summary (`Rule="BOF Strict"`): `N_BO=18,237`, `N_BOF=551` (`3.02%`), `545` filled trades (`344` LONG / `201` SHORT; `Swing_2h`: `366` RANGING / `99` UPTREND / `80` DOWNTREND; `88 WIN : 360 LOSS : 97 EOD_EXIT`, `AMB=0`), `-35.10R` (`-0.064R` avg), `-₹30,947.01` gross, `₹78,633.53` Zerodha friction, `-₹109,580.54` net.
 - **Verification:** `python -m unittest discover -s tests -v` (`14/14` tests passing), `python -W error::SyntaxWarning run_bof_visual.py --workers 10` (exit `0`), `node --check` passed on both ledger and chart `<script>` bundles, and `545/545` chart hyperlinks verified on disk.
+
+### 10.5 10-Year Target (`fixed_3r` vs `pivot_5m`) & Quality Filter Comparison (`run_bof_10y_filters.py`, `2016–2026`, `752` Symbols, `15:10` EOD, 1m Resolved)
+
+Reused `run_bof_10y` and core engines across `752` symbols (`2016–2026`, `errors=3`, `output/bof_v3_10y_filters_report.html`) to test `fixed_3r` vs `pivot_5m`, `0.10%` SL buffer + no `2.5x` ATR cap, `RVol`, `SL %`, and `BEM %`:
+
+| Variant (`Entry >= ₹100`) | Filled | `WR` | Unconstrained `TotR` (`AvgR`) | Unconst. Post-Tax | `1-Slot` Post-Tax (DD) | `5-Slot` Post-Tax (DD) |
+|---|---:|---:|---:|---:|---:|---:|
+| **0. V3 `3R` Control (Unfiltered)** | 38,747 | 15.8% | `-781.2R` (`-0.020R`) | -₹63,27,224 | -₹10,80,988 (37.1%) | -₹22,05,334 (39.0%) |
+| **1. V3 `3R` + `RVol >= 0.8`** | 16,679 | 14.1% | **`+556.3R` (`+0.033R`)** | -₹15,01,725 | -₹3,81,535 (32.7%) | -₹8,05,790 (30.0%) |
+| **2. V3 `3R` + `RVol >= 1.0`** | 13,407 | 13.6% | `+511.0R` (`+0.038R`) | -₹10,96,923 | -₹3,69,845 (30.5%) | -₹6,47,165 (27.7%) |
+| **4. V3 `3R` + `RVol >= 0.8 & SL >= 0.40%`** | 11,495 | 11.6% | `+368.6R` (`+0.032R`) | -₹7,80,256 | -₹2,42,667 (23.8%) | -₹5,15,256 (27.3%) |
+| **5. V3 `3R` + `RVol >= 1.0 & BEM >= 0.10%`** | 7,109 | 12.2% | **`+328.2R` (`+0.046R`)** | **-₹4,18,964** | **-₹1,59,030 (19.2%)** | **-₹2,89,745 (22.4%)** |
+| **6. V3 `3R` + `0.10% SL Buf + No ATR Cap`** | 46,186 | 11.3% | **`+729.0R` (`+0.016R`)** | -₹47,38,560 | -₹4,90,543 (25.2%) | -₹17,35,612 (42.6%) |
+| **8. V3 + `5m Pivot` Target (Unfiltered)** | 38,634 | 39.2% | `-714.7R` (`-0.018R`) | -₹64,82,542 | -₹18,17,369 (41.2%) | -₹27,03,154 (49.2%) |
+| **9. `5m Pivot` + `RVol >= 0.8`** | 16,628 | 38.2% | `+586.6R` (`+0.035R`) | -₹15,60,884 | -₹6,20,701 (30.5%) | -₹9,71,855 (33.2%) |
+| **11. `5m Pivot` + `RVol >= 0.8 & SL >= 0.40%`** | 11,450 | 37.9% | `+246.5R` (`+0.022R`) | -₹8,96,656 | -₹3,95,784 (20.2%) | -₹6,53,652 (28.2%) |
+| **13. `5m Pivot` Buf/NoATR + `RVol>=0.8 & SL>=0.40%`** | 19,817 | 42.5% | `+488.7R` (`+0.025R`) | -₹13,15,606 | -₹3,70,768 (15.6%) | -₹10,19,844 (33.5%) |
+
+- **Findings:**
+  1. **`fixed_3r` outperforms `pivot_5m` over 10 years on post-tax PnL** across every matched pair (`1Slot`: `-₹10.81L` vs `-₹18.17L` unfiltered; `-₹1.59L` vs `-₹3.96L` best filtered), despite `pivot_5m` raising Win Rate (`39.2%–44.8%`).
+  2. **`RVol`, `BEM >= 0.10%`, `SL >= 0.40%`, and `0.10% SL Buffer + No ATR Cap` turn 10-year gross expectancy strongly positive** (`-781.2R → +556.3R` via `RVol >= 0.8`; `+729.0R` via SL buffer/no ATR cap; `+0.046R/trade` via `RVol >= 1.0 & BEM >= 0.10%`, cutting `1-Slot` post-tax loss by 85% from `-₹10.81L` to `-₹1.59L` and MaxDD from `37.1%` to `19.2%`).
+  3. **Remaining friction gap:** At `₹1,000` risk per trade (`+₹46/trade` gross at `+0.046R`), Zerodha MIS friction (`~₹70–₹130/trade`) still exceeds gross expectancy over 10 years (`AvgR >= ~+0.12R` needed to turn net post-tax positive).
