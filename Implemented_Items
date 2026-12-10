@@ -314,3 +314,19 @@ Reused `run_bof_10y` and core engines across `752` symbols (`2016–2026`, `erro
   1. **`fixed_3r` outperforms `pivot_5m` over 10 years on post-tax PnL** across every matched pair (`1Slot`: `-₹10.81L` vs `-₹18.17L` unfiltered; `-₹1.59L` vs `-₹3.96L` best filtered), despite `pivot_5m` raising Win Rate (`39.2%–44.8%`).
   2. **`RVol`, `BEM >= 0.10%`, `SL >= 0.40%`, and `0.10% SL Buffer + No ATR Cap` turn 10-year gross expectancy strongly positive** (`-781.2R → +556.3R` via `RVol >= 0.8`; `+729.0R` via SL buffer/no ATR cap; `+0.046R/trade` via `RVol >= 1.0 & BEM >= 0.10%`, cutting `1-Slot` post-tax loss by 85% from `-₹10.81L` to `-₹1.59L` and MaxDD from `37.1%` to `19.2%`).
   3. **Remaining friction gap:** At `₹1,000` risk per trade (`+₹46/trade` gross at `+0.046R`), Zerodha MIS friction (`~₹70–₹130/trade`) still exceeds gross expectancy over 10 years (`AvgR >= ~+0.12R` needed to turn net post-tax positive).
+
+### 10.6 Scanner-Aligned Config Options & Nov 2–13 `charts.breakoutfailure.com` Recall/Noise Audit (`htf_sr/`, `ttf_reversal/`)
+
+- **Configurable Additions (V2 & V3 defaults preserved):**
+  - `htf_sr/models.py`, `htf_sr/engine.py`: Added `require_staircase: bool = True` to `HTFSRConfig` & `HTFSRConfig.v3_bof_preset(...)` and updated `_select_side()` so disabling staircase keeps all recent non-overlapping (`>0.25%` apart) `30m` V-pivots.
+  - `ttf_reversal/models.py`, `ttf_reversal/engine.py`: Added `max_breakout_bars: int = 1` to `TTFConfig` & `TTFConfig.v3_bof_preset(...)`, allowing multi-bar breakout excursions (`1..N` bars outside VRZ before closing back inside, tracking sequence `extreme_high`/`extreme_low`).
+- **Nov 02 – Nov 13, 2026 Recall & Extra-Trade Audit (`46` testable Spot Intraday setups across `752` symbols, `fixed_3r`, `₹1,000` risk, Zerodha MIS friction):**
+  - `v3_strict` (`30m+2h`, `Swing 2h`, 1-bar): **`2/46` (`4.3%`)** site recall | `46` trades (`44` extra) | `+5.1R` gross | `-₹4,918` net.
+  - `raw30_1bar` (`30m`-only, `require_staircase=False`, `target_count=10`, no regime, 1-bar): **`39/46` (`84.8%`)** site recall | `1,790` trades (`1,751` extra) | `+29.0R` gross | `-₹2,43,561` net.
+  - `raw30_3bar` (same, `max_breakout_bars=3`): **`40/46` (`87.0%`)** site recall (`41/46` at `6bar`) | `2,395` trades (`2,355` extra) | **`+113.8R`** gross | `-₹2,09,511` net.
+  - **Noise-reduction filters on `raw30_3bar`:**
+    - `+ SL >= 0.40%`: `30/46` recall | `1,294` trades (`-46%`) | `+128.8R` gross | **`+₹3,482` net**.
+    - `+ RVol >= 1.5`: `18/46` recall | `779` trades (`-67%`) | `+90.7R` gross | **`+₹10,430` net**.
+    - `+ RVol >= 1.0 & SL >= 0.40%`: `23/46` recall | `846` trades (`-65%`) | **`+112.4R`** gross | **`+₹33,683` net**.
+    - `+ RVol >= 1.0 & BEM >= 0.10%`: `15/46` recall | `680` trades (`-72%`) | `+98.6R` gross | **`+₹32,504` net**.
+- **Verification:** `python -m unittest discover -s tests -v` (`14/14` passing).

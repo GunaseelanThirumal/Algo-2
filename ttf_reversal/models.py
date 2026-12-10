@@ -30,6 +30,7 @@ class TTFConfig:
     entry_offset_max_pct: float = 0.002  # 0.2%
     # Trading Instruction V3 (BOF-Aligned) parameters (V2 defaults kept above)
     bof_mode: Literal["v2_colour_change", "v3_bof_strict"] = "v2_colour_change"
+    max_breakout_bars: int = 1
     require_structural_break: bool = True
     max_bem_pct: float = 0.01
     max_bem_atr_mult: float = 0.0
@@ -50,6 +51,7 @@ class TTFConfig:
         cls,
         *,
         require_full_htf_levels: bool = True,
+        max_breakout_bars: int = 1,
         require_structural_break: bool = True,
         max_bem_pct: float = 0.01,
         max_bem_atr_mult: float = 0.0,
@@ -69,6 +71,7 @@ class TTFConfig:
         return cls(
             require_full_htf_levels=require_full_htf_levels,
             bof_mode="v3_bof_strict",
+            max_breakout_bars=max_breakout_bars,
             require_structural_break=require_structural_break,
             max_bem_pct=max_bem_pct,
             max_bem_atr_mult=max_bem_atr_mult,

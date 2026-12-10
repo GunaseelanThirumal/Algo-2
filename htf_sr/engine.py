@@ -271,16 +271,14 @@ class HTFSREngine:
                 confirmed_at = bars_30m[i + 2].close_time
 
             # Step 1 staircase check against already-selected points on the right.
-            if selected:
+            if self.config.require_staircase and selected:
                 prev_price = selected[-1].price
                 if kind == "highest" and price <= prev_price:
                     continue
                 if kind == "lowest" and price >= prev_price:
                     continue
 
-            # Step 4b: 0.25% proximity check against rightmost neighbor in `selected`.
-            # Because staircase guarantees strict monotonicity, the closest existing
-            # line to `price` is always `selected[-1]`.
+            # Step 4b: 0.25% proximity check against existing selected levels.
             depth = self._compute_fractal_depth(bars_30m, i, kind)
             level = HTFLevel(
                 kind=kind,
@@ -293,14 +291,15 @@ class HTFSREngine:
             )
 
             if selected:
-                prev = selected[-1]
-                rel_diff = abs(price - prev.price) / min(price, prev.price)
-                if rel_diff <= prox:
-                    # Keep highest (for resistance) or lowest (for support) and delete the other.
-                    # Since staircase ensured `price > prev.price` (highest) or
-                    # `price < prev.price` (lowest), the newer candidate `level` wins.
-                    selected[-1] = level
-                    continue
+                if self.config.require_staircase:
+                    prev = selected[-1]
+                    rel_diff = abs(price - prev.price) / min(price, prev.price)
+                    if rel_diff <= prox:
+                        selected[-1] = level
+                        continue
+                else:
+                    if any(abs(price - ex.price) / min(price, ex.price) <= prox for ex in selected):
+                        continue
 
             selected.append(level)
             if len(selected) >= target:

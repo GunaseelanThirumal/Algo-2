@@ -73,6 +73,7 @@ class HTFSRConfig:
     session_start_minute: int = 15
     include_partial_eod_bar: bool = True
     require_2h_confirmation: bool = True
+    require_staircase: bool = True
     exclude_evening_sessions: bool = False
     max_session_open_delay_minutes: int | None = None
     regime_method: Literal["swing_structure", "ema_adx", "none"] = "swing_structure"
@@ -89,6 +90,7 @@ class HTFSRConfig:
         *,
         max_window_days: int | None = None,
         require_2h_confirmation: bool = True,
+        require_staircase: bool = True,
         regime_method: Literal["swing_structure", "ema_adx", "none"] = "swing_structure",
         regime_swing_timeframe: Literal["2h", "30m"] = "2h",
         regime_adx_timeframe: Literal["30m", "2h"] = "30m",
@@ -98,6 +100,7 @@ class HTFSRConfig:
         return cls(
             max_window_days=max_window_days,
             require_2h_confirmation=require_2h_confirmation,
+            require_staircase=require_staircase,
             exclude_evening_sessions=True,
             max_session_open_delay_minutes=15,
             regime_method=regime_method,

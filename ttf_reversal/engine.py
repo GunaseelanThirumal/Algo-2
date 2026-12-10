@@ -34,6 +34,9 @@ class _ActiveBOFSetup:
     bem_pct: float
     bem_atr: float | None
     atr_at_breakout: float | None
+    bars_outside: int = 1
+    extreme_high: float = 0.0
+    extreme_low: float = 0.0
 
 
 class TTFReversalEngine:
@@ -404,10 +407,11 @@ class TTFReversalEngine:
         ignored: list[tuple[HTFLevel, datetime, str]] = []
         new_breakouts: list[BreakoutEvent] = []
 
-        # 1. Evaluate immediate failure (candle t+1) for any pending candle-t breakout.
+        # 1. Evaluate failure (or multi-candle continuation) for pending breakout(s).
         pending = list(self._active_bof_setups.items())
         self._active_bof_setups.clear()
-        for _, setup in pending:
+        max_bo_bars = max(1, cfg.max_breakout_bars)
+        for p_key, setup in pending:
             lv = setup.level
             p = lv.price
             bt = setup.breakout_candle
@@ -416,7 +420,13 @@ class TTFReversalEngine:
             # 1a. Failure candle must close back inside VRZ.
             closed_inside = (candle_5m.close < p) if direction == "SHORT" else (candle_5m.close > p)
             if not closed_inside:
-                ignored.append((lv, candle_5m.timestamp, "bof_did_not_close_inside_vrz"))
+                if setup.bars_outside < max_bo_bars:
+                    setup.bars_outside += 1
+                    setup.extreme_high = max(setup.extreme_high, candle_5m.high)
+                    setup.extreme_low = min(setup.extreme_low, candle_5m.low)
+                    self._active_bof_setups[p_key] = setup
+                else:
+                    ignored.append((lv, candle_5m.timestamp, "bof_did_not_close_inside_vrz"))
                 continue
 
             # 1b. Critical structural break filter: C_{t+1} < L_t (Short) / C_{t+1} > H_t (Long).
@@ -474,7 +484,9 @@ class TTFReversalEngine:
             if cfg.target_mode == "pivot_5m":
                 tgt, t_piv, t_conf = self._find_step3_target(lv.kind, candle_5m.close)
             else:
-                sl_est = max(bt.high, candle_5m.high) if direction == "SHORT" else min(bt.low, candle_5m.low)
+                ex_hi = max(bt.high, setup.extreme_high)
+                ex_lo = min(bt.low, setup.extreme_low) if setup.extreme_low > 0.0 else bt.low
+                sl_est = max(ex_hi, candle_5m.high) if direction == "SHORT" else min(ex_lo, candle_5m.low)
                 r_est = abs(sl_est - candle_5m.close)
                 tgt = (
                     candle_5m.close - cfg.reward_r_multiple * r_est
@@ -484,6 +496,8 @@ class TTFReversalEngine:
                 t_piv = None
                 t_conf = None
 
+            ex_hi = max(bt.high, setup.extreme_high)
+            ex_lo = min(bt.low, setup.extreme_low) if setup.extreme_low > 0.0 else bt.low
             new_signals.append(
                 ReversalSignal(
                     level=lv,
@@ -495,8 +509,8 @@ class TTFReversalEngine:
                     target_price=tgt,
                     target_pivot_time=t_piv,
                     target_confirmed_at=t_conf,
-                    breakout_candle_high=bt.high,
-                    breakout_candle_low=bt.low,
+                    breakout_candle_high=ex_hi,
+                    breakout_candle_low=ex_lo,
                     breakout_candle_close=bt.close,
                     reversed_candle_close=candle_5m.close,
                     bem_pct=setup.bem_pct,
@@ -579,6 +593,9 @@ class TTFReversalEngine:
                     bem_pct=bem_pct,
                     bem_atr=bem_atr,
                     atr_at_breakout=atr_before_current,
+                    bars_outside=1,
+                    extreme_high=candle_5m.high,
+                    extreme_low=candle_5m.low,
                 )
 
         trackers = tuple(
