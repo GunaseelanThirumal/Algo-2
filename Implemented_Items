@@ -330,3 +330,11 @@ Reused `run_bof_10y` and core engines across `752` symbols (`2016–2026`, `erro
     - `+ RVol >= 1.0 & SL >= 0.40%`: `23/46` recall | `846` trades (`-65%`) | **`+112.4R`** gross | **`+₹33,683` net**.
     - `+ RVol >= 1.0 & BEM >= 0.10%`: `15/46` recall | `680` trades (`-72%`) | `+98.6R` gross | **`+₹32,504` net**.
 - **Verification:** `python -m unittest discover -s tests -v` (`14/14` passing).
+
+### 10.7 Q1 2026 `raw30_1bar` Interactive Ledger & CLI Presets (`run_bof_visual.py`)
+
+- **`run_bof_visual.py`:** Exposed `--preset` (`v3_strict`, `raw30_1bar`, `raw30_3bar`) and explicit CLI overrides (`--require-2h-confirmation`, `--require-staircase`, `--target-count`, `--regime-filter`, `--max-breakout-bars`, `--require-structural-break`, `--min-body-ratio`, `--max-candle-atr`, `--max-bem-pct`, `--bof-cap-scope`, `--rule-label`) while keeping `v3_strict` as the default.
+- **Q1 2026 `raw30_1bar` Run (`2026-01-01` to `2026-03-31`, `2025-12-01` warmup, `399` symbols, `15:10` EOD, 1m resolved, `112.11s`, `errors=0`):**
+  - Produces `output/bof_raw30_1bar_ledger_2026_Jan_Mar.html`, `output/bof_raw30_1bar_ledger_2026_Jan_Mar.csv`, and `399` symbol charts under `charts/bof_raw30_1bar_2026_Jan_Mar/`.
+  - Summary: `N_BO=71,782`, `N_BOF=15,160` (`21.12%`), `13,915` ledger rows (`2,544 WIN : 9,228 LOSS : 2,127 EOD_EXIT`, `16` unfilled/invalid, `AMB=11`), `18.3%` WR, `-176.45R` (`-0.013R` avg), `-₹2,57,292.85` gross, `₹20,87,895.41` Zerodha friction, `-₹23,45,188.26` net.
+- **Verification:** `13,915/13,915` chart hyperlinks resolved (`0` missing), `node --check` passed (`rc=0`), and `python -m unittest discover -s tests -v` (`14/14` passing).

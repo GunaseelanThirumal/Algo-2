@@ -25,7 +25,7 @@ from pathlib import Path
 
 from data_loader import list_available_symbols, load_symbol_5m_candles
 from execution import ExecutionConfig, IntradayTradeExecutor, TradeOutcome, compute_trade_plan
-from htf_sr import Candle, HTFSRConfig, HTFSREngine, SRState
+from htf_sr import Candle, HTFSRConfig, HTFSREngine, SRState, UncrossedMode
 from resolve_amb_1m import load_1m_bars_for_amb_days, resolve_trade_1m
 from run_10y_simulation import calculate_order_friction
 from ttf_reversal import TTFConfig, TTFReversalEngine, TTFState
@@ -38,9 +38,9 @@ def _body_ratio_pct(c: Candle) -> float:
 
 
 def _run_symbol_visual(
-    task: tuple[str, str, int, str, str, str, str, str | None]
+    task: tuple[str, str, int, str, str, str, str, str | None, HTFSRConfig, TTFConfig, ExecutionConfig, str]
 ) -> tuple[str, list[dict[str, object]], int, int, int, str | None]:
-    sym, data_root, year, warmup_start, eval_start, eval_end, eod_time, charts_dir_str = task
+    sym, data_root, year, warmup_start, eval_start, eval_end, eod_time, charts_dir_str, htf_cfg, ttf_cfg, exec_cfg, rule_label = task
     try:
         candles = load_symbol_5m_candles(
             data_root=data_root,
@@ -59,24 +59,6 @@ def _run_symbol_visual(
         for c in candles:
             by_day[c.timestamp.date()].append(c)
         ordered_days = sorted(by_day.keys())
-
-        htf_cfg = HTFSRConfig.v3_bof_preset(regime_method="swing_structure", regime_swing_timeframe="2h")
-        ttf_cfg = TTFConfig.v3_bof_preset(
-            require_full_htf_levels=True,
-            bof_cap_scope="per_vrz_lifetime",
-            regime_filter_enabled=True,
-            target_mode="fixed_3r",
-            min_body_to_range_ratio=0.35,
-            max_candle_atr_mult=2.5,
-            no_new_entry_after_time="14:45",
-        )
-        exec_cfg = ExecutionConfig.v3_bof_preset(
-            sl_buffer_pct=0.0,
-            target_mode="fixed_3r",
-            fixed_risk_per_trade=1000.0,
-            max_notional_cap=450000.0,
-            one_trade_per_day=False,
-        )
 
         htf_engine = HTFSREngine(config=htf_cfg)
         recent_5m: list[Candle] = []
@@ -215,7 +197,7 @@ def _run_symbol_visual(
                 rows.append({
                     "Symbol": sym,
                     "Date": d.strftime("%Y-%m-%d"),
-                    "Rule": "BOF Strict",
+                    "Rule": rule_label,
                     "Direction": plan.direction,
                     "VRZ": f"{plan.htf_price:.2f}",
                     "Depth": plan.fractal_depth,
@@ -1182,8 +1164,89 @@ def main() -> None:
     parser.add_argument("--out-csv", default=r"output\bof_v3_ledger_2026_Jan_Mar.csv")
     parser.add_argument("--out-html", default=r"output\bof_v3_ledger_2026_Jan_Mar.html")
     parser.add_argument("--charts-dir", default=r"charts\bof_v3_2026_Jan_Mar")
+    parser.add_argument("--preset", choices=["v3_strict", "raw30_1bar", "raw30_3bar"], default="v3_strict")
+    parser.add_argument("--require-2h-confirmation", action=argparse.BooleanOptionalAction, default=None)
+    parser.add_argument("--require-staircase", action=argparse.BooleanOptionalAction, default=None)
+    parser.add_argument("--target-count", type=int, default=None)
+    parser.add_argument("--regime-filter", action=argparse.BooleanOptionalAction, default=None)
+    parser.add_argument("--max-breakout-bars", type=int, default=None)
+    parser.add_argument("--require-structural-break", action=argparse.BooleanOptionalAction, default=None)
+    parser.add_argument("--min-body-ratio", type=float, default=None)
+    parser.add_argument("--max-candle-atr", type=float, default=None)
+    parser.add_argument("--max-bem-pct", type=float, default=None)
+    parser.add_argument("--bof-cap-scope", choices=["per_day", "per_vrz_lifetime"], default=None)
+    parser.add_argument("--rule-label", default=None)
     parser.add_argument("--workers", type=int, default=10)
     args = parser.parse_args()
+
+    if args.preset == "v3_strict":
+        htf_cfg = HTFSRConfig.v3_bof_preset(regime_method="swing_structure", regime_swing_timeframe="2h")
+        ttf_cfg = TTFConfig.v3_bof_preset(
+            require_full_htf_levels=True,
+            bof_cap_scope="per_vrz_lifetime",
+            regime_filter_enabled=True,
+            target_mode="fixed_3r",
+            min_body_to_range_ratio=0.35,
+            max_candle_atr_mult=2.5,
+            no_new_entry_after_time="14:45",
+        )
+        rule_label = "BOF Strict"
+    else:
+        bo_bars = 1 if args.preset == "raw30_1bar" else 3
+        htf_cfg = HTFSRConfig(
+            target_count=10,
+            require_2h_confirmation=False,
+            require_staircase=False,
+            uncrossed_mode=UncrossedMode.PIVOTS_ONLY,
+            exclude_evening_sessions=True,
+            max_session_open_delay_minutes=15,
+            regime_method="swing_structure",
+        )
+        ttf_cfg = TTFConfig.v3_bof_preset(
+            require_full_htf_levels=False,
+            bof_cap_scope="per_day",
+            regime_filter_enabled=False,
+            max_breakout_bars=bo_bars,
+            require_structural_break=False,
+            min_body_to_range_ratio=0.0,
+            max_candle_atr_mult=0.0,
+            max_bem_pct=0.0,
+            target_mode="fixed_3r",
+            no_new_entry_after_time="14:45",
+        )
+        rule_label = f"Raw30 {bo_bars}-Bar"
+
+    from dataclasses import replace as _dc_replace
+    if args.require_2h_confirmation is not None:
+        htf_cfg = _dc_replace(htf_cfg, require_2h_confirmation=args.require_2h_confirmation)
+    if args.require_staircase is not None:
+        htf_cfg = _dc_replace(htf_cfg, require_staircase=args.require_staircase)
+    if args.target_count is not None:
+        htf_cfg = _dc_replace(htf_cfg, target_count=args.target_count)
+    if args.regime_filter is not None:
+        ttf_cfg = _dc_replace(ttf_cfg, regime_filter_enabled=args.regime_filter)
+    if args.max_breakout_bars is not None:
+        ttf_cfg = _dc_replace(ttf_cfg, max_breakout_bars=args.max_breakout_bars)
+    if args.require_structural_break is not None:
+        ttf_cfg = _dc_replace(ttf_cfg, require_structural_break=args.require_structural_break)
+    if args.min_body_ratio is not None:
+        ttf_cfg = _dc_replace(ttf_cfg, min_body_to_range_ratio=args.min_body_ratio)
+    if args.max_candle_atr is not None:
+        ttf_cfg = _dc_replace(ttf_cfg, max_candle_atr_mult=args.max_candle_atr)
+    if args.max_bem_pct is not None:
+        ttf_cfg = _dc_replace(ttf_cfg, max_bem_pct=args.max_bem_pct)
+    if args.bof_cap_scope is not None:
+        ttf_cfg = _dc_replace(ttf_cfg, bof_cap_scope=args.bof_cap_scope)
+    if args.rule_label is not None:
+        rule_label = args.rule_label
+
+    exec_cfg = ExecutionConfig.v3_bof_preset(
+        sl_buffer_pct=0.0,
+        target_mode="fixed_3r",
+        fixed_risk_per_trade=1000.0,
+        max_notional_cap=450000.0,
+        one_trade_per_day=False,
+    )
 
     t0 = time.perf_counter()
     year_dir = Path(args.data_root) / f"nifty_total_market_5m_{args.year}"
@@ -1197,7 +1260,7 @@ def main() -> None:
     charts_dir = Path(args.charts_dir)
     charts_dir.mkdir(parents=True, exist_ok=True)
     tasks = [
-        (sym, args.data_root, args.year, args.warmup_start, args.start, args.end, args.eod_time, str(charts_dir))
+        (sym, args.data_root, args.year, args.warmup_start, args.start, args.end, args.eod_time, str(charts_dir), htf_cfg, ttf_cfg, exec_cfg, rule_label)
         for sym in year_symbols
     ]
 
@@ -1238,7 +1301,7 @@ def main() -> None:
         rows=all_rows,
         ledger_html_path=Path(args.out_html),
         charts_dir=charts_dir,
-        title=f"BOF V3 Trade Ledger — {args.start} to {args.end[:10]} ({len(all_rows)} Setups)",
+        title=f"BOF Trade Ledger ({rule_label}) — {args.start} to {args.end[:10]} ({len(all_rows)} Setups)",
         n_bo=tot_n_bo,
         n_bof=tot_n_bof,
         n_bof_raw=tot_n_bof_raw,
