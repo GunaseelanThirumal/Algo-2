@@ -230,6 +230,32 @@ class TestBOFPureCausal(unittest.TestCase):
         eng_cap = BOFPureEngine("TEST", BOFPureConfig(max_failure_range_pct=0.05))
         self.assertEqual(eng_cap.run(seed + extra), [])
 
+    def test_fail_no_beyond_bo_extreme_and_third_no_vrz_touch(self) -> None:
+        seed, t = _seed_vrz_pair_candles()  # VRZ [90, 110]
+        # Long BOF where failure candle pokes BELOW breakout low (86 < 87)
+        long_poke = [
+            Candle(t, 95, 96, 91, 92),
+            Candle(t + timedelta(minutes=5), 92, 91, 87, 88),   # BO: low=87, high=91
+            Candle(t + timedelta(minutes=10), 88, 93, 86, 92),  # FAIL: low=86 < 87
+            Candle(t + timedelta(minutes=15), 92, 95, 91, 94),  # 3rd: low=91 > 90
+            Candle(t + timedelta(minutes=20), 94, 96, 93, 95),
+        ]
+        self.assertEqual(len(BOFPureEngine("TEST", BOFPureConfig(require_fail_no_beyond_bo_extreme=False)).run(seed + long_poke)), 1)
+        self.assertEqual(BOFPureEngine("TEST", BOFPureConfig(require_fail_no_beyond_bo_extreme=True)).run(seed + long_poke), [])
+
+        # Long BOF where 3rd candle wick touches VRZ Low (89.5 <= 90)
+        third_touch = [
+            Candle(t, 95, 96, 91, 92),
+            Candle(t + timedelta(minutes=5), 92, 91, 87, 88),
+            Candle(t + timedelta(minutes=10), 88, 93, 87.5, 92),  # clean FAIL: low=87.5 >= 87
+            Candle(t + timedelta(minutes=15), 92, 95, 89.5, 94),  # 3rd wick dips below 90!
+            Candle(t + timedelta(minutes=20), 94, 96, 93, 95),
+        ]
+        cfg_3rd = BOFPureConfig(require_fail_no_beyond_bo_extreme=True, require_third_candle_confirm=True, require_third_candle_no_vrz_touch=False)
+        self.assertEqual(len(BOFPureEngine("TEST", cfg_3rd).run(seed + third_touch)), 1)
+        cfg_3rd_strict = BOFPureConfig(require_fail_no_beyond_bo_extreme=True, require_third_candle_confirm=True, require_third_candle_no_vrz_touch=True)
+        self.assertEqual(BOFPureEngine("TEST", cfg_3rd_strict).run(seed + third_touch), [])
+
     def test_prefix_invariance_zero_lookahead(self) -> None:
         seed, t = _seed_vrz_pair_candles()
         prefix = seed + [

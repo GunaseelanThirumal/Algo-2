@@ -481,3 +481,18 @@ Reused `run_bof_10y` and core engines across `752` symbols (`2016–2026`, `erro
   10. `reward_r=2.5R`: Trades=`4,126`, WR=`31.07%`, EOD=`17.1%`, AvgR=`-0.0584R`, PF=`0.910`, Gross=`-₹239,641`, PostTax=`-₹1,004,779`
 - **Worst Single-Variable Changes:** `entry=failure_close` (`PF 0.879`), `3rd_candle_confirm=True` (`PF 0.882`), `max_fail_range=0.50%` (`PF 0.884`), `max_breakout_range=0.50%` (`PF 0.886`), `reward_r=1.5R` (`PF 0.889`), `vrz_strict=False` (`PF 0.891`).
 - **Key Findings:** No single-variable change turns Q1 2026 net-positive post-tax. Adding a `0.05%` SL buffer nearly broke even gross (`-₹19k`, `PF 0.993`), proving raw candle-extreme stops suffer heavy noise wick-outs. All baseline defaults remain unchanged pending user approval (Rule 9).
+
+
+### Clean Failure & 3rd-Candle No-VRZ-Touch Filters (`BOF_Pure`)
+
+- Added two configurable flags (defaults `False`) to `bof_pure/models.py`, `bof_pure/engine.py`, `run_bof_pure.py`, and unit tests in `tests/test_bof_pure_causal.py` (**10/10 passing**):
+  - `require_fail_no_beyond_bo_extreme` (`--require-fail-no-beyond-bo-extreme`): Short requires `H_{t+1} <= H_t`; Long requires `L_{t+1} >= L_t`.
+  - `require_third_candle_no_vrz_touch` (`--require-third-candle-no-vrz-touch`): Short requires `H_{t+2} < VRZ_high`; Long requires `L_{t+2} > VRZ_low`.
+- **Q1 2026 Full-Universe Side-by-Side (`730` active symbols, fixed ₹1,000 risk/trade, `next_open` fill, SL-first):**
+  - Baseline: Trades=`4,118`, WR=`29.07%`, EOD=`19.1%`, AvgR=`-0.0649R`, Gross=`-₹266,417.07`, PF=`0.903`
+  - `fail_no_beyond` only: Trades=`3,133`, WR=`28.09%`, EOD=`17.1%`, AvgR=`-0.0748R`, Gross=`-₹233,234.35`, PF=`0.890`
+  - `3rd_candle` only: Trades=`1,827`, WR=`33.88%`, EOD=`32.0%`, AvgR=`-0.0700R`, Gross=`-₹128,458.95`, PF=`0.882`
+  - `3rd_candle + no_vrz_touch`: Trades=`1,635`, WR=`34.68%`, EOD=`33.3%`, AvgR=`-0.0496R`, Gross=`-₹82,064.01`, PF=`0.914`
+  - **Full Clean Combo (`fail_no_beyond + 3rd + no_vrz_touch`)**: Trades=`1,217` (`-70.4%`), WR=`34.92%`, EOD=`31.8%`, AvgR=`-0.0286R`, Gross=`-₹34,935.23` (`-86.9%` loss), **PF=`0.951`**
+  - Full Clean Combo + `sl_buffer=0.05%`: Trades=`1,218`, **WR=`36.04%`**, EOD=`36.9%`, AvgR=`-0.0399R`, Gross=`-₹48,932.71`, PF=`0.928`
+- **Takeaway:** Strong synergy — combining `fail_no_beyond` + `3rd_candle` + `no_vrz_touch` lifts PF from `0.903 → 0.951` and cuts gross loss by `86.9%`. Both flags remain `False` by default (Rule 9).

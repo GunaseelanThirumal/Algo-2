@@ -157,6 +157,11 @@ class BOFPureEngine:
                         if pending.signal.direction == "SHORT"
                         else candle.close > pending.failure_bar.close
                     )
+                    if ok and cfg.require_third_candle_no_vrz_touch:
+                        if pending.signal.direction == "SHORT":
+                            ok = candle.high < pending.signal.zone.high
+                        else:
+                            ok = candle.low > pending.signal.zone.low
                     if ok:
                         updated_sig = BOFPureSignal(
                             **{
@@ -301,6 +306,8 @@ class BOFPureEngine:
                 return None
             if cfg.require_structure_break and not (fail.close < bo.low):
                 return None
+            if cfg.require_fail_no_beyond_bo_extreme and not (fail.high <= bo.high):
+                return None
             if cfg.require_bof_candle_color and not (fail.close < fail.open):
                 return None
         else:
@@ -310,6 +317,8 @@ class BOFPureEngine:
             if not inside_vrz:
                 return None
             if cfg.require_structure_break and not (fail.close > bo.high):
+                return None
+            if cfg.require_fail_no_beyond_bo_extreme and not (fail.low >= bo.low):
                 return None
             if cfg.require_bof_candle_color and not (fail.close > fail.open):
                 return None

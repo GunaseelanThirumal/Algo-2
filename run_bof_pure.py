@@ -63,7 +63,9 @@ def _parse_args() -> argparse.Namespace:
     p.add_argument("--allow-non-fresh-breakout", action="store_true")
     p.add_argument("--allow-outside-opposite-vrz", action="store_true")
     p.add_argument("--no-structure-break", action="store_true")
+    p.add_argument("--require-fail-no-beyond-bo-extreme", action="store_true")
     p.add_argument("--require-third-candle-confirm", action="store_true")
+    p.add_argument("--require-third-candle-no-vrz-touch", action="store_true")
 
     # Optional candle quality & BEM filters
     p.add_argument("--require-bof-candle-color", action="store_true")
@@ -106,7 +108,9 @@ def _build_config(args: argparse.Namespace) -> BOFPureConfig:
         require_fresh_breakout=not args.allow_non_fresh_breakout,
         require_strict_inside_vrz=not args.allow_outside_opposite_vrz,
         require_structure_break=not args.no_structure_break,
+        require_fail_no_beyond_bo_extreme=args.require_fail_no_beyond_bo_extreme,
         require_third_candle_confirm=args.require_third_candle_confirm,
+        require_third_candle_no_vrz_touch=args.require_third_candle_no_vrz_touch,
         require_bof_candle_color=args.require_bof_candle_color,
         max_bof_wick_ratio=args.max_bof_wick_ratio,
         min_bof_body_ratio=args.min_bof_body_ratio,

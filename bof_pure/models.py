@@ -33,7 +33,9 @@ class BOFPureConfig:
     require_fresh_breakout: bool = True  # C_{t-1} must be inside/at boundary
     require_strict_inside_vrz: bool = True  # Failure close fully inside [low, high]
     require_structure_break: bool = True  # C_{t+1} < L_t (Short) / > H_t (Long)
+    require_fail_no_beyond_bo_extreme: bool = False  # Short: H_{t+1} <= H_t; Long: L_{t+1} >= L_t
     require_third_candle_confirm: bool = False  # Optional Sec. 4.4 3rd candle check
+    require_third_candle_no_vrz_touch: bool = False  # Short: H_{t+2} < VRZ_high; Long: L_{t+2} > VRZ_low
 
     # --- Optional candle-quality & BEM filters (Sec. 10.5-10.6, 12.3, 15.6) ---
     require_bof_candle_color: bool = False  # Optional: bearish for Short, bullish for Long
