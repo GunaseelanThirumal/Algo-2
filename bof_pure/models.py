@@ -34,7 +34,8 @@ class BOFPureConfig:
 
     # --- Breakout & Failure rules (Sec. 5, 9, 10, 12.1-12.2, 13.2-13.3) ---
     require_fresh_breakout: bool = True  # C_{t-1} must be inside/at boundary
-    min_bars_inside_before_bo: int = 1  # Min consecutive same-day prior closes inside/at line before BO
+    min_bars_inside_before_bo: int = 1  # Min consecutive prior closes inside/at line before BO
+    cross_day_inside_lookback: bool = True  # Allow min_bars_inside_before_bo to span prior session bars
     require_bo_close_beyond_prev_extreme: bool = False  # LONG: C_t <= L_{t-1}; SHORT: C_t >= H_{t-1}
     require_strict_inside_vrz: bool = True  # Failure close fully inside [low, high]
     require_structure_break: bool = True  # C_{t+1} < L_t (Short) / > H_t (Long)

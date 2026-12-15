@@ -138,7 +138,8 @@ class BOFPureEngine:
             self._pending_entry_signal = None
             self._pending_limit_signals.clear()
             self._broken_no_bof_today.clear()
-            self._day_closes.clear()
+            if not cfg.cross_day_inside_lookback:
+                self._day_closes.clear()
 
         # 2. Fill pending next-bar-open entry signal at this bar's open
         if self._pending_entry_signal is not None:
@@ -246,6 +247,8 @@ class BOFPureEngine:
         # 5. Update 30m VRZ detector with the closed 5m candle (causal: affects future bars only)
         self.vrz.update(candle)
         self._day_closes.append(candle.close)
+        if len(self._day_closes) > 200:
+            del self._day_closes[:-100]
         self._prev_candle = candle
 
     def _detect_breakouts(self, candle: Candle) -> None:

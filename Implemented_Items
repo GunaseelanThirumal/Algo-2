@@ -597,3 +597,17 @@ Reused `run_bof_10y` and core engines across `752` symbols (`2016–2026`, `erro
   - `N=15`: Trades=`51`, WR=`21.57%`, AvgR=`-0.2199R`, Gross=`-₹11,170`, PF=`0.712`
   - `N=20`: Trades=`44`, WR=`22.73%`, AvgR=`-0.1640R`, Gross=`-₹7,174`, PF=`0.781`
 - **Takeaway:** `N=3` boosts WR (`+3.31 pp`) and stays strongly positive (`PF 1.102`), filtering out 2-bar crash-and-bounce whipsaws. `N>=5` cuts too many valid setups (especially morning trades) and flips negative. Default remains `1` (Rule 9).
+
+
+### Cross-Day Lookback for `min_bars_inside_before_bo` (`BOF_Pure`)
+
+- Added configurable `cross_day_inside_lookback: bool = True` (`--no-cross-day-inside-lookback` to revert to same-day only) in `bof_pure/models.py`, `bof_pure/engine.py`, and `run_bof_pure.py` (**16/16** unit tests passing).
+- **Q1 2026 Cross-Day Sweep (`730` active symbols, `multi_pivot(3)` + `prev_pivot(≥0.5%)` + `clean_combo` + `vrz_offset 0.1%/0.1%` + `minW≥1.5%` + `w10`, ₹1,000 fixed risk/trade):**
+  - `N=1`: Trades=`206` (`41:165`), WR=`19.90%`, AvgR=`+0.0909R`, Gross=`+₹18,779`, **PF=`1.116`**
+  - `N=3` (cross-day): Trades=`119` (`26:93`), WR=`21.85%`, AvgR=`+0.0120R`, Gross=`+₹1,478`, PF=`1.016` *(vs same-day `N=3`: `112` trades, `26:86`, `PF 1.102`, `+₹8,472` — the 7 extra open-bar trades all lost!)*
+  - `N=5`: Trades=`101` (`18:83`), WR=`17.82%`, AvgR=`-0.1563R`, Gross=`-₹15,734`, PF=`0.803`
+  - `N=8`: Trades=`86` (`16:70`), WR=`18.60%`, AvgR=`-0.0809R`, Gross=`-₹6,910`, PF=`0.898`
+  - `N=10`: Trades=`79` (`13:66`), WR=`16.46%`, AvgR=`-0.1744R`, Gross=`-₹13,736`, PF=`0.785`
+  - `N=15`: Trades=`66` (`12:54`), WR=`18.18%`, AvgR=`-0.1742R`, Gross=`-₹11,443`, PF=`0.783`
+  - `N=20`: Trades=`60` (`11:49`), WR=`18.33%`, AvgR=`-0.1416R`, Gross=`-₹8,444`, PF=`0.823`
+- **Takeaway:** Cross-day lookback recovers trades and improves `N=5..20` relative to same-day-only, but **`N=1` (`PF 1.116`)** and **same-day `N=3` (`PF 1.102`)** remain the clear winners. Default remains `min_bars_inside_before_bo = 1`.
