@@ -392,3 +392,14 @@ Reused `run_bof_10y` and core engines across `752` symbols (`2016–2026`, `erro
   - URL param support (`?date=YYYY-MM-DD&entry=HH:MM`) and trade selector dropdown.
 - Updated `build_bof_pure_ledger_html.py` so every Symbol cell links directly to `charts/<SYMBOL>.html?date=<date>&entry=<HH:MM>`.
 - **Verification:** Generated `683` symbol charts; `4,118 / 4,118` ledger hyperlinks resolved (`0` missing); `node --check` passed (`rc = 0`) on both `bof_pure_ledger_2026_Jan_Mar.html` and `RELIANCE.html`.
+
+
+### Ledger UI Parity Upgrade (`BOF_Pure`)
+
+- Upgraded `build_bof_pure_ledger_html.py` to match the full feature set of `output/trade_ledger_2026_Jan_Mar.html`:
+  - **Side-by-side Experiments Table (`#expTable`)** comparing Baseline, Small BEM (`≤ 0.30%`), Tight BEM (`≤ 0.15%`), Clean Body (`BOF Wick ≤ 40%`), Regime-Aligned (`Sec. 17.1`), 1-Slot, and 5-Slot with **Trades (/day), W:L:EOD, Win Rate, AMB, Gross PnL, Friction, Post-Tax, Avg/Trade, PF, Max DD (₹ | % Cap), monthly splits, and one-click Apply**.
+  - **Plain-language `#expDescBox`** (Rule 13) updating dynamically when any experiment is applied.
+  - **Sticky dual-row `thead`** with Excel-style per-column filter popups: searchable checkbox multi-select for text columns and **AND/OR operator filters** (`=`, `≠`, `>`, `≥`, `<`, `≤`, `between`) for numeric columns.
+  - **Collapsible `Columns ▾` visibility picker** (`Show All` / `Reset`) across **all 4 tables** (`expTable`, `ledgerTable`, `monthTable`, `dailyTable`).
+  - **Side-aware Zerodha MIS friction** (buy stamp duty, sell STT, capped brokerage, exchange, SEBI, 18% GST) + live **Fixed Risk vs `Cap × Lev = Buying Power`** + **Max Slots** selector + live **Max Drawdown**.
+- **Verification:** Rebuilt `output/BOF_Pure/bof_pure_ledger_2026_Jan_Mar.html` (`4,118` trades, `3,022,790` bytes), `node --check rc = 0`, all chart hyperlinks preserved.
