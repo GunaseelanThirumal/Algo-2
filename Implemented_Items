@@ -528,3 +528,13 @@ Reused `run_bof_10y` and core engines across `752` symbols (`2016–2026`, `erro
   - **10-bar timeout (`--max-entry-wait-bars 10`)**: Trades=`379` (`W=82 / L=297 / EOD=32` = `8.4%`), **WR=`21.64%`**, **AvgR=`+0.0433R`**, **Gross=`+₹16,551.41`**, **PF=`1.056`**
 - **Takeaway:** Dropping 112 stale late fills flipped gross PnL positive (`-₹29,476 → +₹16,551`, `PF 0.924 → 1.056`). Note: all defaults remain untouched (Rule 9).
 - **Artifacts & Verification:** `output/BOF_Pure/bof_pure_clean_combo_vrz_offset_w10_2026_Jan_Mar.html` (`379` trades, `325,121` bytes, `node --check rc = 0`) and `281` smooth symbol charts in `output/BOF_Pure/charts_clean_combo_vrz_offset_w10/` (`379 / 379` links resolved, `0` missing, `ZYDUSLIFE.html` `node --check rc = 0`).
+
+
+### Win-Rate Investigation: `fail_no_beyond` & SL Offset Width (`BOF_Pure`)
+
+- **Q1 2026 Full-Universe Comparison (`730` active symbols, `vrz_offset`, `entry=0.1%`, `target=1.0%`, `minW≥1.5%`, `w10`, ₹1,000 fixed risk/trade):**
+  - `clean_combo` + `sl=0.1%` (`~5:1 RR`): Trades=`379`, WR=`21.64%`, EOD=`8.4%`, AvgR=`+0.0433R`, Gross=`+₹16,551.41`, **PF=`1.056`**
+  - Remove `fail_no_beyond` (`sl=0.1%`): Trades=`523`, WR=`21.03%`, EOD=`8.2%`, AvgR=`+0.0162R`, Gross=`+₹8,711.71`, PF=`1.021`
+  - `clean_combo` + `sl=0.2%` (`~3.3:1 RR`): Trades=`379`, WR=`28.23%`, EOD=`14.5%`, AvgR=`-0.0202R`, Gross=`-₹7,512.51`, PF=`0.972`
+  - `clean_combo` + `sl=0.3%` (`~2.5:1 RR`): Trades=`379`, WR=`33.25%`, EOD=`19.5%`, AvgR=`-0.0409R`, Gross=`-₹15,215.95`, PF=`0.937`
+- **Takeaway:** `fail_no_beyond_bo_extreme` **helps** in this combo (`PF 1.056` vs `1.021`). The WR drop (`34.92% → 21.64%`) came from the tight `0.1%` SL creating a `5:1 RR` — widening SL raises WR back to `33.25%`, but lowers RR and turns gross PnL negative.
