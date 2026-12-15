@@ -360,6 +360,23 @@ class TestBOFPureCausal(unittest.TestCase):
         self.assertEqual(len(BOFPureEngine("TEST", BOFPureConfig(require_bo_close_beyond_prev_extreme=False)).run(seed + short_case)), 1)
         self.assertEqual(BOFPureEngine("TEST", BOFPureConfig(require_bo_close_beyond_prev_extreme=True)).run(seed + short_case), [])
 
+    def test_block_rebreak_after_failed_bof_same_day(self) -> None:
+        seed, t = _seed_vrz_pair_candles()  # VRZ [90, 110]
+        seq = [
+            # 1st upside BO that does NOT reverse (next bar stays above 110)
+            Candle(t, 102, 108, 101, 107),
+            Candle(t + timedelta(minutes=5), 107, 113, 109, 112),
+            Candle(t + timedelta(minutes=10), 112, 115, 111, 114),
+            # Drops back inside VRZ
+            Candle(t + timedelta(minutes=15), 114, 114, 106, 107),
+            # 2nd upside BO + valid failure SAME day -> blocked when flag enabled!
+            Candle(t + timedelta(minutes=20), 107, 113, 109, 112),
+            Candle(t + timedelta(minutes=25), 112, 113, 106, 107),
+            Candle(t + timedelta(minutes=30), 107, 108, 102, 103),
+        ]
+        self.assertEqual(len(BOFPureEngine("TEST", BOFPureConfig(block_rebreak_after_failed_bof_same_day=False)).run(seed + seq)), 1)
+        self.assertEqual(BOFPureEngine("TEST", BOFPureConfig(block_rebreak_after_failed_bof_same_day=True)).run(seed + seq), [])
+
     def test_prefix_invariance_zero_lookahead(self) -> None:
         seed, t = _seed_vrz_pair_candles()
         prefix = seed + [

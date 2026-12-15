@@ -54,6 +54,7 @@ class BOFPureConfig:
 
     # --- Overtrading & Regime rules (Sec. 14.6, Sec. 17.1) ---
     max_bof_per_vrz_side: int = 1  # 1 upside (Short) + 1 downside (Long) per VRZ
+    block_rebreak_after_failed_bof_same_day: bool = False  # Skip same VRZ+side if earlier BO today had no reversal
     regime_filter: RegimeFilter = "none"  # Default "none" (pure indicator-free)
 
     # --- Execution, Risk & Reward rules (Sec. 12.5-12.6, 13.4-13.6, 14.1-14.3) ---

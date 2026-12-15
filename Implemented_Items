@@ -573,3 +573,12 @@ Reused `run_bof_10y` and core engines across `752` symbols (`2016–2026`, `erro
   - **Without rule (default `False`)**: Trades=`206` (`W=41 / L=165 / EOD=34`), WR=`19.90%`, **AvgR=`+0.0909R`**, **Gross=`+₹18,779.00`**, **PF=`1.116`**
   - With rule (`True`): Trades=`116` (`-43.7%`, `W=21 / L=95 / EOD=18`), WR=`18.10%`, AvgR=`-0.0963R`, Gross=`-₹11,058.46`, PF=`0.881`
 - **Conclusion:** Keep default `False` (Rule 9). Early `t-1` wicks probing the VRZ often signal exhaustion before strong BOF reversals; blocking them cuts PF from `1.116` to `0.881`.
+
+
+### Configurable `block_rebreak_after_failed_bof_same_day` Rule & Q1 2026 Test (`BOF_Pure`)
+
+- Added configurable `block_rebreak_after_failed_bof_same_day: bool = False` (`--block-rebreak-after-failed-bof-same-day`) to `bof_pure/models.py`, `bof_pure/engine.py`, `run_bof_pure.py`, and unit test in `tests/test_bof_pure_causal.py` (**15/15 passing**).
+- **Q1 2026 Full-Universe Side-by-Side (`730` active symbols, `multi_pivot(3)` + `prev_pivot(≥0.5%)` + `clean_combo` + `vrz_offset 0.1%/0.1%` + `minW≥1.5%` + `w10`, ₹1,000 fixed risk/trade):**
+  - **Without rule (default `False`)**: Trades=`206` (`W=41 / L=165 / EOD=34`), WR=`19.90%`, **AvgR=`+0.0909R`**, **Gross=`+₹18,779.00`**, **PF=`1.116`**
+  - With rule (`True`): Trades=`94` (`-54.4%`, `W=15 / L=79 / EOD=12`), WR=`15.96%`, AvgR=`-0.2271R`, Gross=`-₹21,255.86`, PF=`0.728`
+- **Conclusion:** Keep default `False` (Rule 9). Second breakout attempts after an earlier breakout failed to hold actually contain the **strongest** BOF reversals (`PF 1.116` vs `0.728`).

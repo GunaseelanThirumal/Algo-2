@@ -80,6 +80,8 @@ class BOFPureEngine:
 
         # One BOF per VRZ per side (Sec. 14.6): {(zone_id, direction): count}
         self._bof_counts_by_zone_side: dict[tuple[str, Direction], int] = {}
+        # Same-day breakout-without-reversal tracker: {(zone_id, direction)}
+        self._broken_no_bof_today: set[tuple[str, Direction]] = set()
 
         # Active & closed trades
         self.open_trades: list[BOFPureTrade] = []
@@ -134,6 +136,7 @@ class BOFPureEngine:
             self._pending_third_confirms.clear()
             self._pending_entry_signal = None
             self._pending_limit_signals.clear()
+            self._broken_no_bof_today.clear()
 
         # 2. Fill pending next-bar-open entry signal at this bar's open
         if self._pending_entry_signal is not None:
@@ -209,6 +212,10 @@ class BOFPureEngine:
                             }
                         )
                         self._emit_signal(updated_sig, fill_bar=candle)
+                    else:
+                        self._broken_no_bof_today.add(
+                            (pending.signal.zone.zone_id, pending.signal.direction)
+                        )
 
             # 4b. Check pending breakouts from VERY PREVIOUS bar (t-1)
             prev_breakouts = self._pending_breakouts
@@ -224,6 +231,8 @@ class BOFPureEngine:
                         )
                     else:
                         self._emit_signal(sig, fill_bar=candle)
+                else:
+                    self._broken_no_bof_today.add((pb.zone.zone_id, pb.direction))
 
             # 4c. Detect fresh breakouts on current closed bar against active VRZs
             self._detect_breakouts(candle)
@@ -307,7 +316,10 @@ class BOFPureEngine:
                     )
 
     def _can_take_zone_side(self, zone_id: str, direction: Direction) -> bool:
-        count = self._bof_counts_by_zone_side.get((zone_id, direction), 0)
+        key = (zone_id, direction)
+        if self.config.block_rebreak_after_failed_bof_same_day and key in self._broken_no_bof_today:
+            return False
+        count = self._bof_counts_by_zone_side.get(key, 0)
         return count < self.config.max_bof_per_vrz_side
 
     def _passes_bem_and_regime(
