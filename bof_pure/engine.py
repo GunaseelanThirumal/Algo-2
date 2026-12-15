@@ -73,6 +73,7 @@ class BOFPureEngine:
 
         # State tracking
         self._prev_candle: Candle | None = None
+        self._day_closes: list[float] = []
         self._pending_breakouts: list[_PendingBreakout] = []
         self._pending_third_confirms: list[_PendingThirdBarConfirm] = []
         self._pending_entry_signal: BOFPureSignal | None = None
@@ -137,6 +138,7 @@ class BOFPureEngine:
             self._pending_entry_signal = None
             self._pending_limit_signals.clear()
             self._broken_no_bof_today.clear()
+            self._day_closes.clear()
 
         # 2. Fill pending next-bar-open entry signal at this bar's open
         if self._pending_entry_signal is not None:
@@ -243,6 +245,7 @@ class BOFPureEngine:
 
         # 5. Update 30m VRZ detector with the closed 5m candle (causal: affects future bars only)
         self.vrz.update(candle)
+        self._day_closes.append(candle.close)
         self._prev_candle = candle
 
     def _detect_breakouts(self, candle: Candle) -> None:
@@ -262,11 +265,24 @@ class BOFPureEngine:
         if cfg.min_breakout_body_ratio is not None and bo_body_ratio < cfg.min_breakout_body_ratio:
             return
 
+        n_inside = max(1, cfg.min_bars_inside_before_bo)
         for zone in self.vrz.active_zones:
             # Upside breakout -> candidate SHORT BOF
+            if cfg.require_fresh_breakout:
+                if len(self._day_closes) < n_inside:
+                    fresh_up = False
+                    fresh_dn = False
+                else:
+                    recent = self._day_closes[-n_inside:]
+                    fresh_up = all(c <= zone.high for c in recent)
+                    fresh_dn = all(c >= zone.low for c in recent)
+            else:
+                fresh_up = True
+                fresh_dn = True
+
             upside_bo = (
                 candle.close > zone.high
-                and ((not cfg.require_fresh_breakout) or prev.close <= zone.high)
+                and fresh_up
                 and ((not cfg.require_bo_close_beyond_prev_extreme) or candle.close >= prev.high)
             )
             if upside_bo and self._can_take_zone_side(zone.zone_id, "SHORT"):
@@ -293,7 +309,7 @@ class BOFPureEngine:
             # explicitly defines downside breakout as closing BELOW VRZ_low.
             downside_bo = (
                 candle.close < zone.low
-                and ((not cfg.require_fresh_breakout) or prev.close >= zone.low)
+                and fresh_dn
                 and ((not cfg.require_bo_close_beyond_prev_extreme) or candle.close <= prev.low)
             )
             if downside_bo and self._can_take_zone_side(zone.zone_id, "LONG"):

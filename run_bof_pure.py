@@ -62,6 +62,7 @@ def _parse_args() -> argparse.Namespace:
 
     # Breakout & failure rules
     p.add_argument("--allow-non-fresh-breakout", action="store_true")
+    p.add_argument("--min-bars-inside-before-bo", type=int, default=1)
     p.add_argument("--require-bo-close-beyond-prev-extreme", action="store_true")
     p.add_argument("--allow-outside-opposite-vrz", action="store_true")
     p.add_argument("--no-structure-break", action="store_true")
@@ -118,6 +119,7 @@ def _build_config(args: argparse.Namespace) -> BOFPureConfig:
         include_partial_eod_bar=not args.no_partial_eod_bar,
         exclude_evening_sessions=args.exclude_evening_sessions,
         require_fresh_breakout=not args.allow_non_fresh_breakout,
+        min_bars_inside_before_bo=args.min_bars_inside_before_bo,
         require_bo_close_beyond_prev_extreme=args.require_bo_close_beyond_prev_extreme,
         require_strict_inside_vrz=not args.allow_outside_opposite_vrz,
         require_structure_break=not args.no_structure_break,

@@ -377,6 +377,25 @@ class TestBOFPureCausal(unittest.TestCase):
         self.assertEqual(len(BOFPureEngine("TEST", BOFPureConfig(block_rebreak_after_failed_bof_same_day=False)).run(seed + seq)), 1)
         self.assertEqual(BOFPureEngine("TEST", BOFPureConfig(block_rebreak_after_failed_bof_same_day=True)).run(seed + seq), [])
 
+    def test_min_bars_inside_before_bo(self) -> None:
+        seed, t = _seed_vrz_pair_candles()  # VRZ [90, 110]
+        # Start with a candle already above 110 at t+0, then drop inside for only 2 bars, then BO at t+15
+        seq = [
+            Candle(t, 115, 116, 111, 112),  # above 110 (fresh BO on 13:15 blocked by checking eval_start or starting above)
+            Candle(t + timedelta(minutes=5), 112, 112, 106, 107),   # inside (1)
+            Candle(t + timedelta(minutes=10), 107, 108, 105, 106),  # inside (2)
+            Candle(t + timedelta(minutes=15), 106, 113, 109, 112),  # BO above 110 (low=109)
+            Candle(t + timedelta(minutes=20), 112, 113, 104, 107),  # FAIL back inside & < 109
+            Candle(t + timedelta(minutes=25), 107, 108, 102, 103),
+        ]
+        # Verify the 13:30 BO signal is allowed at N=2 and blocked at N=3
+        e2 = BOFPureEngine("TEST", BOFPureConfig(min_bars_inside_before_bo=2, max_bof_per_vrz_side=2))
+        e2.run(seed + seq)
+        e3 = BOFPureEngine("TEST", BOFPureConfig(min_bars_inside_before_bo=3, max_bof_per_vrz_side=2))
+        e3.run(seed + seq)
+        self.assertIn(t + timedelta(minutes=15), {s.breakout_bar_time for s in e2.signals})
+        self.assertNotIn(t + timedelta(minutes=15), {s.breakout_bar_time for s in e3.signals})
+
     def test_prefix_invariance_zero_lookahead(self) -> None:
         seed, t = _seed_vrz_pair_candles()
         prefix = seed + [

@@ -582,3 +582,18 @@ Reused `run_bof_10y` and core engines across `752` symbols (`2016–2026`, `erro
   - **Without rule (default `False`)**: Trades=`206` (`W=41 / L=165 / EOD=34`), WR=`19.90%`, **AvgR=`+0.0909R`**, **Gross=`+₹18,779.00`**, **PF=`1.116`**
   - With rule (`True`): Trades=`94` (`-54.4%`, `W=15 / L=79 / EOD=12`), WR=`15.96%`, AvgR=`-0.2271R`, Gross=`-₹21,255.86`, PF=`0.728`
 - **Conclusion:** Keep default `False` (Rule 9). Second breakout attempts after an earlier breakout failed to hold actually contain the **strongest** BOF reversals (`PF 1.116` vs `0.728`).
+
+
+### Configurable `min_bars_inside_before_bo` Sweep (`BOF_Pure`)
+
+- Added configurable `min_bars_inside_before_bo: int = 1` (`--min-bars-inside-before-bo`) to `bof_pure/models.py`, `bof_pure/engine.py`, `run_bof_pure.py`, and unit test in `tests/test_bof_pure_causal.py` (**16/16 passing**).
+  - Enforces at least `N` consecutive same-day prior closed 5m bars inside/at the VRZ boundary before a breakout qualifies (`<= VRZ_high` for Short, `>= VRZ_low` for Long).
+- **Q1 2026 Full-Universe Sweep (`730` active symbols, `multi_pivot(3)` + `prev_pivot(≥0.5%)` + `clean_combo` + `vrz_offset 0.1%/0.1%` + `minW≥1.5%` + `w10`, ₹1,000 fixed risk/trade):**
+  - `N=1` *(default)*: Trades=`206` (`W=41 / L=165 / EOD=34`), WR=`19.90%`, AvgR=`+0.0909R`, Gross=`+₹18,779`, **PF=`1.116`**
+  - **`N=3` (15m)**: Trades=`112` (`W=26 / L=86 / EOD=25`), **WR=`23.21%`**, AvgR=`+0.0753R`, Gross=`+₹8,472`, **PF=`1.102`**
+  - `N=5`: Trades=`91`, WR=`18.68%`, AvgR=`-0.2253R`, Gross=`-₹20,453`, PF=`0.712`
+  - `N=8`: Trades=`75`, WR=`20.00%`, AvgR=`-0.1423R`, Gross=`-₹10,632`, PF=`0.816`
+  - `N=10`: Trades=`66`, WR=`18.18%`, AvgR=`-0.2349R`, Gross=`-₹15,462`, PF=`0.702`
+  - `N=15`: Trades=`51`, WR=`21.57%`, AvgR=`-0.2199R`, Gross=`-₹11,170`, PF=`0.712`
+  - `N=20`: Trades=`44`, WR=`22.73%`, AvgR=`-0.1640R`, Gross=`-₹7,174`, PF=`0.781`
+- **Takeaway:** `N=3` boosts WR (`+3.31 pp`) and stays strongly positive (`PF 1.102`), filtering out 2-bar crash-and-bounce whipsaws. `N>=5` cuts too many valid setups (especially morning trades) and flips negative. Default remains `1` (Rule 9).
