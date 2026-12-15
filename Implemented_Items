@@ -501,3 +501,20 @@ Reused `run_bof_10y` and core engines across `752` symbols (`2016–2026`, `erro
 ### Clean Combo Interactive Ledger & Charts (`BOF_Pure`)
 
 - Generated `output/BOF_Pure/bof_pure_clean_combo_2026_Jan_Mar.html` (`1,217` trades, `925,689` bytes, `node --check rc = 0`) and `513` smooth symbol charts in `output/BOF_Pure/charts_clean_combo/` (`1,217 / 1,217` links resolved, `0` missing, `ZYDUSWELL.html` `node --check rc = 0`).
+
+
+### Configurable `vrz_offset` Mode (`0.1% / 0.1% / 1.0%`, `min_vrz_width_pct >= 1.5%`) (`BOF_Pure`)
+
+- Added 5 explicit config fields & CLI flags (defaults preserve baseline `candle` mode):
+  - `execution_mode`: `"candle"` | `"vrz_offset"` (`--execution-mode`)
+  - `entry_offset_pct`: `0.001` (`--entry-offset-pct`) — limit entry `0.1%` inside broken VRZ line
+  - `sl_offset_pct`: `0.001` (`--sl-offset-pct`) — SL `0.1%` outside broken VRZ line
+  - `target_pct`: `float | None = None` (`--target-pct`) — optional fixed `%` target from Entry (e.g. `0.01` = `1.0%`)
+  - `min_vrz_width_pct`: `float | None = None` (`--min-vrz-width-pct`) — refuse trade if `(VRZ_high - VRZ_low) / broken_line < min_vrz_width_pct`
+- Causal pullback limit order fills on subsequent bars (`low <= Entry` for Long, `high >= Entry` for Short), expires at `15:10 IST`, SL-first on same-bar conflicts. Unit tests: **11/11 passing**.
+- **Q1 2026 Full-Universe Comparison (`730` active symbols, fixed ₹1,000 risk/trade):**
+  - Baseline (`candle`, `3R`): Signals=`4,261`, Trades=`4,118`, WR=`29.07%`, EOD=`19.1%`, AvgR=`-0.0649R`, Gross=`-₹266,417.07`, PF=`0.903`
+  - Clean Combo (`candle`, `3R`): Signals=`1,271`, Trades=`1,217`, WR=`34.92%`, EOD=`31.8%`, AvgR=`-0.0286R`, Gross=`-₹34,935.23`, PF=`0.951`
+  - Baseline + `vrz_offset` (`0.1%/0.1%/1.0%`, `minW≥1.5%`, `~5:1 RR`): Signals=`2,427`, Trades=`2,004`, WR=`19.26%`, EOD=`8.5%`, AvgR=`-0.0830R`, Gross=`-₹165,807.73`, PF=`0.896`
+  - **Clean Combo + `vrz_offset` (`0.1%/0.1%/1.0%`, `minW≥1.5%`, `~5:1 RR`)**: Signals=`716`, Trades=`491`, WR=`19.96%`, EOD=`8.8%`, AvgR=`-0.0604R`, Gross=`-₹29,476.32`, PF=`0.924`
+- **Artifacts & Verification:** `output/BOF_Pure/bof_pure_clean_combo_vrz_offset_2026_Jan_Mar.html` (`491` trades, `407,268` bytes, `node --check rc = 0`) and `326` smooth symbol charts in `output/BOF_Pure/charts_clean_combo_vrz_offset/` (`491 / 491` links resolved, `0` missing, `YESBANK.html` `node --check rc = 0`).

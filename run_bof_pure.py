@@ -83,6 +83,11 @@ def _parse_args() -> argparse.Namespace:
     p.add_argument("--regime-filter", choices=["none", "swing_structure"], default="none")
 
     # Execution, Risk, Reward & Session rules
+    p.add_argument("--execution-mode", choices=["candle", "vrz_offset"], default="candle")
+    p.add_argument("--entry-offset-pct", type=float, default=0.001)
+    p.add_argument("--sl-offset-pct", type=float, default=0.001)
+    p.add_argument("--target-pct", type=float, default=None)
+    p.add_argument("--min-vrz-width-pct", type=float, default=None)
     p.add_argument("--entry-fill-mode", choices=["next_open", "failure_close"], default="next_open")
     p.add_argument("--sl-anchor", choices=["failure_candle", "two_bar_extreme"], default="failure_candle")
     p.add_argument("--sl-buffer-pct", type=float, default=0.0)
@@ -122,6 +127,11 @@ def _build_config(args: argparse.Namespace) -> BOFPureConfig:
         max_failure_range_pct=args.max_failure_range_pct,
         max_bof_per_vrz_side=args.max_bof_per_vrz_side,
         regime_filter=args.regime_filter,
+        execution_mode=args.execution_mode,
+        entry_offset_pct=args.entry_offset_pct,
+        sl_offset_pct=args.sl_offset_pct,
+        target_pct=args.target_pct,
+        min_vrz_width_pct=args.min_vrz_width_pct,
         entry_fill_mode=args.entry_fill_mode,
         sl_anchor=args.sl_anchor,
         sl_buffer_pct=args.sl_buffer_pct,

@@ -70,6 +70,7 @@ class BOFPureEngine:
         self._pending_breakouts: list[_PendingBreakout] = []
         self._pending_third_confirms: list[_PendingThirdBarConfirm] = []
         self._pending_entry_signal: BOFPureSignal | None = None
+        self._pending_limit_signals: list[BOFPureSignal] = []
 
         # One BOF per VRZ per side (Sec. 14.6): {(zone_id, direction): count}
         self._bof_counts_by_zone_side: dict[tuple[str, Direction], int] = {}
@@ -126,6 +127,7 @@ class BOFPureEngine:
             self._pending_breakouts.clear()
             self._pending_third_confirms.clear()
             self._pending_entry_signal = None
+            self._pending_limit_signals.clear()
 
         # 2. Fill pending next-bar-open entry signal at this bar's open
         if self._pending_entry_signal is not None:
@@ -136,6 +138,29 @@ class BOFPureEngine:
                 and self._is_before_eod_cutoff(candle.timestamp)
             ):
                 self._open_trade(sig, entry_time=candle.timestamp, entry_price=candle.open)
+
+        # 2b. Check pending VRZ-offset limit orders (execution_mode == "vrz_offset")
+        if self._pending_limit_signals:
+            if (
+                self._in_eval_window(candle.timestamp, eval_start_date)
+                and self._is_before_eod_cutoff(candle.timestamp)
+            ):
+                still_pending: list[BOFPureSignal] = []
+                for lsig in self._pending_limit_signals:
+                    if lsig.failure_bar_time.date() != candle.timestamp.date():
+                        continue
+                    touched = (
+                        candle.low <= lsig.planned_entry
+                        if lsig.direction == "LONG"
+                        else candle.high >= lsig.planned_entry
+                    )
+                    if touched:
+                        self._open_trade(lsig, entry_time=candle.timestamp, entry_price=lsig.planned_entry)
+                    else:
+                        still_pending.append(lsig)
+                self._pending_limit_signals = still_pending
+            else:
+                self._pending_limit_signals.clear()
 
         # 3. Manage open trades (conservative SL-first same-bar resolution)
         self._check_exits(candle)
@@ -335,29 +360,68 @@ class BOFPureEngine:
         if fail.close < cfg.min_entry_price:
             return None
 
-        # Compute SL anchor (Sec. 12.5 & 14.8 summary: failure candle extreme by default)
-        if pb.direction == "SHORT":
-            base_sl = (
-                fail.high
-                if cfg.sl_anchor == "failure_candle"
-                else max(bo.high, fail.high)
-            )
-            planned_sl = base_sl * (1.0 + cfg.sl_buffer_pct)
-            risk = planned_sl - fail.close
-            if risk <= 0:
+        # Optional minimum VRZ band width check (e.g. >= 1.5%)
+        if cfg.min_vrz_width_pct is not None:
+            broken_line = zone.high if pb.direction == "SHORT" else zone.low
+            if broken_line <= 0 or (zone.width / broken_line) < cfg.min_vrz_width_pct:
                 return None
-            planned_target = fail.close - cfg.reward_r_multiple * risk
+
+        # Compute planned Entry / SL / Target based on execution_mode
+        if cfg.execution_mode == "vrz_offset":
+            if pb.direction == "SHORT":
+                planned_entry = zone.high * (1.0 - cfg.entry_offset_pct)
+                planned_sl = zone.high * (1.0 + cfg.sl_offset_pct)
+                risk = planned_sl - planned_entry
+                if risk <= 0:
+                    return None
+                planned_target = (
+                    planned_entry * (1.0 - cfg.target_pct)
+                    if cfg.target_pct is not None
+                    else planned_entry - cfg.reward_r_multiple * risk
+                )
+            else:
+                planned_entry = zone.low * (1.0 + cfg.entry_offset_pct)
+                planned_sl = zone.low * (1.0 - cfg.sl_offset_pct)
+                risk = planned_entry - planned_sl
+                if risk <= 0:
+                    return None
+                planned_target = (
+                    planned_entry * (1.0 + cfg.target_pct)
+                    if cfg.target_pct is not None
+                    else planned_entry + cfg.reward_r_multiple * risk
+                )
         else:
-            base_sl = (
-                fail.low
-                if cfg.sl_anchor == "failure_candle"
-                else min(bo.low, fail.low)
-            )
-            planned_sl = base_sl * (1.0 - cfg.sl_buffer_pct)
-            risk = fail.close - planned_sl
-            if risk <= 0:
-                return None
-            planned_target = fail.close + cfg.reward_r_multiple * risk
+            planned_entry = fail.close
+            if pb.direction == "SHORT":
+                base_sl = (
+                    fail.high
+                    if cfg.sl_anchor == "failure_candle"
+                    else max(bo.high, fail.high)
+                )
+                planned_sl = base_sl * (1.0 + cfg.sl_buffer_pct)
+                risk = planned_sl - fail.close
+                if risk <= 0:
+                    return None
+                planned_target = (
+                    fail.close * (1.0 - cfg.target_pct)
+                    if cfg.target_pct is not None
+                    else fail.close - cfg.reward_r_multiple * risk
+                )
+            else:
+                base_sl = (
+                    fail.low
+                    if cfg.sl_anchor == "failure_candle"
+                    else min(bo.low, fail.low)
+                )
+                planned_sl = base_sl * (1.0 - cfg.sl_buffer_pct)
+                risk = fail.close - planned_sl
+                if risk <= 0:
+                    return None
+                planned_target = (
+                    fail.close * (1.0 + cfg.target_pct)
+                    if cfg.target_pct is not None
+                    else fail.close + cfg.reward_r_multiple * risk
+                )
 
         return BOFPureSignal(
             symbol=self.symbol,
@@ -382,7 +446,7 @@ class BOFPureEngine:
             failure_body_ratio=fail_body_ratio,
             failure_wick_ratio=fail_wick_ratio,
             trend_state=self.vrz.get_trend_state(),
-            planned_entry=fail.close,
+            planned_entry=planned_entry,
             planned_sl=planned_sl,
             planned_risk_per_share=risk,
             planned_target=planned_target,
@@ -394,7 +458,9 @@ class BOFPureEngine:
         self._bof_counts_by_zone_side[key] = self._bof_counts_by_zone_side.get(key, 0) + 1
         self.signals.append(signal)
 
-        if self.config.entry_fill_mode == "failure_close":
+        if self.config.execution_mode == "vrz_offset":
+            self._pending_limit_signals.append(signal)
+        elif self.config.entry_fill_mode == "failure_close":
             self._open_trade(signal, entry_time=fill_bar.timestamp, entry_price=fill_bar.close)
         else:
             # Realistic zero-lookahead fill at next 5m bar open
@@ -417,12 +483,20 @@ class BOFPureEngine:
             risk = sl_price - entry_price
             if risk <= 0:
                 return
-            target_price = entry_price - cfg.reward_r_multiple * risk
+            target_price = (
+                entry_price * (1.0 - cfg.target_pct)
+                if cfg.target_pct is not None
+                else entry_price - cfg.reward_r_multiple * risk
+            )
         else:
             risk = entry_price - sl_price
             if risk <= 0:
                 return
-            target_price = entry_price + cfg.reward_r_multiple * risk
+            target_price = (
+                entry_price * (1.0 + cfg.target_pct)
+                if cfg.target_pct is not None
+                else entry_price + cfg.reward_r_multiple * risk
+            )
 
         # Position Size = (Fixed Money Risk) / (Stop-Loss Distance) (Sec. 14.3)
         qty = floor(cfg.fixed_money_risk / risk)

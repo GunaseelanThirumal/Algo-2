@@ -10,6 +10,7 @@ Direction = Literal["LONG", "SHORT"]
 VRZZoneMode = Literal["pivot_pair", "middle_candle", "pct_band"]
 SLAnchorMode = Literal["failure_candle", "two_bar_extreme"]
 EntryFillMode = Literal["next_open", "failure_close"]
+ExecutionMode = Literal["candle", "vrz_offset"]
 RegimeFilter = Literal["none", "swing_structure"]
 TrendState = Literal["UPTREND", "DOWNTREND", "RANGING"]
 ExitReason = Literal["TARGET", "SL", "EOD", "OPEN"]
@@ -53,6 +54,11 @@ class BOFPureConfig:
     regime_filter: RegimeFilter = "none"  # Default "none" (pure indicator-free)
 
     # --- Execution, Risk & Reward rules (Sec. 12.5-12.6, 13.4-13.6, 14.1-14.3) ---
+    execution_mode: ExecutionMode = "candle"  # "candle" (baseline) or "vrz_offset" (limit at VRZ±offset)
+    entry_offset_pct: float = 0.001  # Used in vrz_offset: 0.1% inside VRZ line
+    sl_offset_pct: float = 0.001  # Used in vrz_offset: 0.1% outside VRZ line
+    target_pct: float | None = None  # Optional fixed % target from Entry (e.g. 0.01 = 1.0%)
+    min_vrz_width_pct: float | None = None  # Optional min (VRZ_high - VRZ_low) / broken_line (e.g. 0.015 = 1.5%)
     entry_fill_mode: EntryFillMode = "next_open"  # Zero-lookahead default: open of t+2
     sl_anchor: SLAnchorMode = "failure_candle"  # Sec. 12.5 & 14.8 summary
     sl_buffer_pct: float = 0.0  # Optional buffer outside extreme candle

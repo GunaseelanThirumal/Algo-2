@@ -256,6 +256,43 @@ class TestBOFPureCausal(unittest.TestCase):
         cfg_3rd_strict = BOFPureConfig(require_fail_no_beyond_bo_extreme=True, require_third_candle_confirm=True, require_third_candle_no_vrz_touch=True)
         self.assertEqual(BOFPureEngine("TEST", cfg_3rd_strict).run(seed + third_touch), [])
 
+    def test_vrz_offset_mode_target_pct_and_min_vrz_width(self) -> None:
+        seed, t = _seed_vrz_pair_candles()  # VRZ [90, 110], width = 20 / 90 = 22.2%
+        extra = [
+            Candle(t, 95, 96, 91, 92),
+            Candle(t + timedelta(minutes=5), 92, 91, 87, 88),   # downside BO
+            Candle(t + timedelta(minutes=10), 88, 93, 86, 92),  # failure back inside VRZ
+            # Next bar pulls back down to touch Entry = 90 * 1.001 = 90.09 (low=90.05)
+            Candle(t + timedelta(minutes=15), 92, 92, 90.05, 90.5),
+            # Following bar rallies past Target = 90.09 * 1.01 = 90.9909
+            Candle(t + timedelta(minutes=20), 90.5, 91.2, 90.4, 91.1),
+        ]
+        cfg = BOFPureConfig(
+            execution_mode="vrz_offset",
+            entry_offset_pct=0.001,
+            sl_offset_pct=0.001,
+            target_pct=0.01,
+            min_vrz_width_pct=0.015,
+        )
+        trades = BOFPureEngine("TEST", cfg).run(seed + extra)
+        self.assertEqual(len(trades), 1)
+        tr = trades[0]
+        self.assertEqual(tr.direction, "LONG")
+        self.assertAlmostEqual(tr.entry_price, 90.0 * 1.001)
+        self.assertAlmostEqual(tr.sl_price, 90.0 * 0.999)
+        self.assertAlmostEqual(tr.target_price, 90.0 * 1.001 * 1.01)
+        self.assertEqual(tr.exit_reason, "TARGET")
+
+        # Unreasonably high min_vrz_width_pct blocks the trade (22.2% < 30%)
+        cfg_block = BOFPureConfig(
+            execution_mode="vrz_offset",
+            entry_offset_pct=0.001,
+            sl_offset_pct=0.001,
+            target_pct=0.01,
+            min_vrz_width_pct=0.30,
+        )
+        self.assertEqual(BOFPureEngine("TEST", cfg_block).run(seed + extra), [])
+
     def test_prefix_invariance_zero_lookahead(self) -> None:
         seed, t = _seed_vrz_pair_candles()
         prefix = seed + [
