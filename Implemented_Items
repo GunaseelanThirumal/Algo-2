@@ -403,3 +403,14 @@ Reused `run_bof_10y` and core engines across `752` symbols (`2016–2026`, `erro
   - **Collapsible `Columns ▾` visibility picker** (`Show All` / `Reset`) across **all 4 tables** (`expTable`, `ledgerTable`, `monthTable`, `dailyTable`).
   - **Side-aware Zerodha MIS friction** (buy stamp duty, sell STT, capped brokerage, exchange, SEBI, 18% GST) + live **Fixed Risk vs `Cap × Lev = Buying Power`** + **Max Slots** selector + live **Max Drawdown**.
 - **Verification:** Rebuilt `output/BOF_Pure/bof_pure_ledger_2026_Jan_Mar.html` (`4,118` trades, `3,022,790` bytes), `node --check rc = 0`, all chart hyperlinks preserved.
+
+
+### Q1 2026 Side-by-Side: Baseline vs. 3rd-Candle Confirmation (`BOF_Pure`)
+
+- Added `--charts-dir` flag to `build_bof_pure_ledger_html.py` so multiple experiment ledgers can link to separate chart folders inside `output/BOF_Pure/`.
+- **Run:** `python run_bof_pure.py --data-root Data --warmup-start 2025-12-01 --start 2026-01-01 --end 2026-03-31 --eod-time 15:10 --require-third-candle-confirm --workers 6 --out-csv output/BOF_Pure/bof_pure_3rd_candle_2026_Jan_Mar.csv`
+- **Side-by-Side Comparison (`752` scanned, `730` active, `22` skipped, fixed ₹1,000 risk/trade, `next_open` fill, SL-first):**
+  - Baseline (no 3rd candle): `NBO=54,301`, `NBOF=4,261` (`7.85%`), Trades=`4,118` (`W=1,197 / L=2,921 / EOD=787` = `19.1%`), WR=`29.07%`, Formula Exp=`+0.1627R`, Realized Avg R=`-0.0649R`, Gross PnL=`-₹266,417.07`, PF=`0.903`.
+  - **3rd-Candle Confirm (`t+2` closes beyond `t+1` close, fill at `t+3` open):** `NBO=56,264`, `NBOF=1,915` (`3.40%`), Trades=`1,827` (`W=619 / L=1,208 / EOD=584` = `32.0%`), WR=`33.88%` (`+4.81 pp`), Formula Exp=`+0.3552R`, Realized Avg R=`-0.0700R`, Gross PnL=`-₹128,458.95`, PF=`0.882`.
+  - **Takeaway:** Higher win rate and 55.6% fewer trades cut total loss in half, but waiting 1 bar widens the entry-to-SL distance and pushes the `3R` target farther away — increasing EOD exits from `19.1%` to `32.0%` and slightly lowering PF (`0.903 → 0.882`).
+- **Verification:** `output/BOF_Pure/bof_pure_3rd_candle_2026_Jan_Mar.html` (`1,827` trades, `1,366,407` bytes), `579` symbol charts in `output/BOF_Pure/charts_3rd_candle/`, `1,827 / 1,827` links resolved (`0` missing), `node --check rc = 0`.

@@ -80,11 +80,13 @@ def build_html(
     end: str,
     subtitle: str,
     out_path: Path,
+    charts_dir: str = "charts",
 ) -> None:
     data_json = json.dumps(trades, separators=(",", ":"))
     safe_title = html.escape(title)
     safe_sub = html.escape(subtitle)
     total_count = len(trades)
+    charts_dir_json = json.dumps(charts_dir)
 
     doc = f"""<!DOCTYPE html>
 <html lang="en">
@@ -362,6 +364,7 @@ def build_html(
 const RAW = {data_json};
 const START = {json.dumps(start)};
 const END = {json.dumps(end)};
+const CHARTS_DIR = {charts_dir_json};
 
 const COLS = [
   {{ key: "symbol", label: "Symbol", type: "str", visible: true }},
@@ -689,7 +692,7 @@ function renderTableOnly() {{
     const tds = visCols.map(c => {{
       const v = t[c.key];
       if (c.key === "symbol") {{
-        const href = `charts/${{encodeURIComponent(v)}}.html?date=${{encodeURIComponent(t.trade_date)}}&entry=${{encodeURIComponent(t.entry_hhmm)}}`;
+        const href = `${{CHARTS_DIR}}/${{encodeURIComponent(v)}}.html?date=${{encodeURIComponent(t.trade_date)}}&entry=${{encodeURIComponent(t.entry_hhmm)}}`;
         return `<td><a href="${{href}}" target="_blank" rel="noopener">${{v}}</a></td>`;
       }}
       if (c.key === "direction") return `<td><span class="badge ${{v === 'LONG' ? 'b-long' : 'b-short'}}">${{v}}</span></td>`;
@@ -959,6 +962,7 @@ def main() -> None:
     p.add_argument("--start", default="2026-01-01")
     p.add_argument("--end", default="2026-03-31")
     p.add_argument("--title", default="BOF_Pure Trade Ledger (SSRN-5851462) — 2026-01-01 to 2026-03-31")
+    p.add_argument("--charts-dir", default="charts", help="Relative path to per-symbol charts directory")
     p.add_argument(
         "--subtitle",
         default="Warmup: 2025-12-01 · 30m 5-bar VRZ · 5m fresh breakout + next-bar failure · Fill: next 5m open · SL: failure extreme (SL-first) · Target: 3R · EOD: 15:10 IST",
@@ -972,6 +976,7 @@ def main() -> None:
         end=args.end,
         subtitle=args.subtitle,
         out_path=Path(args.out_html),
+        charts_dir=args.charts_dir,
     )
 
 
