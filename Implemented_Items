@@ -550,3 +550,15 @@ Reused `run_bof_10y` and core engines across `752` symbols (`2016–2026`, `erro
   - `pivot_pair` + `fixed_pct=1.0%` (warmup `2025-12-01`): Signals=`716`, Trades=`379` (`W=82 / L=297 / EOD=32` = `8.4%`), WR=`21.64%`, AvgR=`+0.0433R`, Gross=`+₹16,551.41`, **PF=`1.056`**
   - **`multi_pivot(3)` + `prev_pivot(≥0.5%)` (warmup `2025-10-01`)**: Signals=`515`, Trades=`206` (`W=44 / L=162 / EOD=28` = `13.6%`), WR=`21.36%`, AvgR=`+0.0395R`, Gross=`+₹8,186.37`, **PF=`1.052`**
 - **Artifacts & Verification:** `output/BOF_Pure/bof_pure_multi3_prevpivot_w10_2026_Jan_Mar.html` (`206` trades, `197,552` bytes, `node --check rc = 0`) and `168` smooth charts in `output/BOF_Pure/charts_multi3_prevpivot_w10/` (`206 / 206` links resolved, `0` missing, `ZYDUSLIFE.html` `node --check rc = 0`).
+
+
+### Active-Pool `prev_pivot` Target Bug Fix (`BOF_Pure`)
+
+- **Bug Found (via `HAPPYFORGE` `2026-01-05` `12:30` visual audit):** `CausalVRZDetector.find_prev_pivot_target()` scanned all historical confirmed pivots instead of the active `vrz_pool_size` (`3`) pivots in `multi_pivot` mode, causing `HAPPYFORGE` to pick a stale crossed High (`1170.40` from `2025-12-31 15:15`) instead of active VRZ High **`1193.00`** (`2026-01-02 14:15`).
+- **Fixes:**
+  - `bof_pure/vrz.py`: Restricted `find_prev_pivot_target()` to the active `vrz_pool_size` recent confirmed pivots when `vrz_zone_mode == "multi_pivot"`.
+  - `build_bof_pure_charts.py`: Replaced hardcoded `3R` chart target label with `TGT`.
+- **Q1 2026 Impact (`multi_pivot(3)` + `prev_pivot(≥0.5%)` + `clean_combo` + `vrz_offset 0.1%/0.1%` + `minW≥1.5%` + `w10`, ₹1,000 risk/trade):**
+  - Before fix (stale historical scan): Trades=`206`, WR=`21.36%`, AvgR=`+0.0395R`, Gross=`+₹8,186.37`, PF=`1.052`
+  - **After fix (active 3-pivot pool)**: Trades=`206` (`W=41 / L=165 / EOD=34`), WR=`19.90%`, **AvgR=`+0.0909R`**, **Gross=`+₹18,779.00`**, **PF=`1.116`**
+- **Verification:** `HAPPYFORGE` `2026-01-05` `12:30` target verified at `1193.0000`; `13/13` unit tests passing; `node --check rc = 0` on both ledger and `HAPPYFORGE.html`.

@@ -340,7 +340,7 @@ function updateSidebarPanels() {{
     `<div class="kv"><span class="muted">Failure (t+1)</span><span>${{tr.fail_ts.slice(5)}}</span></div>` +
     `<div class="kv"><span class="muted">Entry (t+2/3 Open)</span><span>${{tr.entry_ts.slice(5)}} @ <b>${{tr.entry_price.toFixed(2)}}</b></span></div>` +
     `<div class="kv"><span class="muted">SL (Fail Extreme)</span><span class="neg">${{tr.sl_price.toFixed(2)}}</span></div>` +
-    `<div class="kv"><span class="muted">Target (3R)</span><span class="pos">${{tr.target_price.toFixed(2)}}</span></div>` +
+    `<div class="kv"><span class="muted">Target</span><span class="pos">${{tr.target_price.toFixed(2)}}</span></div>` +
     `<div class="kv"><span class="muted">Exit (${{tr.exit_reason}})</span><span>${{tr.exit_hhmm}} @ ${{tr.exit_price.toFixed(2)}}</span></div>` +
     `<div class="kv"><span class="muted">Result</span><span class="${{tr.r_multiple>=0?'pos':'neg'}}"><b>${{tr.r_multiple>=0?'+':''}}${{tr.r_multiple.toFixed(2)}}R</b> (${{tr.pnl>=0?'+':''}}₹${{tr.pnl.toFixed(0)}})</span></div>` +
     `<div class="kv"><span class="muted">AMB (SL-first)</span><span class="${{tr.amb?'warn':'muted'}}">${{tr.amb ? 'YES (Conflict)' : 'No'}}</span></div>` +
@@ -543,7 +543,7 @@ function draw() {{
         }};
         drawLvl(tr.entry_price, "#4ea1ff", `E ${{tr.entry_price.toFixed(2)}}`);
         drawLvl(tr.sl_price, "#ef5350", `SL ${{tr.sl_price.toFixed(2)}}`);
-        drawLvl(tr.target_price, "#26a69a", `3R ${{tr.target_price.toFixed(2)}}`);
+        drawLvl(tr.target_price, "#26a69a", `TGT ${{tr.target_price.toFixed(2)}}`);
       }}
     }}
   }}

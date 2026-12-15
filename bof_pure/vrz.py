@@ -263,13 +263,20 @@ class CausalVRZDetector:
         entry_price: float,
         min_target_pct: float,
     ) -> float | None:
-        """Return nearest confirmed 30m VRZ pivot >= min_target_pct away from entry."""
+        """Return nearest confirmed active-pool 30m VRZ pivot >= min_target_pct from entry.
+
+        Uses only the recent ``vrz_pool_size`` confirmed pivots (when ``multi_pivot``
+        is active) so stale crossed pivots from days/weeks ago are never picked.
+        """
+        n = max(1, self._config.vrz_pool_size) if self._config.vrz_zone_mode == "multi_pivot" else None
         if direction == "LONG":
+            pool = self.high_pivots[-n:] if n is not None else self.high_pivots
             min_price = entry_price * (1.0 + min_target_pct)
-            cands = [hp.price for hp in self.high_pivots if hp.price >= min_price]
+            cands = [hp.price for hp in pool if hp.price >= min_price]
             return min(cands) if cands else None
+        pool = self.low_pivots[-n:] if n is not None else self.low_pivots
         max_price = entry_price * (1.0 - min_target_pct)
-        cands = [lp.price for lp in self.low_pivots if lp.price <= max_price]
+        cands = [lp.price for lp in pool if lp.price <= max_price]
         return max(cands) if cands else None
 
     def get_trend_state(self) -> TrendState:
