@@ -4,12 +4,39 @@ from __future__ import annotations
 
 import argparse
 import csv
+from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import asdict
 from datetime import date
 from pathlib import Path
 
 from bof_pure import BOFPureConfig, BOFPureEngine, BOFPureTrade, compute_bof_metrics
 from data_loader.csv_loader import list_available_symbols, load_symbol_5m_candles
+
+
+def _run_symbol_task(
+    sym: str,
+    data_root: str,
+    years_needed: list[int],
+    warmup_start_str: str,
+    end_str: str,
+    eval_start: date,
+    cfg: BOFPureConfig,
+) -> tuple[list[BOFPureTrade], int, int, bool]:
+    try:
+        candles = load_symbol_5m_candles(
+            data_root=data_root,
+            symbol=sym,
+            years=years_needed,
+            start=warmup_start_str,
+            end=f"{end_str} 23:59:59",
+        )
+    except FileNotFoundError:
+        return [], 0, 0, True
+    if not candles:
+        return [], 0, 0, False
+    engine = BOFPureEngine(symbol=sym, config=cfg)
+    trades = engine.run(candles, eval_start_date=eval_start)
+    return trades, engine.total_breakouts, len(engine.signals), False
 
 
 def _parse_args() -> argparse.Namespace:
@@ -63,6 +90,7 @@ def _parse_args() -> argparse.Namespace:
     p.add_argument("--allow-multiple-open-positions", action="store_true")
     p.add_argument("--eod-time", default="15:10", help="IST cutoff HH:MM (default: 15:10)")
     p.add_argument("--min-entry-price", type=float, default=0.0)
+    p.add_argument("--workers", type=int, default=1, help="Parallel worker processes (default: 1)")
     return p.parse_args()
 
 
@@ -190,31 +218,66 @@ def main() -> None:
     total_signals = 0
 
     print(
-        f"Running BOF_Pure on {len(symbols)} symbols | warmup={warmup_start_str} | "
+        f"Running BOF_Pure on {len(symbols)} symbols | workers={args.workers} | warmup={warmup_start_str} | "
         f"eval={args.start}..{args.end} | eod={cfg.eod_time} IST | "
-        f"zone={cfg.vrz_zone_mode} | fill={cfg.entry_fill_mode} | sl={cfg.sl_anchor} | RR={cfg.reward_r_multiple}"
+        f"zone={cfg.vrz_zone_mode} | fill={cfg.entry_fill_mode} | sl={cfg.sl_anchor} | RR={cfg.reward_r_multiple}",
+        flush=True,
     )
 
-    for idx, sym in enumerate(symbols, start=1):
-        candles = load_symbol_5m_candles(
-            data_root=args.data_root,
-            symbol=sym,
-            years=years_needed,
-            start=warmup_start_str,
-            end=f"{end_str} 23:59:59",
-        )
-        if not candles:
-            continue
-        engine = BOFPureEngine(symbol=sym, config=cfg)
-        trades = engine.run(candles, eval_start_date=eval_start)
-        all_trades.extend(trades)
-        total_breakouts += engine.total_breakouts
-        total_signals += len(engine.signals)
-        if idx % 25 == 0 or idx == len(symbols):
-            print(
-                f"  [{idx}/{len(symbols)}] {sym}: trades={len(all_trades)} "
-                f"signals={total_signals} breakouts={total_breakouts}"
+    skipped_missing = 0
+    if args.workers > 1:
+        with ProcessPoolExecutor(max_workers=args.workers) as pool:
+            futs = {
+                pool.submit(
+                    _run_symbol_task,
+                    sym,
+                    args.data_root,
+                    years_needed,
+                    warmup_start_str,
+                    end_str,
+                    eval_start,
+                    cfg,
+                ): sym
+                for sym in symbols
+            }
+            for idx, fut in enumerate(as_completed(futs), start=1):
+                sym = futs[fut]
+                trades, nbo, nbof, missing = fut.result()
+                if missing:
+                    skipped_missing += 1
+                else:
+                    all_trades.extend(trades)
+                    total_breakouts += nbo
+                    total_signals += nbof
+                if idx % 50 == 0 or idx == len(symbols):
+                    print(
+                        f"  [{idx}/{len(symbols)}] {sym}: trades={len(all_trades)} "
+                        f"signals={total_signals} breakouts={total_breakouts} skipped={skipped_missing}",
+                        flush=True,
+                    )
+    else:
+        for idx, sym in enumerate(symbols, start=1):
+            trades, nbo, nbof, missing = _run_symbol_task(
+                sym,
+                args.data_root,
+                years_needed,
+                warmup_start_str,
+                end_str,
+                eval_start,
+                cfg,
             )
+            if missing:
+                skipped_missing += 1
+            else:
+                all_trades.extend(trades)
+                total_breakouts += nbo
+                total_signals += nbof
+            if idx % 25 == 0 or idx == len(symbols):
+                print(
+                    f"  [{idx}/{len(symbols)}] {sym}: trades={len(all_trades)} "
+                    f"signals={total_signals} breakouts={total_breakouts} skipped={skipped_missing}",
+                    flush=True,
+                )
 
     metrics = compute_bof_metrics(
         all_trades,

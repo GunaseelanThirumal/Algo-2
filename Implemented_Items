@@ -361,3 +361,19 @@ Reused `run_bof_10y` and core engines across `752` symbols (`2016–2026`, `erro
     - Closed Trades: `43` (`Wins=13`, `Losses=30`, `EOD=9`), Win Rate: `30.23%`
     - Formula Expectancy: `+0.2093R`, Realized Avg R/Trade: `+0.2161R`
     - Total PnL: `+9,281.80` (at ₹1,000 fixed risk/trade), Profit Factor: `1.353`.
+
+
+### Full Q1 2026 Universe Simulation & Interactive HTML Ledger (`BOF_Pure`)
+
+- **Runner Update:** Added clean `FileNotFoundError` skipping (for delisted/missing 2025–2026 symbols), unbuffered progress logging, and `--workers` `ProcessPoolExecutor` support to `run_bof_pure.py`.
+- **Ledger Builder:** Added `build_bof_pure_ledger_html.py` generating an offline dark-theme TradingView-style HTML ledger matching `output/trade_ledger_2026_Jan_Mar.html` (KPI strip, plain-language strategy/preset summary box, preset buttons for Baseline / Small BEM ≤ 0.30% / Clean Body BOF Wick ≤ 40% / Regime-Aligned / 1-Slot, Monthly & Daily summary tables, live Zerodha MIS friction/tax calculator, live fixed-risk vs Cap×Lev sizing, Max Slots simulator, per-column filters, sorting, column picker, pagination, CSV export).
+- **Q1 2026 Run (`warmup=2025-12-01`, `eval=2026-01-01..2026-03-31`, `eod=15:10 IST`, `next_open` fill, SL-first):**
+  - Universe: `752` symbols scanned (`730` active, `22` skipped missing 2025–2026 CSVs)
+  - Breakouts (`NBO`): `54,301` | BOF Signals (`NBOF`): `4,261` | `P(BOF)`: `7.85%`
+  - Closed Trades: `4,118` (`Wins=1,197`, `Losses=2,921`, `EOD=787`) | Win Rate: `29.07%`
+  - Formula Expectancy (`W×3 − L×1`): `+0.1627R`
+  - Realized Avg R/Trade: **`-0.0649R`** (EOD exits cap many wins below +3R)
+  - Gross PnL (fixed ₹1,000 risk/trade): **`-₹266,417.07`** | Profit Factor: **`0.903`**
+- **Artifacts:**
+  - `output/BOF_Pure/bof_pure_ledger_2026_Jan_Mar.csv`
+  - `output/BOF_Pure/bof_pure_ledger_2026_Jan_Mar.html` (`4,118` trades, `3,009,026` bytes, `node --check rc = 0`)
