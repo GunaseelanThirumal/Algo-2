@@ -414,3 +414,17 @@ Reused `run_bof_10y` and core engines across `752` symbols (`2016–2026`, `erro
   - **3rd-Candle Confirm (`t+2` closes beyond `t+1` close, fill at `t+3` open):** `NBO=56,264`, `NBOF=1,915` (`3.40%`), Trades=`1,827` (`W=619 / L=1,208 / EOD=584` = `32.0%`), WR=`33.88%` (`+4.81 pp`), Formula Exp=`+0.3552R`, Realized Avg R=`-0.0700R`, Gross PnL=`-₹128,458.95`, PF=`0.882`.
   - **Takeaway:** Higher win rate and 55.6% fewer trades cut total loss in half, but waiting 1 bar widens the entry-to-SL distance and pushes the `3R` target farther away — increasing EOD exits from `19.1%` to `32.0%` and slightly lowering PF (`0.903 → 0.882`).
 - **Verification:** `output/BOF_Pure/bof_pure_3rd_candle_2026_Jan_Mar.html` (`1,827` trades, `1,366,407` bytes), `579` symbol charts in `output/BOF_Pure/charts_3rd_candle/`, `1,827 / 1,827` links resolved (`0` missing), `node --check rc = 0`.
+
+
+### Individual Stock Chart Parity Upgrade (`BOF_Pure`)
+
+- Upgraded `build_bof_pure_charts.py` to match the full interactive feature set of `visualizer/chart_builder.py` (offline zero-CDN Canvas):
+  - **Top bar:** `5m` / `30m` toggle, `Fit View`, `Auto Y`, `Jump to Latest`, `Draw Y Line`, trade dropdown, variant pill, and `As of` replay timestamp pill.
+  - **Causal Replay sidebar:** range slider (`%`), `−1/+1 Bar` (Left/Right arrow keys), `Play/Pause`, step sizes (`1/2/3/5/10`), `Hide future candles`, `Focus Trade Candle (till Trade End)`, `−1/+1 Day`, `Prev/Next Trade`.
+  - **User Y Lines card:** click-to-place yellow horizontal reference lines with `Show`, `Snap OHLC`, `Clear`, and removable list (`localStorage` persisted per symbol).
+  - **Active 30m VRZ (Causal) card:** shows the exact latest confirmed VRZ High & VRZ Low (plus pivot/confirmation times) known at the replay bar.
+  - **Trade Decision Audit card:** full rule-by-rule breakdown (`VRZ ID`, band, `BO`/`Fail`/`Entry`/`SL`/`3R Target`/`Exit`, `AMB`, `BEM %`, `BO/Fail Wick%`, `Regime`).
+  - **Manual Review card (`localStorage`):** Decision dropdown (`Pending`/`Valid`/`Invalid`/`Skip`), notes textarea with live word counter, `Save Review`, and `Export CSV`.
+- **Verification:**
+  - `output/BOF_Pure/charts/`: `683` files (`4,118 / 4,118` links resolved, `RELIANCE.html` `node --check rc = 0`).
+  - `output/BOF_Pure/charts_3rd_candle/`: `579` files (`1,827 / 1,827` links resolved, `ZYDUSWELL.html` `node --check rc = 0`).
