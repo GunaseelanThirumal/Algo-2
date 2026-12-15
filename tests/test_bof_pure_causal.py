@@ -338,6 +338,28 @@ class TestBOFPureCausal(unittest.TestCase):
         self.assertAlmostEqual(tr.target_price, 110.0)
         self.assertEqual(tr.exit_reason, "TARGET")
 
+    def test_require_bo_close_beyond_prev_extreme(self) -> None:
+        seed, t = _seed_vrz_pair_candles()  # VRZ [90, 110]
+        # LONG BOF where prev candle low (87.5) < BO close (88.0) -> blocked when enabled
+        long_case = [
+            Candle(t, 95, 96, 87.5, 92),  # prev: low=87.5, close=92 >= 90
+            Candle(t + timedelta(minutes=5), 92, 91, 87, 88),   # BO close=88 > 87.5
+            Candle(t + timedelta(minutes=10), 88, 93, 86, 92),
+            Candle(t + timedelta(minutes=15), 92, 94, 91, 93),
+        ]
+        self.assertEqual(len(BOFPureEngine("TEST", BOFPureConfig(require_bo_close_beyond_prev_extreme=False)).run(seed + long_case)), 1)
+        self.assertEqual(BOFPureEngine("TEST", BOFPureConfig(require_bo_close_beyond_prev_extreme=True)).run(seed + long_case), [])
+
+        # SHORT BOF where prev candle high (113.0) > BO close (112.0) -> blocked when enabled
+        short_case = [
+            Candle(t, 102, 113.0, 101, 107),  # prev: high=113.0, close=107 <= 110
+            Candle(t + timedelta(minutes=5), 107, 113.5, 109, 112.0),  # BO close=112 < 113
+            Candle(t + timedelta(minutes=10), 112, 114, 106, 107),
+            Candle(t + timedelta(minutes=15), 107, 108, 104, 105),
+        ]
+        self.assertEqual(len(BOFPureEngine("TEST", BOFPureConfig(require_bo_close_beyond_prev_extreme=False)).run(seed + short_case)), 1)
+        self.assertEqual(BOFPureEngine("TEST", BOFPureConfig(require_bo_close_beyond_prev_extreme=True)).run(seed + short_case), [])
+
     def test_prefix_invariance_zero_lookahead(self) -> None:
         seed, t = _seed_vrz_pair_candles()
         prefix = seed + [

@@ -255,8 +255,10 @@ class BOFPureEngine:
 
         for zone in self.vrz.active_zones:
             # Upside breakout -> candidate SHORT BOF
-            upside_bo = candle.close > zone.high and (
-                (not cfg.require_fresh_breakout) or prev.close <= zone.high
+            upside_bo = (
+                candle.close > zone.high
+                and ((not cfg.require_fresh_breakout) or prev.close <= zone.high)
+                and ((not cfg.require_bo_close_beyond_prev_extreme) or candle.close >= prev.high)
             )
             if upside_bo and self._can_take_zone_side(zone.zone_id, "SHORT"):
                 bem = candle.close - zone.high
@@ -280,8 +282,10 @@ class BOFPureEngine:
             # Downside breakout -> candidate LONG BOF
             # Note: PDF p. 17 has a typo (`C_t > VRZ_low`); prose on p. 6, 12, 13, 17, 21
             # explicitly defines downside breakout as closing BELOW VRZ_low.
-            downside_bo = candle.close < zone.low and (
-                (not cfg.require_fresh_breakout) or prev.close >= zone.low
+            downside_bo = (
+                candle.close < zone.low
+                and ((not cfg.require_fresh_breakout) or prev.close >= zone.low)
+                and ((not cfg.require_bo_close_beyond_prev_extreme) or candle.close <= prev.low)
             )
             if downside_bo and self._can_take_zone_side(zone.zone_id, "LONG"):
                 bem = zone.low - candle.close

@@ -562,3 +562,14 @@ Reused `run_bof_10y` and core engines across `752` symbols (`2016–2026`, `erro
   - Before fix (stale historical scan): Trades=`206`, WR=`21.36%`, AvgR=`+0.0395R`, Gross=`+₹8,186.37`, PF=`1.052`
   - **After fix (active 3-pivot pool)**: Trades=`206` (`W=41 / L=165 / EOD=34`), WR=`19.90%`, **AvgR=`+0.0909R`**, **Gross=`+₹18,779.00`**, **PF=`1.116`**
 - **Verification:** `HAPPYFORGE` `2026-01-05` `12:30` target verified at `1193.0000`; `13/13` unit tests passing; `node --check rc = 0` on both ledger and `HAPPYFORGE.html`.
+
+
+### Configurable `require_bo_close_beyond_prev_extreme` Rule & Q1 2026 Test (`BOF_Pure`)
+
+- Added configurable `require_bo_close_beyond_prev_extreme: bool = False` (`--require-bo-close-beyond-prev-extreme`) to `bof_pure/models.py`, `bof_pure/engine.py`, `run_bof_pure.py`, and unit test in `tests/test_bof_pure_causal.py` (**14/14 passing**).
+  - LONG: requires `Close(t) <= Low(t-1)` (blocks `CASTROLIND` `2026-01-01` `10:35`, where `Low(10:15) = 179.80 < Close(10:20) = 179.84`).
+  - SHORT: requires `Close(t) >= High(t-1)`.
+- **Q1 2026 Full-Universe Side-by-Side (`730` active symbols, `multi_pivot(3)` + `prev_pivot(≥0.5%)` + `clean_combo` + `vrz_offset 0.1%/0.1%` + `minW≥1.5%` + `w10`, ₹1,000 fixed risk/trade):**
+  - **Without rule (default `False`)**: Trades=`206` (`W=41 / L=165 / EOD=34`), WR=`19.90%`, **AvgR=`+0.0909R`**, **Gross=`+₹18,779.00`**, **PF=`1.116`**
+  - With rule (`True`): Trades=`116` (`-43.7%`, `W=21 / L=95 / EOD=18`), WR=`18.10%`, AvgR=`-0.0963R`, Gross=`-₹11,058.46`, PF=`0.881`
+- **Conclusion:** Keep default `False` (Rule 9). Early `t-1` wicks probing the VRZ often signal exhaustion before strong BOF reversals; blocking them cuts PF from `1.116` to `0.881`.

@@ -34,6 +34,7 @@ class BOFPureConfig:
 
     # --- Breakout & Failure rules (Sec. 5, 9, 10, 12.1-12.2, 13.2-13.3) ---
     require_fresh_breakout: bool = True  # C_{t-1} must be inside/at boundary
+    require_bo_close_beyond_prev_extreme: bool = False  # LONG: C_t <= L_{t-1}; SHORT: C_t >= H_{t-1}
     require_strict_inside_vrz: bool = True  # Failure close fully inside [low, high]
     require_structure_break: bool = True  # C_{t+1} < L_t (Short) / > H_t (Long)
     require_fail_no_beyond_bo_extreme: bool = False  # Short: H_{t+1} <= H_t; Long: L_{t+1} >= L_t
