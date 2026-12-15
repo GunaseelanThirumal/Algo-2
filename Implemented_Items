@@ -382,3 +382,13 @@ Reused `run_bof_10y` and core engines across `752` symbols (`2016–2026`, `erro
 ### Manual Trade Verification Checklist (`BOF_Pure`)
 
 - Added `docs/BOF_PURE_MANUAL_CHECKLIST.md` — a plain-language, ID-coded (`A1–A5`, `B1–B4`, `C1–C6`, `D1–D6`, `E1–E6`, plus optional metrics table `F`) checklist covering every rule in `bof_pure`, including wick vs. close distinctions, causal 30m confirmation timing, `15:10 IST` EOD cutoff, sizing, SL-first conflict handling, and an issue reporting template for manual chart audits.
+
+
+### Interactive Per-Symbol Charts & Hyperlinked Ledger (`BOF_Pure`)
+
+- Added `build_bof_pure_charts.py` generating offline HTML5 Canvas charts (`output/BOF_Pure/charts/<SYMBOL>.html`) with:
+  - **5m Trade View** (shaded VRZ band, `BO` / `FAIL` / `BUY` / `SELL` / Exit tags, Entry / SL / `3R` Target lines, zoom/pan, OHLC crosshair readout).
+  - **30m VRZ View** (shows 30m bars with confirmed V-shaped `▲ L` and Inverse V-shaped `▼ H` pivots).
+  - URL param support (`?date=YYYY-MM-DD&entry=HH:MM`) and trade selector dropdown.
+- Updated `build_bof_pure_ledger_html.py` so every Symbol cell links directly to `charts/<SYMBOL>.html?date=<date>&entry=<HH:MM>`.
+- **Verification:** Generated `683` symbol charts; `4,118 / 4,118` ledger hyperlinks resolved (`0` missing); `node --check` passed (`rc = 0`) on both `bof_pure_ledger_2026_Jan_Mar.html` and `RELIANCE.html`.

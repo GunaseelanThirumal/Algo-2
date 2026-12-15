@@ -118,6 +118,8 @@ def build_html(
   .neg {{ color:#ef5350; }}
   .warn {{ color:#f5c542; }}
   .badge {{ display:inline-block; padding:1px 6px; border-radius:4px; font-size:10.5px; font-weight:700; }}
+  a {{ color:#4ea1ff; text-decoration:none; }}
+  a:hover {{ text-decoration:underline; }}
   .b-long {{ background:#1b4d3e; color:#26a69a; }}
   .b-short {{ background:#4a2026; color:#ef5350; }}
   .b-tgt {{ background:#1b4d3e; color:#26a69a; }}
@@ -544,6 +546,10 @@ function renderTableOnly() {{
   const bodyHtml = slice.map(t => {{
     const cells = vis.map(c => {{
       const v = t[c.key];
+      if (c.key === "symbol") {{
+        const href = `charts/${{encodeURIComponent(v)}}.html?date=${{encodeURIComponent(t.trade_date)}}&entry=${{encodeURIComponent(t.entry_hhmm)}}`;
+        return `<td><a href="${{href}}" target="_blank" rel="noopener">${{v}}</a></td>`;
+      }}
       if (c.key === "direction") return `<td><span class="badge ${{v === 'LONG' ? 'b-long' : 'b-short'}}">${{v}}</span></td>`;
       if (c.key === "exit_reason") {{
         const cls = v === "TARGET" ? "b-tgt" : (v === "SL" ? "b-sl" : "b-eod");
