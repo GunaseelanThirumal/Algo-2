@@ -164,6 +164,7 @@ def _render_symbol_html(
         </div>
         <label class="chk-row"><input type="checkbox" id="hideFutureChk" checked /><span>Hide future candles</span></label>
         <label class="chk-row"><input type="checkbox" id="focusTradeChk" /><span>Focus Trade Candle (till Trade End)</span></label>
+        <label class="chk-row"><input type="checkbox" id="clickAuditChk" checked /><span>Click candle to jump Replay</span></label>
         <div class="replay-row">
           <button class="btn" id="prevDayBtn">&larr; -1 Day</button>
           <button class="btn" id="nextDayBtn">+1 Day &rarr;</button>
@@ -248,16 +249,28 @@ let tf = "5m";
 let tradeIdx = 0;
 let replayIdx = 0;
 let stepSize = 1;
-let startIdx = 0;
-let viewCount = 80;
+let startIdx = 0.0;
+let viewCount = 80.0;
 let autoY = true;
 let manualYMin = 0, manualYMax = 100;
+let lastAutoMin = 0, lastAutoMax = 100;
+let hoverX = null, hoverY = null;
 let hoverIdx = -1;
-let dragging = false, dragX = 0, dragStartIdx = 0;
+let isDragging = false, isYDragging = false, dragMoved = false;
+let dragX = 0, dragY = 0, dragStartIdx = 0, dragYMin = 0, dragYMax = 0;
 let drawMode = false;
 let playTimer = null;
+let rafPending = false;
+let lastCW = 0, lastCH = 0, lastDPR = 0;
+const PAD = {{ left: 8, right: 68, top: 28, bottom: 24 }};
 let userLines = [];
 try {{ userLines = JSON.parse(localStorage.getItem(LINES_KEY) || "[]"); }} catch {{ userLines = []; }}
+
+function scheduleDraw() {{
+  if (rafPending) return;
+  rafPending = true;
+  requestAnimationFrame(() => {{ rafPending = false; draw(); }});
+}}
 
 function bars() {{ return tf === "5m" ? D.b5 : D.b30; }}
 function findBarIdx(tsStr, arr) {{
@@ -395,11 +408,15 @@ function getBounds(slice) {{
 function draw() {{
   const rect = cv.parentElement.getBoundingClientRect();
   const dpr = window.devicePixelRatio || 1;
-  cv.width = rect.width * dpr; cv.height = rect.height * dpr;
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   const W = rect.width, H = rect.height;
-  const padL = 8, padR = 68, padT = 28, padB = 24;
-  const pW = W - padL - padR, pH = H - padT - padB;
+  if (W !== lastCW || H !== lastCH || dpr !== lastDPR) {{
+    cv.width = Math.max(1, Math.round(W * dpr));
+    cv.height = Math.max(1, Math.round(H * dpr));
+    lastCW = W; lastCH = H; lastDPR = dpr;
+  }}
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const padL = PAD.left, padR = PAD.right, padT = PAD.top, padB = PAD.bottom;
+  const pW = Math.max(10, W - padL - padR), pH = Math.max(10, H - padT - padB);
 
   ctx.fillStyle = "#131722"; ctx.fillRect(0, 0, W, H);
   const full = bars();
@@ -409,34 +426,37 @@ function draw() {{
   const arr = full.slice(0, limitLen);
   if (!arr.length) return;
 
-  viewCount = Math.max(15, Math.min(arr.length, viewCount));
-  startIdx = Math.max(0, Math.min(arr.length - viewCount, startIdx));
-  const slice = arr.slice(startIdx, startIdx + viewCount);
+  viewCount = Math.max(10, Math.min(Math.max(15, arr.length + 10), viewCount));
+  startIdx = Math.max(-5, Math.min(Math.max(0, arr.length - 5), startIdx));
+  const visFirst = Math.max(0, Math.floor(startIdx));
+  const visLast = Math.min(arr.length - 1, Math.ceil(startIdx + viewCount));
+  const visSlice = arr.slice(visFirst, visLast + 1);
 
   let minP, maxP;
-  if (autoY) {{ [minP, maxP] = getBounds(slice); manualYMin = minP; manualYMax = maxP; }}
+  [lastAutoMin, lastAutoMax] = getBounds(visSlice.length ? visSlice : arr.slice(-1));
+  if (autoY) {{ minP = lastAutoMin; maxP = lastAutoMax; manualYMin = minP; manualYMax = maxP; }}
   else {{ minP = manualYMin; maxP = manualYMax; }}
 
-  const yOf = (p) => padT + (maxP - p) / (maxP - minP) * pH;
-  const stepX = pW / slice.length;
-  const xOf = (i) => padL + (i + 0.5) * stepX;
+  const yOf = (p) => padT + (maxP - p) / Math.max(1e-6, maxP - minP) * pH;
+  const stepX = pW / Math.max(1, viewCount);
+  const xOfGlobal = (gi) => padL + (gi - startIdx + 0.5) * stepX;
 
-  // Grid + price axis
-  ctx.strokeStyle = "#1e222d"; ctx.lineWidth = 1; ctx.fillStyle = "#787b86"; ctx.font = "11px sans-serif"; ctx.textAlign = "left";
+  // Clip plot area
+  ctx.save();
+  ctx.beginPath(); ctx.rect(padL, padT, pW, pH); ctx.clip();
+
+  // Horizontal grid
+  ctx.strokeStyle = "#1e222d"; ctx.lineWidth = 1;
   for (let i = 0; i <= 7; i++) {{
     const p = minP + (maxP - minP) * (i / 7), y = yOf(p);
     ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(W - padR, y); ctx.stroke();
-    ctx.fillText(p.toFixed(2), W - padR + 6, y + 4);
   }}
 
-  // Day separators + time labels
-  ctx.textAlign = "center";
+  // Day dividers
   let lastDay = "";
-  const lblEvery = Math.max(1, Math.floor(slice.length / 8));
-  for (let i = 0; i < slice.length; i++) {{
-    const ts = slice[i][0], d = ts.slice(0, 10), x = xOf(i);
+  for (let gi = visFirst; gi <= visLast; gi++) {{
+    const d = arr[gi][0].slice(0, 10), x = xOfGlobal(gi);
     if (d !== lastDay) {{ lastDay = d; ctx.strokeStyle = "#262b38"; ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, H - padB); ctx.stroke(); }}
-    if (i % lblEvery === 0) {{ ctx.fillStyle = "#787b86"; ctx.fillText(ts.slice(5, 16), x, H - 7); }}
   }}
 
   // VRZ band on 5m view
@@ -466,12 +486,12 @@ function draw() {{
     ctx.setLineDash([]);
   }}
 
-  // Candles
-  const bodyW = Math.max(1.5, Math.min(12, stepX * 0.65));
-  for (let i = 0; i < slice.length; i++) {{
-    const [, o, h, l, c] = slice[i];
+  // Candles (floating-point x positions for silky-smooth drag/zoom)
+  const bodyW = Math.max(1.5, Math.min(14, stepX * 0.68));
+  for (let gi = visFirst; gi <= visLast; gi++) {{
+    const [, o, h, l, c] = arr[gi];
     const col = c >= o ? "#26a69a" : "#ef5350";
-    const x = xOf(i);
+    const x = xOfGlobal(gi);
     ctx.strokeStyle = col; ctx.lineWidth = 1;
     ctx.beginPath(); ctx.moveTo(x, yOf(h)); ctx.lineTo(x, yOf(l)); ctx.stroke();
     const yt = yOf(Math.max(o, c)), yb = yOf(Math.min(o, c));
@@ -485,10 +505,8 @@ function draw() {{
     for (const p of D.p30) {{
       if (hideFut && p.conf > asOf) continue;
       const gi = findBarIdx(p.ts, arr);
-      if (arr[gi]?.[0] !== p.ts) continue;
-      const idx = gi - startIdx;
-      if (idx < 0 || idx >= slice.length) continue;
-      const x = xOf(idx), y = yOf(p.price);
+      if (arr[gi]?.[0] !== p.ts || gi < visFirst || gi > visLast) continue;
+      const x = xOfGlobal(gi), y = yOf(p.price);
       if (p.kind === "high") {{ ctx.fillStyle = "#ef5350"; ctx.fillText("▼ H", x, y - 6); }}
       else {{ ctx.fillStyle = "#26a69a"; ctx.fillText("▲ L", x, y + 13); }}
     }}
@@ -498,10 +516,8 @@ function draw() {{
   if (tr && tf === "5m") {{
     const drawTag = (ts, price, text, bg, above) => {{
       const gi = findBarIdx(ts, arr);
-      if (arr[gi]?.[0] !== ts) return;
-      const idx = gi - startIdx;
-      if (idx < 0 || idx >= slice.length) return;
-      const x = xOf(idx), y = yOf(price) + (above ? -16 : 16);
+      if (arr[gi]?.[0] !== ts || gi < visFirst - 2 || gi > visLast + 2) return;
+      const x = xOfGlobal(gi), y = yOf(price) + (above ? -16 : 16);
       ctx.font = "bold 10px sans-serif";
       const tw = ctx.measureText(text).width + 8;
       ctx.fillStyle = bg; ctx.fillRect(x - tw / 2, y - 7, tw, 14);
@@ -515,8 +531,8 @@ function draw() {{
     if (tr.exit_ts && arr[exGi]?.[0] === tr.exit_ts) drawTag(tr.exit_ts, tr.exit_price, tr.exit_reason, tr.r_multiple>=0 ? "#1b5e20" : "#b71c1c", tr.direction==="LONG");
 
     if (arr[enGi]?.[0] === tr.entry_ts) {{
-      const x1 = Math.max(padL, xOf(enGi - startIdx));
-      const x2 = Math.min(W - padR, xOf(Math.max(enGi, exGi) - startIdx + 2));
+      const x1 = Math.max(padL, xOfGlobal(enGi));
+      const x2 = Math.min(W - padR, xOfGlobal(Math.max(enGi, exGi) + 2));
       if (x2 > padL && x1 < W - padR) {{
         const drawLvl = (p, col, lbl) => {{
           const y = yOf(p);
@@ -531,15 +547,43 @@ function draw() {{
       }}
     }}
   }}
+  ctx.restore();
 
-  // Crosshair
-  if (hoverIdx >= 0 && hoverIdx < slice.length) {{
-    const x = xOf(hoverIdx);
-    ctx.strokeStyle = "rgba(209,212,220,0.35)"; ctx.setLineDash([3, 3]);
-    ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, H - padB); ctx.stroke();
+  // Axes backgrounds & labels
+  ctx.fillStyle = "#787b86"; ctx.font = "11px sans-serif"; ctx.textAlign = "left";
+  for (let i = 0; i <= 7; i++) {{
+    const p = minP + (maxP - minP) * (i / 7), y = yOf(p);
+    ctx.fillText(p.toFixed(2), W - padR + 6, y + 4);
+  }}
+  ctx.textAlign = "center";
+  const lblEvery = Math.max(1, Math.floor(viewCount / 8));
+  for (let gi = visFirst; gi <= visLast; gi++) {{
+    if (gi % lblEvery === 0) ctx.fillText(arr[gi][0].slice(5, 16), xOfGlobal(gi), H - 7);
+  }}
+
+  // Crosshair (vertical + horizontal + floating price & time pills)
+  if (hoverX !== null && hoverY !== null && hoverX >= padL && hoverX <= padL + pW && hoverY >= padT && hoverY <= padT + pH) {{
+    const gi = Math.max(0, Math.min(arr.length - 1, Math.round((hoverX - padL) / stepX + startIdx - 0.5)));
+    hoverIdx = gi;
+    const cx = xOfGlobal(gi);
+    ctx.strokeStyle = "rgba(209,212,220,0.35)"; ctx.setLineDash([3, 3]); ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(cx, padT); ctx.lineTo(cx, padT + pH); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(padL, hoverY); ctx.lineTo(padL + pW, hoverY); ctx.stroke();
     ctx.setLineDash([]);
-    const b = slice[hoverIdx];
-    hud.innerHTML = `<span class="muted">${{b[0]}}</span> &nbsp;O:<b>${{b[1].toFixed(2)}}</b> &nbsp;H:<b class="pos">${{b[2].toFixed(2)}}</b> &nbsp;L:<b class="neg">${{b[3].toFixed(2)}}</b> &nbsp;C:<b>${{b[4].toFixed(2)}}</b>`;
+
+    const hoverP = maxP - ((hoverY - padT) / pH) * (maxP - minP);
+    ctx.fillStyle = "#2962ff"; ctx.fillRect(W - padR + 1, hoverY - 9, padR - 2, 18);
+    ctx.fillStyle = "#fff"; ctx.font = "10.5px sans-serif"; ctx.textAlign = "left";
+    ctx.fillText(hoverP.toFixed(2), W - padR + 5, hoverY + 4);
+
+    const b = arr[gi];
+    if (b) {{
+      const tLbl = b[0].slice(5, 16);
+      const tw = ctx.measureText(tLbl).width + 10;
+      ctx.fillStyle = "#2962ff"; ctx.fillRect(cx - tw / 2, H - padB + 2, tw, 17);
+      ctx.fillStyle = "#fff"; ctx.textAlign = "center"; ctx.fillText(tLbl, cx, H - padB + 14);
+      hud.innerHTML = `<span class="muted">${{b[0]}}</span> &nbsp;O:<b>${{b[1].toFixed(2)}}</b> &nbsp;H:<b class="pos">${{b[2].toFixed(2)}}</b> &nbsp;L:<b class="neg">${{b[3].toFixed(2)}}</b> &nbsp;C:<b>${{b[4].toFixed(2)}}</b>`;
+    }}
   }}
 }}
 
@@ -590,45 +634,115 @@ document.getElementById("exportManualCsvBtn").onclick = () => {{
   const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "bof_pure_manual_reviews.csv"; a.click();
 }};
 
-// --- Canvas interactions (Draw Y line / Pan / Zoom / Crosshair) ---
-cv.onclick = (e) => {{
-  if (!drawMode) return;
+// --- Canvas interactions (Cursor-anchored zoom, Y-axis drag/zoom, smooth XY pan, click-to-replay) ---
+cv.addEventListener("mousedown", (e) => {{
   const rect = cv.getBoundingClientRect();
-  const y = e.clientY - rect.top;
-  const padT = 28, padB = 24, pH = rect.height - padT - padB;
-  const full = bars();
-  const hideFut = document.getElementById("hideFutureChk").checked;
-  const arr = full.slice(0, hideFut ? Math.min(full.length, replayIdx + 1) : full.length);
-  const slice = arr.slice(startIdx, startIdx + viewCount);
-  const [minP, maxP] = autoY ? getBounds(slice) : [manualYMin, manualYMax];
-  let price = maxP - ((y - padT) / pH) * (maxP - minP);
-  if (document.getElementById("snapUserLineChk").checked && hoverIdx >= 0 && slice[hoverIdx]) {{
-    const [, o, h, l, c] = slice[hoverIdx];
-    price = [o, h, l, c].reduce((best, v) => Math.abs(v - price) < Math.abs(best - price) ? v : best, c);
-  }}
-  userLines.push(Number(price.toFixed(2)));
-  localStorage.setItem(LINES_KEY, JSON.stringify(userLines));
-  renderUserLinesList(); draw();
-}};
-cv.onmousemove = (e) => {{
+  const cx = e.clientX - rect.left;
+  const plotW = Math.max(10, rect.width - PAD.left - PAD.right);
+  dragMoved = false; dragX = e.clientX; dragY = e.clientY;
+  if (autoY) {{ manualYMin = lastAutoMin; manualYMax = lastAutoMax; }}
+  dragYMin = manualYMin; dragYMax = manualYMax;
+  if (cx > PAD.left + plotW) {{ isYDragging = true; autoY = false; document.getElementById("autoYBtn").classList.remove("active"); }}
+  else {{ isDragging = true; dragStartIdx = startIdx; }}
+}});
+window.addEventListener("mousemove", (e) => {{
   const rect = cv.getBoundingClientRect();
-  const x = e.clientX - rect.left;
-  if (dragging && !drawMode) {{
-    const dx = x - dragX, stepX = (rect.width - 76) / viewCount;
-    startIdx = Math.round(dragStartIdx - dx / stepX); draw(); return;
+  hoverX = e.clientX - rect.left;
+  hoverY = e.clientY - rect.top;
+  const plotW = Math.max(10, rect.width - PAD.left - PAD.right);
+  const plotH = Math.max(10, rect.height - PAD.top - PAD.bottom);
+  cv.style.cursor = drawMode ? "cell" : (hoverX > PAD.left + plotW ? "ns-resize" : (isDragging ? "grabbing" : "crosshair"));
+
+  if (isYDragging) {{
+    const dy = e.clientY - dragY;
+    if (Math.abs(dy) > 2) dragMoved = true;
+    const mid = (dragYMin + dragYMax) / 2;
+    const half = Math.max(1e-4, (dragYMax - dragYMin) / 2);
+    const scale = Math.exp(dy * 0.011);
+    manualYMin = mid - half * scale;
+    manualYMax = mid + half * scale;
+    scheduleDraw(); return;
   }}
-  const stepX = (rect.width - 76) / viewCount;
-  hoverIdx = Math.floor((x - 8) / stepX); draw();
-}};
-cv.onmousedown = (e) => {{ if (!drawMode) {{ dragging = true; dragX = e.clientX - cv.getBoundingClientRect().left; dragStartIdx = startIdx; }} }};
-window.onmouseup = () => {{ dragging = false; }};
-cv.onwheel = (e) => {{
+  if (isDragging && !drawMode) {{
+    const dx = e.clientX - dragX, dy = e.clientY - dragY;
+    if (Math.abs(dx) > 3 || Math.abs(dy) > 3) dragMoved = true;
+    const barStep = plotW / Math.max(1, viewCount);
+    const arrLen = bars().length;
+    startIdx = Math.max(-5, Math.min(Math.max(0, arrLen - 5), dragStartIdx - dx / barStep));
+    if (!autoY) {{
+      const pricePerPx = (dragYMax - dragYMin) / plotH;
+      manualYMin = dragYMin + dy * pricePerPx;
+      manualYMax = dragYMax + dy * pricePerPx;
+    }}
+  }}
+  scheduleDraw();
+}});
+window.addEventListener("mouseup", (e) => {{
+  if (isDragging && !dragMoved) {{
+    const rect = cv.getBoundingClientRect();
+    const cx = e.clientX - rect.left, cy = e.clientY - rect.top;
+    const plotW = Math.max(10, rect.width - PAD.left - PAD.right);
+    const plotH = Math.max(10, rect.height - PAD.top - PAD.bottom);
+    if (cx >= PAD.left && cx <= PAD.left + plotW && cy >= PAD.top && cy <= PAD.top + plotH) {{
+      const full = bars();
+      const hideFut = document.getElementById("hideFutureChk").checked;
+      const arr = full.slice(0, hideFut ? Math.min(full.length, replayIdx + 1) : full.length);
+      const barStep = plotW / Math.max(1, viewCount);
+      const clickedGi = Math.max(0, Math.min(arr.length - 1, Math.round((cx - PAD.left) / barStep + startIdx - 0.5)));
+      if (drawMode) {{
+        const effMin = autoY ? lastAutoMin : manualYMin, effMax = autoY ? lastAutoMax : manualYMax;
+        let price = effMax - ((cy - PAD.top) / plotH) * (effMax - effMin);
+        if (document.getElementById("snapUserLineChk").checked && arr[clickedGi]) {{
+          const [, o, h, l, c] = arr[clickedGi];
+          price = [o, h, l, c].reduce((best, v) => Math.abs(v - price) < Math.abs(best - price) ? v : best, c);
+        }}
+        userLines.push(Number(price.toFixed(2)));
+        localStorage.setItem(LINES_KEY, JSON.stringify(userLines));
+        renderUserLinesList(); scheduleDraw();
+      }} else if (document.getElementById("clickAuditChk").checked) {{
+        replayIdx = clickedGi;
+        syncSliderBounds(); updateSidebarPanels(); scheduleDraw();
+      }}
+    }}
+  }}
+  isDragging = false; isYDragging = false;
+}});
+cv.addEventListener("dblclick", (e) => {{
+  const rect = cv.getBoundingClientRect();
+  if ((e.clientX - rect.left) > rect.width - PAD.right) {{
+    autoY = true; document.getElementById("autoYBtn").classList.add("active"); scheduleDraw();
+  }}
+}});
+cv.addEventListener("mouseleave", () => {{ hoverX = null; hoverY = null; scheduleDraw(); }});
+cv.addEventListener("wheel", (e) => {{
   e.preventDefault();
-  const factor = e.deltaY > 0 ? 1.2 : 0.82;
-  const newCount = Math.round(viewCount * factor);
-  startIdx -= Math.round((newCount - viewCount) / 2);
-  viewCount = newCount; draw();
-}};
+  const rect = cv.getBoundingClientRect();
+  const cx = e.clientX - rect.left, cy = e.clientY - rect.top;
+  const plotW = Math.max(10, rect.width - PAD.left - PAD.right);
+  const plotH = Math.max(10, rect.height - PAD.top - PAD.bottom);
+  const normDelta = Math.max(-120, Math.min(120, e.deltaY));
+
+  // Vertical Y-axis zoom over price scale or with Shift/Alt
+  if (cx > PAD.left + plotW || e.shiftKey || e.altKey) {{
+    if (autoY) {{ manualYMin = lastAutoMin; manualYMax = lastAutoMax; autoY = false; document.getElementById("autoYBtn").classList.remove("active"); }}
+    const yRatio = Math.max(0, Math.min(1, (cy - PAD.top) / plotH));
+    const anchorP = manualYMax - yRatio * (manualYMax - manualYMin);
+    const factor = Math.exp(normDelta * 0.0012);
+    const newSpan = Math.max(1e-4, (manualYMax - manualYMin) * factor);
+    manualYMax = anchorP + yRatio * newSpan;
+    manualYMin = manualYMax - newSpan;
+    scheduleDraw(); return;
+  }}
+
+  // Cursor-anchored horizontal X zoom (slightly boosted sensitivity: 0.0014)
+  const mouseRatio = Math.max(0, Math.min(1, (cx - PAD.left) / plotW));
+  const anchorBar = startIdx + mouseRatio * viewCount;
+  const factor = Math.exp(normDelta * 0.0014);
+  const maxView = Math.max(20, bars().length + 10);
+  viewCount = Math.max(10, Math.min(maxView, viewCount * factor));
+  startIdx = anchorBar - mouseRatio * viewCount;
+  scheduleDraw();
+}}, {{ passive: false }});
 
 // --- Controls wiring ---
 function stepReplay(delta) {{
