@@ -216,6 +216,20 @@ class TestBOFPureCausal(unittest.TestCase):
         eng_bem = BOFPureEngine("TEST", BOFPureConfig(max_bem_pct=0.05))
         self.assertEqual(eng_bem.run(seed + extra), [])
 
+    def test_optional_max_failure_range_pct_filter(self) -> None:
+        seed, t = _seed_vrz_pair_candles()
+        extra = [
+            Candle(t, 102, 108, 101, 107),
+            Candle(t + timedelta(minutes=5), 107, 113, 109, 112),
+            # Failure candle range = 115 - 105 = 10; 10 / 107 = 9.35%
+            Candle(t + timedelta(minutes=10), 112, 115, 105, 107),
+            Candle(t + timedelta(minutes=15), 107, 108, 100, 101),
+        ]
+        eng_open = BOFPureEngine("TEST", BOFPureConfig(max_failure_range_pct=None))
+        self.assertEqual(len(eng_open.run(seed + extra)), 1)
+        eng_cap = BOFPureEngine("TEST", BOFPureConfig(max_failure_range_pct=0.05))
+        self.assertEqual(eng_cap.run(seed + extra), [])
+
     def test_prefix_invariance_zero_lookahead(self) -> None:
         seed, t = _seed_vrz_pair_candles()
         prefix = seed + [

@@ -315,6 +315,9 @@ class BOFPureEngine:
                 return None
 
         fail_body_ratio, fail_wick_ratio = _candle_ratios(fail)
+        if cfg.max_failure_range_pct is not None and fail.close > 0:
+            if (fail.high - fail.low) / fail.close > cfg.max_failure_range_pct:
+                return None
         if cfg.max_bof_wick_ratio is not None and fail_wick_ratio > cfg.max_bof_wick_ratio:
             return None
         if cfg.min_bof_body_ratio is not None and fail_body_ratio < cfg.min_bof_body_ratio:

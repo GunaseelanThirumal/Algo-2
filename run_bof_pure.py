@@ -74,6 +74,7 @@ def _parse_args() -> argparse.Namespace:
     p.add_argument("--max-bem-pct", type=float, default=None)
     p.add_argument("--max-bem-vrz-ratio", type=float, default=None)
     p.add_argument("--max-breakout-range-pct", type=float, default=None)
+    p.add_argument("--max-failure-range-pct", type=float, default=None)
 
     # Overtrading & Regime rules
     p.add_argument("--max-bof-per-vrz-side", type=int, default=1)
@@ -114,6 +115,7 @@ def _build_config(args: argparse.Namespace) -> BOFPureConfig:
         max_bem_pct=args.max_bem_pct,
         max_bem_vrz_ratio=args.max_bem_vrz_ratio,
         max_breakout_range_pct=args.max_breakout_range_pct,
+        max_failure_range_pct=args.max_failure_range_pct,
         max_bof_per_vrz_side=args.max_bof_per_vrz_side,
         regime_filter=args.regime_filter,
         entry_fill_mode=args.entry_fill_mode,

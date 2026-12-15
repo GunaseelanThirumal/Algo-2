@@ -44,6 +44,7 @@ class BOFPureConfig:
     max_bem_pct: float | None = None  # Max |C_t - boundary| / boundary
     max_bem_vrz_ratio: float | None = None  # Max |C_t - boundary| / (vrz_high - vrz_low)
     max_breakout_range_pct: float | None = None  # Max (H_t - L_t) / C_t
+    max_failure_range_pct: float | None = None  # Max (H_{t+1} - L_{t+1}) / C_{t+1}
 
     # --- Overtrading & Regime rules (Sec. 14.6, Sec. 17.1) ---
     max_bof_per_vrz_side: int = 1  # 1 upside (Short) + 1 downside (Long) per VRZ
