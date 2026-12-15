@@ -1,0 +1,246 @@
+"""Unit and zero-lookahead tests for the pure SSRN-5851462 BOF package."""
+
+from __future__ import annotations
+
+import unittest
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+from bof_pure import BOFPureConfig, BOFPureEngine, CausalVRZDetector, compute_bof_metrics
+from htf_sr.models import Candle
+
+IST = ZoneInfo("Asia/Kolkata")
+
+
+def _make_30m_as_5m(start: datetime, o: float, h: float, l: float, c: float) -> list[Candle]:
+    """Build 6 x 5m candles forming one exact 30m OHLC bar."""
+    bars: list[Candle] = []
+    for i in range(6):
+        ts = start + timedelta(minutes=5 * i)
+        if i == 0:
+            bars.append(Candle(ts, o, max(o, c), min(o, c), c))
+        elif i == 1:
+            bars.append(Candle(ts, c, h, c, c))
+        elif i == 2:
+            bars.append(Candle(ts, c, c, l, c))
+        else:
+            bars.append(Candle(ts, c, c, c, c))
+    return bars
+
+
+def _seed_vrz_pair_candles() -> tuple[list[Candle], datetime]:
+    """Create 30m bars confirming a VRZ Low=90 and VRZ High=110 on Day 1.
+
+    30m bars (Day 1):
+      09:15: H=102, L=98
+      09:45: H=101, L=95
+      10:15: H=100, L=90  <-- VRZ Low = 90 (confirmed at 11:45 when 11:15 bar closes)
+      10:45: H=103, L=94
+      11:15: H=106, L=97
+      11:45: H=110, L=101 <-- VRZ High = 110 (confirmed at 13:15 when 12:45 bar closes)
+      12:15: H=108, L=100
+      12:45: H=105, L=99
+    """
+    d1 = datetime(2026, 1, 2, 9, 15, tzinfo=IST)
+    ohlcs = [
+        (100, 102, 98, 99),
+        (99, 101, 95, 96),
+        (96, 100, 90, 98),  # VRZ Low = 90
+        (98, 103, 94, 102),
+        (102, 106, 97, 105),
+        (105, 110, 101, 107),  # VRZ High = 110
+        (107, 108, 100, 103),
+        (103, 105, 99, 102),
+    ]
+    candles: list[Candle] = []
+    for idx, (o, h, l, c) in enumerate(ohlcs):
+        candles.extend(_make_30m_as_5m(d1 + timedelta(minutes=30 * idx), o, h, l, c))
+    next_ts = d1 + timedelta(minutes=30 * len(ohlcs))  # 13:15
+    return candles, next_ts
+
+
+class TestBOFPureCausal(unittest.TestCase):
+    def test_vrz_causal_confirmation_timing(self) -> None:
+        cfg = BOFPureConfig(vrz_fractal_depth=2, vrz_zone_mode="pivot_pair")
+        det = CausalVRZDetector(cfg)
+        candles, _ = _seed_vrz_pair_candles()
+
+        # First 4 complete 30m bars (24 x 5m bars) -> VRZ Low NOT confirmed yet
+        for c in candles[:24]:
+            det.update(c)
+        self.assertEqual(det.low_pivots, [])
+        self.assertEqual(det.high_pivots, [])
+
+        # 5th 30m bar (bars 24..29) -> VRZ Low=90 confirms only on its final 5m bar
+        for c in candles[24:29]:
+            det.update(c)
+        self.assertEqual(det.low_pivots, [])
+        det.update(candles[29])
+        self.assertEqual(len(det.low_pivots), 1)
+        self.assertEqual(det.low_pivots[0].price, 90.0)
+        self.assertEqual(det.active_zones, [])
+
+        # Remaining bars through 8th 30m bar -> VRZ High=110 confirms at bar 47
+        for c in candles[30:47]:
+            det.update(c)
+        self.assertEqual(det.high_pivots, [])
+        det.update(candles[47])
+        self.assertEqual(len(det.high_pivots), 1)
+        self.assertEqual(det.high_pivots[0].price, 110.0)
+        self.assertEqual(len(det.active_zones), 1)
+        self.assertEqual(det.active_zones[0].low, 90.0)
+        self.assertEqual(det.active_zones[0].high, 110.0)
+
+    def test_short_bof_full_lifecycle_next_open_3r_target(self) -> None:
+        seed, t = _seed_vrz_pair_candles()
+        cfg = BOFPureConfig(
+            vrz_zone_mode="pivot_pair",
+            entry_fill_mode="next_open",
+            sl_anchor="failure_candle",
+            reward_r_multiple=3.0,
+            fixed_money_risk=1000.0,
+        )
+        # 13:15: prev close inside VRZ [90, 110]
+        # 13:20: upside breakout close=112 > 110, low=109
+        # 13:25: failure candle close=107 (<110, >90, <109), high=113
+        # 13:30: next_open entry at 107.0; SL=113.0 -> R=6.0 -> Target=89.0; qty=floor(1000/6)=166
+        # 13:35: drops to low=88.5 -> TARGET hit at 89.0
+        extra = [
+            Candle(t, 102, 108, 101, 107),
+            Candle(t + timedelta(minutes=5), 107, 113, 109, 112),
+            Candle(t + timedelta(minutes=10), 112, 113, 106, 107),
+            Candle(t + timedelta(minutes=15), 107, 108, 102, 103),
+            Candle(t + timedelta(minutes=20), 103, 104, 88.5, 90),
+        ]
+        engine = BOFPureEngine("TEST", cfg)
+        trades = engine.run(seed + extra)
+
+        self.assertEqual(len(trades), 1)
+        tr = trades[0]
+        self.assertEqual(tr.direction, "SHORT")
+        self.assertEqual(tr.entry_time, t + timedelta(minutes=15))
+        self.assertAlmostEqual(tr.entry_price, 107.0)
+        self.assertAlmostEqual(tr.sl_price, 113.0)
+        self.assertAlmostEqual(tr.target_price, 89.0)
+        self.assertAlmostEqual(tr.risk_per_share, 6.0)
+        self.assertEqual(tr.quantity, 166)
+        self.assertEqual(tr.exit_reason, "TARGET")
+        self.assertAlmostEqual(tr.exit_price, 89.0)
+        self.assertAlmostEqual(tr.r_multiple, 3.0)
+        self.assertAlmostEqual(tr.pnl, 166 * 18.0)
+
+        m = compute_bof_metrics(
+            trades,
+            total_breakouts=engine.total_breakouts,
+            total_bof_signals=len(engine.signals),
+        )
+        self.assertAlmostEqual(m.p_bof, 1.0)
+        self.assertAlmostEqual(m.expectancy_r, 3.0)
+
+    def test_wick_only_breakout_and_missing_structure_break_rejected(self) -> None:
+        seed, t = _seed_vrz_pair_candles()
+        extra = [
+            Candle(t, 102, 108, 101, 107),
+            # Wick-only spike above 110 (close=109 <= 110) -> NOT a breakout
+            Candle(t + timedelta(minutes=5), 107, 114, 106, 109),
+            Candle(t + timedelta(minutes=10), 109, 109, 103, 104),
+            # Genuine upside breakout: close=112 > 110, low=108
+            Candle(t + timedelta(minutes=15), 104, 113, 108, 112),
+            # Closes back inside VRZ (109 < 110), BUT fails structure break (109 >= 108)
+            Candle(t + timedelta(minutes=20), 112, 112, 108.5, 109),
+        ]
+        engine = BOFPureEngine("TEST", BOFPureConfig(vrz_zone_mode="pivot_pair"))
+        trades = engine.run(seed + extra)
+        self.assertEqual(engine.total_breakouts, 1)
+        self.assertEqual(trades, [])
+
+    def test_one_bof_per_vrz_per_side(self) -> None:
+        seed, t = _seed_vrz_pair_candles()
+        extra = [
+            Candle(t, 102, 108, 101, 107),
+            Candle(t + timedelta(minutes=5), 107, 113, 109, 112),
+            Candle(t + timedelta(minutes=10), 112, 113, 106, 107),
+            # Hit SL quickly at 113.5 so trade slot frees up
+            Candle(t + timedelta(minutes=15), 107, 113.5, 106, 108),
+            # Second upside breakout & failure on SAME VRZ -> blocked
+            Candle(t + timedelta(minutes=20), 108, 113, 109, 112),
+            Candle(t + timedelta(minutes=25), 112, 113, 106, 107),
+            Candle(t + timedelta(minutes=30), 107, 108, 100, 101),
+        ]
+        engine = BOFPureEngine("TEST", BOFPureConfig(max_bof_per_vrz_side=1))
+        trades = engine.run(seed + extra)
+        self.assertEqual(len(trades), 1)
+
+    def test_long_bof_same_bar_conflict_is_sl_first(self) -> None:
+        seed, t = _seed_vrz_pair_candles()
+        extra = [
+            Candle(t, 95, 96, 91, 92),
+            Candle(t + timedelta(minutes=5), 92, 91, 87, 88),
+            Candle(t + timedelta(minutes=10), 88, 93, 86, 92),
+            # Entry at 92.0, SL=86.0 (R=6.0), Target=110.0; touches BOTH 85 and 112
+            Candle(t + timedelta(minutes=15), 92, 112, 85, 100),
+        ]
+        engine = BOFPureEngine("TEST", BOFPureConfig(entry_fill_mode="next_open"))
+        trades = engine.run(seed + extra)
+        self.assertEqual(len(trades), 1)
+        tr = trades[0]
+        self.assertEqual(tr.direction, "LONG")
+        self.assertTrue(tr.same_bar_conflict)
+        self.assertEqual(tr.exit_reason, "SL")
+        self.assertAlmostEqual(tr.exit_price, 86.0)
+        self.assertAlmostEqual(tr.r_multiple, -1.0)
+
+    def test_eod_1510_cutoff_blocks_new_entry(self) -> None:
+        seed, _ = _seed_vrz_pair_candles()
+        t = datetime(2026, 1, 2, 14, 55, tzinfo=IST)
+        extra = [
+            Candle(t, 102, 108, 101, 107),
+            Candle(t + timedelta(minutes=5), 107, 113, 109, 112),  # 15:00 BO
+            Candle(t + timedelta(minutes=10), 112, 113, 106, 107),  # 15:05 failure
+            Candle(t + timedelta(minutes=15), 107, 108, 105, 106),  # 15:10 EOD cutoff
+        ]
+        engine = BOFPureEngine("TEST", BOFPureConfig(eod_time="15:10", entry_fill_mode="next_open"))
+        trades = engine.run(seed + extra)
+        self.assertEqual(trades, [])
+
+    def test_optional_bem_filter(self) -> None:
+        seed, t = _seed_vrz_pair_candles()
+        extra = [
+            Candle(t, 102, 108, 101, 107),
+            Candle(t + timedelta(minutes=5), 107, 121, 109, 120),  # BEM=10 / 110 = 9.09%
+            Candle(t + timedelta(minutes=10), 120, 121, 106, 107),
+            Candle(t + timedelta(minutes=15), 107, 108, 100, 101),
+        ]
+        eng_open = BOFPureEngine("TEST", BOFPureConfig(max_bem_pct=None))
+        self.assertEqual(len(eng_open.run(seed + extra)), 1)
+        eng_bem = BOFPureEngine("TEST", BOFPureConfig(max_bem_pct=0.05))
+        self.assertEqual(eng_bem.run(seed + extra), [])
+
+    def test_prefix_invariance_zero_lookahead(self) -> None:
+        seed, t = _seed_vrz_pair_candles()
+        prefix = seed + [
+            Candle(t, 102, 108, 101, 107),
+            Candle(t + timedelta(minutes=5), 107, 113, 109, 112),
+            Candle(t + timedelta(minutes=10), 112, 113, 106, 107),
+            Candle(t + timedelta(minutes=15), 107, 108, 102, 103),
+        ]
+        suffix = [
+            Candle(t + timedelta(minutes=20), 103, 120, 100, 118),
+            Candle(t + timedelta(minutes=25), 118, 125, 115, 122),
+        ]
+        e1 = BOFPureEngine("TEST")
+        e1.run(prefix)
+        e2 = BOFPureEngine("TEST")
+        e2.run(prefix + suffix)
+
+        self.assertEqual(len(e1.signals), 1)
+        self.assertEqual(len(e2.signals), 1)
+        self.assertEqual(e1.signals[0], e2.signals[0])
+        self.assertEqual(e1.trades[0].entry_time, e2.trades[0].entry_time)
+        self.assertEqual(e1.trades[0].entry_price, e2.trades[0].entry_price)
+        self.assertEqual(e1.trades[0].sl_price, e2.trades[0].sl_price)
+        self.assertEqual(e1.trades[0].target_price, e2.trades[0].target_price)
+
+
+if __name__ == "__main__":
+    unittest.main()

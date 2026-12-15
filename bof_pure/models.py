@@ -1,0 +1,182 @@
+"""Data models and fully configurable parameters for pure SSRN-5851462 BOF."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Literal
+
+Direction = Literal["LONG", "SHORT"]
+VRZZoneMode = Literal["pivot_pair", "middle_candle", "pct_band"]
+SLAnchorMode = Literal["failure_candle", "two_bar_extreme"]
+EntryFillMode = Literal["next_open", "failure_close"]
+RegimeFilter = Literal["none", "swing_structure"]
+TrendState = Literal["UPTREND", "DOWNTREND", "RANGING"]
+ExitReason = Literal["TARGET", "SL", "EOD", "OPEN"]
+
+
+@dataclass(frozen=True, slots=True)
+class BOFPureConfig:
+    """Every rule from ssrn-5851462.pdf exposed as an explicit config field."""
+
+    # --- VRZ (30-minute Visible Reversal Zone) rules (Sec. 8, Sec. 12.8) ---
+    vrz_fractal_depth: int = 2  # 2 left + 1 middle + 2 right = 5-candle V-shape
+    vrz_strict_inequality: bool = True  # Strict < for Low, strict > for High
+    vrz_zone_mode: VRZZoneMode = "pivot_pair"  # [VRZ_Low, VRZ_High] band
+    vrz_band_pct: float = 0.001  # Used only when vrz_zone_mode == "pct_band" (0.10%)
+    session_start_hour: int = 9
+    session_start_minute: int = 15
+    include_partial_eod_bar: bool = True
+    exclude_evening_sessions: bool = False
+
+    # --- Breakout & Failure rules (Sec. 5, 9, 10, 12.1-12.2, 13.2-13.3) ---
+    require_fresh_breakout: bool = True  # C_{t-1} must be inside/at boundary
+    require_strict_inside_vrz: bool = True  # Failure close fully inside [low, high]
+    require_structure_break: bool = True  # C_{t+1} < L_t (Short) / > H_t (Long)
+    require_third_candle_confirm: bool = False  # Optional Sec. 4.4 3rd candle check
+
+    # --- Optional candle-quality & BEM filters (Sec. 10.5-10.6, 12.3, 15.6) ---
+    require_bof_candle_color: bool = False  # Optional: bearish for Short, bullish for Long
+    max_bof_wick_ratio: float | None = None  # Max (total_wick / range) on failure candle
+    min_bof_body_ratio: float | None = None  # Min (body / range) on failure candle
+    max_breakout_wick_ratio: float | None = None  # Max (total_wick / range) on breakout candle
+    min_breakout_body_ratio: float | None = None  # Min (body / range) on breakout candle
+    max_bem_pct: float | None = None  # Max |C_t - boundary| / boundary
+    max_bem_vrz_ratio: float | None = None  # Max |C_t - boundary| / (vrz_high - vrz_low)
+    max_breakout_range_pct: float | None = None  # Max (H_t - L_t) / C_t
+
+    # --- Overtrading & Regime rules (Sec. 14.6, Sec. 17.1) ---
+    max_bof_per_vrz_side: int = 1  # 1 upside (Short) + 1 downside (Long) per VRZ
+    regime_filter: RegimeFilter = "none"  # Default "none" (pure indicator-free)
+
+    # --- Execution, Risk & Reward rules (Sec. 12.5-12.6, 13.4-13.6, 14.1-14.3) ---
+    entry_fill_mode: EntryFillMode = "next_open"  # Zero-lookahead default: open of t+2
+    sl_anchor: SLAnchorMode = "failure_candle"  # Sec. 12.5 & 14.8 summary
+    sl_buffer_pct: float = 0.0  # Optional buffer outside extreme candle
+    reward_r_multiple: float = 3.0  # Fixed 3R target
+    fixed_money_risk: float = 1000.0  # Position Size = fixed_money_risk / SL distance
+    max_capital: float | None = None  # Optional notional cap per trade
+    leverage: float = 1.0  # Used only when max_capital is set
+    allow_multiple_open_positions: bool = False  # Max 1 active trade per symbol by default
+
+    # --- Session timing (workspace Rule 3) ---
+    eod_time: str = "15:10"  # IST cutoff for new entries and intraday square-off
+    min_entry_price: float = 0.0  # Optional minimum share price filter
+
+
+@dataclass(frozen=True, slots=True)
+class VRZPivot:
+    """A confirmed 30-minute V-shaped (low) or Inverse V-shaped (high) pivot."""
+
+    kind: Literal["high", "low"]
+    price: float
+    candle_low: float
+    candle_high: float
+    pivot_open_time: datetime
+    pivot_close_time: datetime
+    confirmed_at: datetime  # Close time of the (t + fractal_depth) bar
+    bar_index_30m: int
+
+
+@dataclass(frozen=True, slots=True)
+class VRZZone:
+    """Active Visible Reversal Zone band [low, high]."""
+
+    zone_id: str
+    low: float
+    high: float
+    formed_at: datetime
+    high_pivot_time: datetime | None
+    low_pivot_time: datetime | None
+
+    @property
+    def width(self) -> float:
+        return self.high - self.low
+
+
+@dataclass(frozen=True, slots=True)
+class BOFPureSignal:
+    """A confirmed Breakout Failure signal detected on closed 5m bars."""
+
+    symbol: str
+    direction: Direction
+    zone: VRZZone
+    breakout_bar_time: datetime
+    breakout_open: float
+    breakout_high: float
+    breakout_low: float
+    breakout_close: float
+    failure_bar_time: datetime
+    failure_open: float
+    failure_high: float
+    failure_low: float
+    failure_close: float
+    third_bar_time: datetime | None
+    bem_points: float
+    bem_pct: float
+    bem_vrz_ratio: float
+    breakout_body_ratio: float
+    breakout_wick_ratio: float
+    failure_body_ratio: float
+    failure_wick_ratio: float
+    trend_state: TrendState
+    planned_entry: float
+    planned_sl: float
+    planned_risk_per_share: float
+    planned_target: float
+
+
+@dataclass(slots=True)
+class BOFPureTrade:
+    """Executed (simulated) pure BOF trade record."""
+
+    symbol: str
+    direction: Direction
+    zone_id: str
+    vrz_low: float
+    vrz_high: float
+    breakout_bar_time: datetime
+    failure_bar_time: datetime
+    entry_time: datetime
+    entry_price: float
+    sl_price: float
+    target_price: float
+    risk_per_share: float
+    quantity: int
+    bem_points: float
+    bem_pct: float
+    bem_vrz_ratio: float
+    breakout_body_ratio: float
+    breakout_wick_ratio: float
+    failure_body_ratio: float
+    failure_wick_ratio: float
+    trend_state: TrendState
+    exit_time: datetime | None = None
+    exit_price: float | None = None
+    exit_reason: ExitReason = "OPEN"
+    pnl: float = 0.0
+    r_multiple: float = 0.0
+    same_bar_conflict: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class BOFPureMetrics:
+    """Summary performance metrics including paper Expectancy (Sec. 12.7, 16.2)."""
+
+    total_breakouts: int
+    total_bof_signals: int
+    p_bof: float  # NBOF / NBO (Sec. 12.4)
+    total_trades: int
+    wins: int
+    losses: int
+    eod_exits: int
+    win_rate: float
+    loss_rate: float
+    avg_win_r: float
+    avg_loss_r: float
+    expectancy_r: float  # E = (W * RR) - (L * 1) using fixed/configured RR
+    realized_expectancy_r: float  # Average realized R per closed trade
+    total_pnl: float
+    gross_profit: float
+    gross_loss: float
+    profit_factor: float

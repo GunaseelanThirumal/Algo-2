@@ -338,3 +338,26 @@ Reused `run_bof_10y` and core engines across `752` symbols (`2016–2026`, `erro
   - Produces `output/bof_raw30_1bar_ledger_2026_Jan_Mar.html`, `output/bof_raw30_1bar_ledger_2026_Jan_Mar.csv`, and `399` symbol charts under `charts/bof_raw30_1bar_2026_Jan_Mar/`.
   - Summary: `N_BO=71,782`, `N_BOF=15,160` (`21.12%`), `13,915` ledger rows (`2,544 WIN : 9,228 LOSS : 2,127 EOD_EXIT`, `16` unfilled/invalid, `AMB=11`), `18.3%` WR, `-176.45R` (`-0.013R` avg), `-₹2,57,292.85` gross, `₹20,87,895.41` Zerodha friction, `-₹23,45,188.26` net.
 - **Verification:** `13,915/13,915` chart hyperlinks resolved (`0` missing), `node --check` passed (`rc=0`), and `python -m unittest discover -s tests -v` (`14/14` passing).
+
+
+---
+
+## Pure SSRN-5851462 BOF Strategy (`BOF_Pure` Branch)
+
+- **Source Document:** `ssrn-5851462.pdf` (*BOF - Breakout Failure in Financial Markets: A Behavioural and Structural Analysis Using Visible Reversal Zones - VRZ*, Suresh Duraisamy).
+- **New Self-Contained Package:**
+  - `bof_pure/models.py` — `BOFPureConfig` (every rule configurable), `VRZPivot`, `VRZZone`, `BOFPureSignal`, `BOFPureTrade`, `BOFPureMetrics`.
+  - `bof_pure/vrz.py` — `CausalVRZDetector` (reuses `htf_sr.resampler.CausalHTFResampler` for 5m→30m aggregation; 5-candle V-shaped Low & Inverse V-shaped High pivots confirmed strictly after bar `t+2` closes; supports `pivot_pair`, `middle_candle`, and `pct_band` zone modes; optional 30m HH/HL vs LH/LL swing regime classifier).
+  - `bof_pure/engine.py` — `BOFPureEngine` & `compute_bof_metrics` (fresh breakout close outside VRZ ignoring wicks, immediate next-bar failure close back inside VRZ, structure break `C_{t+1} < L_t` for Short / `C_{t+1} > H_t` for Long, optional candle-color/body/wick/BEM/3rd-candle/regime filters, 1 BOF per VRZ per side, risk-based position sizing `fixed_money_risk / stop_distance`, SL at failure candle extreme, fixed 3R target, conservative SL-first same-bar ordering, `next_open` fill default, EOD `15:10 IST` cutoff/square-off, expectancy `E = (W * RR) - (L * 1)`).
+  - `run_bof_pure.py` — CLI runner exposing every `BOFPureConfig` field as a flag, warmup buffer support (`--warmup-start 2025-12-01`), progress output, CSV ledger export, and summary metrics.
+  - `tests/test_bof_pure_causal.py` — 8 `unittest` causal & zero-lookahead tests covering VRZ confirmation timing, full Short BOF 3R lifecycle, wick/structure-break rejection, 1 BOF per VRZ per side, SL-first same-bar conflict, `15:10 IST` EOD cutoff, optional BEM filter, and prefix invariance.
+- **PDF Typos Corrected in Code:**
+  - p. 20 VRZ High formula printed `<` instead of `>` (prose specifies *highest high among all five candles*).
+  - p. 17 Downside Breakout formula printed `C_t > {VRZ}_{low}` instead of `C_t < {VRZ}_{low}` (prose on pp. 6, 12, 13, 17, 21 specifies closing *below* VRZ Low).
+- **Verification:**
+  - `python -m unittest tests/test_bof_pure_causal.py -v` → **8/8 passed** (0.029s).
+  - Smoke backtest: `python run_bof_pure.py --symbols RELIANCE TCS INFY HDFCBANK ICICIBANK --warmup-start 2025-12-01 --start 2026-01-01 --end 2026-03-31 --out-csv output/bof_pure_smoke_q1_2026.csv`
+    - Breakouts (`NBO`): `601`, BOF Signals (`NBOF`): `43`, `P(BOF)`: `7.15%`
+    - Closed Trades: `43` (`Wins=13`, `Losses=30`, `EOD=9`), Win Rate: `30.23%`
+    - Formula Expectancy: `+0.2093R`, Realized Avg R/Trade: `+0.2161R`
+    - Total PnL: `+9,281.80` (at ₹1,000 fixed risk/trade), Profit Factor: `1.353`.

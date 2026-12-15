@@ -1,0 +1,230 @@
+"""Causal 30-minute Visible Reversal Zone (VRZ) detector (SSRN-5851462 Sec. 8, 12.8)."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Literal
+
+from htf_sr.models import Candle
+from htf_sr.resampler import CausalHTFResampler, HTFBar
+
+from .models import BOFPureConfig, TrendState, VRZPivot, VRZZone
+
+
+class CausalVRZDetector:
+    """Detects 5-candle V-shaped (Low) and Inverse V-shaped (High) 30m VRZ pivots.
+
+    Zero lookahead:
+      A pivot at 30m bar index ``mid`` with ``vrz_fractal_depth = d`` is confirmed
+      only after 30m bar ``mid + d`` has completely closed.
+    """
+
+    def __init__(self, config: BOFPureConfig) -> None:
+        if config.vrz_fractal_depth < 1:
+            raise ValueError("vrz_fractal_depth must be >= 1")
+        self._config = config
+        self._resampler = CausalHTFResampler(
+            session_start_hour=config.session_start_hour,
+            session_start_minute=config.session_start_minute,
+            include_partial_eod_bar=config.include_partial_eod_bar,
+            exclude_evening_sessions=config.exclude_evening_sessions,
+        )
+        self._last_processed_30m_count = 0
+
+        self.pivots: list[VRZPivot] = []
+        self.high_pivots: list[VRZPivot] = []
+        self.low_pivots: list[VRZPivot] = []
+
+        self.latest_high_pivot: VRZPivot | None = None
+        self.latest_low_pivot: VRZPivot | None = None
+        self.active_zones: list[VRZZone] = []
+        self._zone_counter = 0
+
+    @property
+    def bars_30m(self) -> list[HTFBar]:
+        return self._resampler.bars_30m
+
+    def update(self, candle_5m: Candle) -> list[VRZPivot]:
+        """Feed one closed 5m candle and return any newly confirmed 30m VRZ pivots."""
+        self._resampler.update(candle_5m)
+        newly_confirmed: list[VRZPivot] = []
+        bars = self._resampler.bars_30m
+        d = self._config.vrz_fractal_depth
+
+        while self._last_processed_30m_count < len(bars):
+            k = self._last_processed_30m_count
+            self._last_processed_30m_count += 1
+            mid = k - d
+            if mid < d:
+                continue
+
+            center = bars[mid]
+            confirm_bar = bars[k]
+            neighbors = [bars[mid - i] for i in range(1, d + 1)] + [
+                bars[mid + i] for i in range(1, d + 1)
+            ]
+
+            is_vrz_low = self._is_vrz_low(center, neighbors)
+            is_vrz_high = self._is_vrz_high(center, neighbors)
+
+            if is_vrz_low:
+                p_low = VRZPivot(
+                    kind="low",
+                    price=center.low,
+                    candle_low=center.low,
+                    candle_high=center.high,
+                    pivot_open_time=center.timestamp,
+                    pivot_close_time=center.close_time,
+                    confirmed_at=confirm_bar.close_time,
+                    bar_index_30m=mid,
+                )
+                self._record_pivot(p_low)
+                newly_confirmed.append(p_low)
+
+            if is_vrz_high:
+                p_high = VRZPivot(
+                    kind="high",
+                    price=center.high,
+                    candle_low=center.low,
+                    candle_high=center.high,
+                    pivot_open_time=center.timestamp,
+                    pivot_close_time=center.close_time,
+                    confirmed_at=confirm_bar.close_time,
+                    bar_index_30m=mid,
+                )
+                self._record_pivot(p_high)
+                newly_confirmed.append(p_high)
+
+        return newly_confirmed
+
+    def _is_vrz_low(self, center: HTFBar, neighbors: list[HTFBar]) -> bool:
+        """V-shaped Low: middle candle has lowest low among (2d + 1) candles."""
+        if self._config.vrz_strict_inequality:
+            return all(center.low < nb.low for nb in neighbors)
+        return all(center.low <= nb.low for nb in neighbors)
+
+    def _is_vrz_high(self, center: HTFBar, neighbors: list[HTFBar]) -> bool:
+        """Inverse V-shaped High: middle candle has highest high among (2d + 1) candles.
+
+        Note: In ssrn-5851462.pdf p. 20, the printed formula has a typo (`<`),
+        while both p. 11 and the sentence below it on p. 20 explicitly state
+        "the middle candle must have the highest high among all five candles."
+        """
+        if self._config.vrz_strict_inequality:
+            return all(center.high > nb.high for nb in neighbors)
+        return all(center.high >= nb.high for nb in neighbors)
+
+    def _record_pivot(self, pivot: VRZPivot) -> None:
+        self.pivots.append(pivot)
+        if pivot.kind == "high":
+            self.high_pivots.append(pivot)
+            self.latest_high_pivot = pivot
+        else:
+            self.low_pivots.append(pivot)
+            self.latest_low_pivot = pivot
+        self._rebuild_active_zones(pivot)
+
+    def _next_zone_id(self, prefix: Literal["VRZ", "VRZH", "VRZL"]) -> str:
+        self._zone_counter += 1
+        return f"{prefix}_{self._zone_counter}"
+
+    def _rebuild_active_zones(self, new_pivot: VRZPivot) -> None:
+        mode = self._config.vrz_zone_mode
+
+        if mode == "pivot_pair":
+            # Active VRZ band bounded by the latest confirmed VRZ Low and VRZ High.
+            if self.latest_high_pivot is None or self.latest_low_pivot is None:
+                self.active_zones = []
+                return
+            lo = self.latest_low_pivot.price
+            hi = self.latest_high_pivot.price
+            if lo >= hi:
+                # Degenerate inverted pair: wait for a clean [low < high] zone.
+                self.active_zones = []
+                return
+            zone = VRZZone(
+                zone_id=self._next_zone_id("VRZ"),
+                low=lo,
+                high=hi,
+                formed_at=new_pivot.confirmed_at,
+                high_pivot_time=self.latest_high_pivot.pivot_open_time,
+                low_pivot_time=self.latest_low_pivot.pivot_open_time,
+            )
+            self.active_zones = [zone]
+            return
+
+        if mode == "middle_candle":
+            # Track the latest high-pivot candle band and latest low-pivot candle band.
+            zones: list[VRZZone] = []
+            if self.latest_low_pivot is not None:
+                p = self.latest_low_pivot
+                zones.append(
+                    VRZZone(
+                        zone_id=f"VRZL_{p.bar_index_30m}",
+                        low=p.candle_low,
+                        high=p.candle_high,
+                        formed_at=p.confirmed_at,
+                        high_pivot_time=None,
+                        low_pivot_time=p.pivot_open_time,
+                    )
+                )
+            if self.latest_high_pivot is not None:
+                p = self.latest_high_pivot
+                zones.append(
+                    VRZZone(
+                        zone_id=f"VRZH_{p.bar_index_30m}",
+                        low=p.candle_low,
+                        high=p.candle_high,
+                        formed_at=p.confirmed_at,
+                        high_pivot_time=p.pivot_open_time,
+                        low_pivot_time=None,
+                    )
+                )
+            self.active_zones = zones
+            return
+
+        if mode == "pct_band":
+            pct = self._config.vrz_band_pct
+            zones = []
+            if self.latest_low_pivot is not None:
+                p = self.latest_low_pivot
+                half = p.price * pct
+                zones.append(
+                    VRZZone(
+                        zone_id=f"VRZL_{p.bar_index_30m}",
+                        low=p.price - half,
+                        high=p.price + half,
+                        formed_at=p.confirmed_at,
+                        high_pivot_time=None,
+                        low_pivot_time=p.pivot_open_time,
+                    )
+                )
+            if self.latest_high_pivot is not None:
+                p = self.latest_high_pivot
+                half = p.price * pct
+                zones.append(
+                    VRZZone(
+                        zone_id=f"VRZH_{p.bar_index_30m}",
+                        low=p.price - half,
+                        high=p.price + half,
+                        formed_at=p.confirmed_at,
+                        high_pivot_time=p.pivot_open_time,
+                        low_pivot_time=None,
+                    )
+                )
+            self.active_zones = zones
+            return
+
+        raise ValueError(f"Unknown vrz_zone_mode: {mode!r}")
+
+    def get_trend_state(self) -> TrendState:
+        """Causal HH/HL vs LH/LL swing structure using confirmed 30m VRZ pivots (Sec. 17.1)."""
+        if len(self.high_pivots) < 2 or len(self.low_pivots) < 2:
+            return "RANGING"
+        h1, h2 = self.high_pivots[-2].price, self.high_pivots[-1].price
+        l1, l2 = self.low_pivots[-2].price, self.low_pivots[-1].price
+        if h2 > h1 and l2 > l1:
+            return "UPTREND"
+        if h2 < h1 and l2 < l1:
+            return "DOWNTREND"
+        return "RANGING"
