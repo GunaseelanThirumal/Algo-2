@@ -444,3 +444,10 @@ Reused `run_bof_10y` and core engines across `752` symbols (`2016–2026`, `erro
   - Full crosshair (vertical + horizontal lines with floating blue price & timestamp pills).
   - Click-any-candle-to-jump-Replay (`clickAuditChk`).
 - **Verification:** Regenerated `output/BOF_Pure/charts/` (`683` files) and `output/BOF_Pure/charts_3rd_candle/` (`579` files); `node --check rc = 0` on `RELIANCE.html` and `ZYDUSWELL.html`.
+
+
+### Open Doubts Log (`BOF_Pure`)
+
+- Added `docs/BOF_PURE_DOUBTS.md` recording deferred design questions:
+  1. **Doubt 1:** Fresh breakout `t-1` check — PDF literal `Close(t-1)` only vs. full body (`Open(t-1)` & `Close(t-1)`), illustrated with `DATAMATICS` `2026-01-01` `09:35`.
+  2. **Doubt 2:** Exact Entry point (`next_open` vs. `failure_close` vs. offset/trigger), Stop-Loss anchor (`failure_candle` vs. `two_bar_extreme` vs. buffer), and Target (`3R` vs. lower fixed R vs. opposite VRZ boundary).
