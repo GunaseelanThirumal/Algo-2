@@ -428,3 +428,8 @@ Reused `run_bof_10y` and core engines across `752` symbols (`2016–2026`, `erro
 - **Verification:**
   - `output/BOF_Pure/charts/`: `683` files (`4,118 / 4,118` links resolved, `RELIANCE.html` `node --check rc = 0`).
   - `output/BOF_Pure/charts_3rd_candle/`: `579` files (`1,827 / 1,827` links resolved, `ZYDUSWELL.html` `node --check rc = 0`).
+
+
+### Complete Strategy & Parameter Reference Document (`BOF_Pure`)
+
+- Added `docs/BOF_PURE_STRATEGY_SPEC.md` covering the full plain-language and mathematical SSRN-5851462 BOF specification, PDF typo corrections, candle-color/wick/BEM/length nuances, execution flowchart (IST), **all 32 `BOFPureConfig` parameters & CLI flags**, Q1 2026 Baseline vs 3rd-Candle benchmarks, a ready-to-run one-by-one experimentation playbook, zero-lookahead confirmation gate, and codebase file map.
