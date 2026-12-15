@@ -88,6 +88,7 @@ def _parse_args() -> argparse.Namespace:
     p.add_argument("--sl-offset-pct", type=float, default=0.001)
     p.add_argument("--target-pct", type=float, default=None)
     p.add_argument("--min-vrz-width-pct", type=float, default=None)
+    p.add_argument("--max-entry-wait-bars", type=int, default=None)
     p.add_argument("--entry-fill-mode", choices=["next_open", "failure_close"], default="next_open")
     p.add_argument("--sl-anchor", choices=["failure_candle", "two_bar_extreme"], default="failure_candle")
     p.add_argument("--sl-buffer-pct", type=float, default=0.0)
@@ -132,6 +133,7 @@ def _build_config(args: argparse.Namespace) -> BOFPureConfig:
         sl_offset_pct=args.sl_offset_pct,
         target_pct=args.target_pct,
         min_vrz_width_pct=args.min_vrz_width_pct,
+        max_entry_wait_bars=args.max_entry_wait_bars,
         entry_fill_mode=args.entry_fill_mode,
         sl_anchor=args.sl_anchor,
         sl_buffer_pct=args.sl_buffer_pct,

@@ -518,3 +518,13 @@ Reused `run_bof_10y` and core engines across `752` symbols (`2016–2026`, `erro
   - Baseline + `vrz_offset` (`0.1%/0.1%/1.0%`, `minW≥1.5%`, `~5:1 RR`): Signals=`2,427`, Trades=`2,004`, WR=`19.26%`, EOD=`8.5%`, AvgR=`-0.0830R`, Gross=`-₹165,807.73`, PF=`0.896`
   - **Clean Combo + `vrz_offset` (`0.1%/0.1%/1.0%`, `minW≥1.5%`, `~5:1 RR`)**: Signals=`716`, Trades=`491`, WR=`19.96%`, EOD=`8.8%`, AvgR=`-0.0604R`, Gross=`-₹29,476.32`, PF=`0.924`
 - **Artifacts & Verification:** `output/BOF_Pure/bof_pure_clean_combo_vrz_offset_2026_Jan_Mar.html` (`491` trades, `407,268` bytes, `node --check rc = 0`) and `326` smooth symbol charts in `output/BOF_Pure/charts_clean_combo_vrz_offset/` (`491 / 491` links resolved, `0` missing, `YESBANK.html` `node --check rc = 0`).
+
+
+### 10-Bar Entry Timeout (`--max-entry-wait-bars 10`) — First Positive Gross Result (`BOF_Pure`)
+
+- Added configurable `max_entry_wait_bars: int | None = None` (`--max-entry-wait-bars`) to `bof_pure/models.py`, `bof_pure/engine.py`, `run_bof_pure.py`, and unit test in `tests/test_bof_pure_causal.py` (**12/12 passing**).
+- **Q1 2026 Full-Universe Side-by-Side (`730` active symbols, fixed ₹1,000 risk/trade, `vrz_offset` `0.1%/0.1%/1.0%`, `minW≥1.5%`, `clean_combo`):**
+  - Unlimited wait: Trades=`491` (`W=98 / L=393 / EOD=43` = `8.8%`), WR=`19.96%`, AvgR=`-0.0604R`, Gross=`-₹29,476.32`, PF=`0.924`
+  - **10-bar timeout (`--max-entry-wait-bars 10`)**: Trades=`379` (`W=82 / L=297 / EOD=32` = `8.4%`), **WR=`21.64%`**, **AvgR=`+0.0433R`**, **Gross=`+₹16,551.41`**, **PF=`1.056`**
+- **Takeaway:** Dropping 112 stale late fills flipped gross PnL positive (`-₹29,476 → +₹16,551`, `PF 0.924 → 1.056`). Note: all defaults remain untouched (Rule 9).
+- **Artifacts & Verification:** `output/BOF_Pure/bof_pure_clean_combo_vrz_offset_w10_2026_Jan_Mar.html` (`379` trades, `325,121` bytes, `node --check rc = 0`) and `281` smooth symbol charts in `output/BOF_Pure/charts_clean_combo_vrz_offset_w10/` (`379 / 379` links resolved, `0` missing, `ZYDUSLIFE.html` `node --check rc = 0`).

@@ -293,6 +293,23 @@ class TestBOFPureCausal(unittest.TestCase):
         )
         self.assertEqual(BOFPureEngine("TEST", cfg_block).run(seed + extra), [])
 
+    def test_max_entry_wait_bars_timeout(self) -> None:
+        seed, t = _seed_vrz_pair_candles()  # VRZ [90, 110]
+        extra = [
+            Candle(t, 95, 96, 91, 92),
+            Candle(t + timedelta(minutes=5), 92, 91, 87, 88),
+            Candle(t + timedelta(minutes=10), 88, 93, 86, 92),
+        ]
+        # 10 bars staying strictly above Entry = 90.09
+        for i in range(1, 11):
+            extra.append(Candle(t + timedelta(minutes=10 + 5 * i), 92, 93, 91, 92))
+        # Bar 11 finally dips to 90.05 -> should fill ONLY if max_entry_wait_bars is None or > 10
+        extra.append(Candle(t + timedelta(minutes=10 + 5 * 11), 92, 92, 90.05, 91))
+        cfg_timeout = BOFPureConfig(execution_mode="vrz_offset", entry_offset_pct=0.001, sl_offset_pct=0.001, target_pct=0.01, max_entry_wait_bars=10)
+        self.assertEqual(BOFPureEngine("TEST", cfg_timeout).run(seed + extra), [])
+        cfg_unlimited = BOFPureConfig(execution_mode="vrz_offset", entry_offset_pct=0.001, sl_offset_pct=0.001, target_pct=0.01, max_entry_wait_bars=None)
+        self.assertEqual(len(BOFPureEngine("TEST", cfg_unlimited).run(seed + extra)), 1)
+
     def test_prefix_invariance_zero_lookahead(self) -> None:
         seed, t = _seed_vrz_pair_candles()
         prefix = seed + [
