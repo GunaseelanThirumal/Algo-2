@@ -463,3 +463,21 @@ Reused `run_bof_10y` and core engines across `752` symbols (`2016–2026`, `erro
   - `1.50%`: Trades=`4,063` (`W=1,172 / L=2,891 / EOD=757` = `18.6%`), WR=`28.85%`, Realized Avg R=`-0.0672R`, Gross PnL=`-₹271,997.16`, PF=`0.900`
   - **Baseline (`None`)**: Trades=`4,118` (`W=1,197 / L=2,921 / EOD=787` = `19.1%`), WR=`29.07%`, Realized Avg R=`-0.0649R`, Gross PnL=`-₹266,417.07`, PF=`0.903`
 - **Conclusion:** Reject enabling `max_failure_range_pct` (keep default `None`). Tightening it lowers EOD %, but monotonically **degrades** WR, Realized Avg R, and PF because larger failure candles carry stronger reversal conviction.
+
+
+### Full 32-Experiment Single-Variable Q1 2026 Ablation Sweep (`BOF_Pure`)
+
+- **Output CSV:** `output/BOF_Pure/ablation_q1_2026.csv` (`752` scanned, `730` active symbols, warmup `2025-12-01`, eval `2026-01-01..2026-03-31`, `eod=15:10 IST`, fixed `₹1,000` risk/trade, side-aware Zerodha MIS friction, exact `BOFPureEngine`).
+- **Top 10 Improvements vs. Pure Baseline (`Trades=4,118`, `WR=29.07%`, `EOD=19.1%`, `AvgR=-0.0649R`, `PF=0.903`, `Gross=-₹266,417`, `PostTax=-₹1,030,081`):**
+  1. `sl_buffer=0.05%`: Trades=`4,112`, WR=`32.13%`, EOD=`24.2%`, AvgR=`-0.0046R`, PF=`0.993`, Gross=`-₹19,160`, PostTax=`-₹658,073`
+  2. `zone=pct_band(0.10%)`: Trades=`3,849`, WR=`27.90%`, EOD=`9.6%`, AvgR=`-0.0167R`, PF=`0.976`, Gross=`-₹64,995`, PostTax=`-₹1,067,063`
+  3. `zone=middle_candle`: Trades=`9,296`, WR=`29.67%`, EOD=`17.2%`, AvgR=`-0.0320R`, PF=`0.952`, Gross=`-₹296,478`, PostTax=`-₹2,201,272`
+  4. `include_partial_eod=False`: Trades=`4,040`, WR=`29.38%`, EOD=`19.3%`, AvgR=`-0.0484R`, PF=`0.927`, Gross=`-₹194,741`, PostTax=`-₹951,702`
+  5. `max_bof_wick=40%`: Trades=`3,301`, WR=`29.66%`, EOD=`20.3%`, AvgR=`-0.0488R`, PF=`0.926`, Gross=`-₹160,480`, PostTax=`-₹731,615`
+  6. `vrz_fractal_depth=3`: Trades=`3,350`, WR=`29.31%`, EOD=`19.0%`, AvgR=`-0.0489R`, PF=`0.926`, Gross=`-₹163,910`, PostTax=`-₹778,278`
+  7. `sl_anchor=two_bar_extreme`: Trades=`4,109`, WR=`30.83%`, EOD=`23.9%`, AvgR=`-0.0526R`, PF=`0.918`, Gross=`-₹215,247`, PostTax=`-₹867,846`
+  8. `min_entry_price=100`: Trades=`3,898`, WR=`29.32%`, EOD=`19.0%`, AvgR=`-0.0569R`, PF=`0.915`, Gross=`-₹220,779`, PostTax=`-₹947,445`
+  9. `max_bem_vrz_ratio=0.15`: Trades=`3,786`, WR=`29.00%`, EOD=`18.3%`, AvgR=`-0.0587R`, PF=`0.912`, Gross=`-₹221,623`, PostTax=`-₹943,435`
+  10. `reward_r=2.5R`: Trades=`4,126`, WR=`31.07%`, EOD=`17.1%`, AvgR=`-0.0584R`, PF=`0.910`, Gross=`-₹239,641`, PostTax=`-₹1,004,779`
+- **Worst Single-Variable Changes:** `entry=failure_close` (`PF 0.879`), `3rd_candle_confirm=True` (`PF 0.882`), `max_fail_range=0.50%` (`PF 0.884`), `max_breakout_range=0.50%` (`PF 0.886`), `reward_r=1.5R` (`PF 0.889`), `vrz_strict=False` (`PF 0.891`).
+- **Key Findings:** No single-variable change turns Q1 2026 net-positive post-tax. Adding a `0.05%` SL buffer nearly broke even gross (`-₹19k`, `PF 0.993`), proving raw candle-extreme stops suffer heavy noise wick-outs. All baseline defaults remain unchanged pending user approval (Rule 9).
