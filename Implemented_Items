@@ -377,3 +377,8 @@ Reused `run_bof_10y` and core engines across `752` symbols (`2016–2026`, `erro
 - **Artifacts:**
   - `output/BOF_Pure/bof_pure_ledger_2026_Jan_Mar.csv`
   - `output/BOF_Pure/bof_pure_ledger_2026_Jan_Mar.html` (`4,118` trades, `3,009,026` bytes, `node --check rc = 0`)
+
+
+### Manual Trade Verification Checklist (`BOF_Pure`)
+
+- Added `docs/BOF_PURE_MANUAL_CHECKLIST.md` — a plain-language, ID-coded (`A1–A5`, `B1–B4`, `C1–C6`, `D1–D6`, `E1–E6`, plus optional metrics table `F`) checklist covering every rule in `bof_pure`, including wick vs. close distinctions, causal 30m confirmation timing, `15:10 IST` EOD cutoff, sizing, SL-first conflict handling, and an issue reporting template for manual chart audits.
