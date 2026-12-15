@@ -215,7 +215,62 @@ class CausalVRZDetector:
             self.active_zones = zones
             return
 
+        if mode == "multi_pivot":
+            n = max(1, self._config.vrz_pool_size)
+            recent_highs = self.high_pivots[-n:]
+            recent_lows = self.low_pivots[-n:]
+            zones = []
+            # Each recent VRZ High paired with nearest confirmed VRZ Low below it
+            for hp in recent_highs:
+                below = [lp for lp in self.low_pivots if lp.price < hp.price]
+                if not below:
+                    continue
+                nearest_lo = max(below, key=lambda lp: lp.price)
+                zones.append(
+                    VRZZone(
+                        zone_id=f"VRZH_{hp.bar_index_30m}",
+                        low=nearest_lo.price,
+                        high=hp.price,
+                        formed_at=hp.confirmed_at,
+                        high_pivot_time=hp.pivot_open_time,
+                        low_pivot_time=nearest_lo.pivot_open_time,
+                    )
+                )
+            # Each recent VRZ Low paired with nearest confirmed VRZ High above it
+            for lp in recent_lows:
+                above = [hp for hp in self.high_pivots if hp.price > lp.price]
+                if not above:
+                    continue
+                nearest_hi = min(above, key=lambda hp: hp.price)
+                zones.append(
+                    VRZZone(
+                        zone_id=f"VRZL_{lp.bar_index_30m}",
+                        low=lp.price,
+                        high=nearest_hi.price,
+                        formed_at=lp.confirmed_at,
+                        high_pivot_time=nearest_hi.pivot_open_time,
+                        low_pivot_time=lp.pivot_open_time,
+                    )
+                )
+            self.active_zones = zones
+            return
+
         raise ValueError(f"Unknown vrz_zone_mode: {mode!r}")
+
+    def find_prev_pivot_target(
+        self,
+        direction: Literal["LONG", "SHORT"],
+        entry_price: float,
+        min_target_pct: float,
+    ) -> float | None:
+        """Return nearest confirmed 30m VRZ pivot >= min_target_pct away from entry."""
+        if direction == "LONG":
+            min_price = entry_price * (1.0 + min_target_pct)
+            cands = [hp.price for hp in self.high_pivots if hp.price >= min_price]
+            return min(cands) if cands else None
+        max_price = entry_price * (1.0 - min_target_pct)
+        cands = [lp.price for lp in self.low_pivots if lp.price <= max_price]
+        return max(cands) if cands else None
 
     def get_trend_state(self) -> TrendState:
         """Causal HH/HL vs LH/LL swing structure using confirmed 30m VRZ pivots (Sec. 17.1)."""

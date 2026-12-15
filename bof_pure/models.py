@@ -7,7 +7,8 @@ from datetime import datetime
 from typing import Literal
 
 Direction = Literal["LONG", "SHORT"]
-VRZZoneMode = Literal["pivot_pair", "middle_candle", "pct_band"]
+VRZZoneMode = Literal["pivot_pair", "middle_candle", "pct_band", "multi_pivot"]
+TargetMode = Literal["fixed_r", "fixed_pct", "prev_pivot"]
 SLAnchorMode = Literal["failure_candle", "two_bar_extreme"]
 EntryFillMode = Literal["next_open", "failure_close"]
 ExecutionMode = Literal["candle", "vrz_offset"]
@@ -23,7 +24,8 @@ class BOFPureConfig:
     # --- VRZ (30-minute Visible Reversal Zone) rules (Sec. 8, Sec. 12.8) ---
     vrz_fractal_depth: int = 2  # 2 left + 1 middle + 2 right = 5-candle V-shape
     vrz_strict_inequality: bool = True  # Strict < for Low, strict > for High
-    vrz_zone_mode: VRZZoneMode = "pivot_pair"  # [VRZ_Low, VRZ_High] band
+    vrz_zone_mode: VRZZoneMode = "pivot_pair"  # [VRZ_Low, VRZ_High] band or "multi_pivot"
+    vrz_pool_size: int = 3  # Used when vrz_zone_mode == "multi_pivot" (latest N highs & N lows)
     vrz_band_pct: float = 0.001  # Used only when vrz_zone_mode == "pct_band" (0.10%)
     session_start_hour: int = 9
     session_start_minute: int = 15
@@ -57,7 +59,9 @@ class BOFPureConfig:
     execution_mode: ExecutionMode = "candle"  # "candle" (baseline) or "vrz_offset" (limit at VRZ±offset)
     entry_offset_pct: float = 0.001  # Used in vrz_offset: 0.1% inside VRZ line
     sl_offset_pct: float = 0.001  # Used in vrz_offset: 0.1% outside VRZ line
+    target_mode: TargetMode = "fixed_r"  # "fixed_r" | "fixed_pct" | "prev_pivot"
     target_pct: float | None = None  # Optional fixed % target from Entry (e.g. 0.01 = 1.0%)
+    min_target_pct: float = 0.005  # Used when target_mode == "prev_pivot" (>= 0.5% from Entry)
     min_vrz_width_pct: float | None = None  # Optional min (VRZ_high - VRZ_low) / broken_line (e.g. 0.015 = 1.5%)
     max_entry_wait_bars: int | None = None  # Max 5m bars to wait for vrz_offset limit fill (None = EOD)
     entry_fill_mode: EntryFillMode = "next_open"  # Zero-lookahead default: open of t+2

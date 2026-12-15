@@ -54,7 +54,8 @@ def _parse_args() -> argparse.Namespace:
     # VRZ rules
     p.add_argument("--vrz-fractal-depth", type=int, default=2)
     p.add_argument("--vrz-non-strict", action="store_true", help="Allow <= / >= instead of strict < / >")
-    p.add_argument("--vrz-zone-mode", choices=["pivot_pair", "middle_candle", "pct_band"], default="pivot_pair")
+    p.add_argument("--vrz-zone-mode", choices=["pivot_pair", "middle_candle", "pct_band", "multi_pivot"], default="pivot_pair")
+    p.add_argument("--vrz-pool-size", type=int, default=3)
     p.add_argument("--vrz-band-pct", type=float, default=0.001)
     p.add_argument("--no-partial-eod-bar", action="store_true")
     p.add_argument("--exclude-evening-sessions", action="store_true")
@@ -86,7 +87,9 @@ def _parse_args() -> argparse.Namespace:
     p.add_argument("--execution-mode", choices=["candle", "vrz_offset"], default="candle")
     p.add_argument("--entry-offset-pct", type=float, default=0.001)
     p.add_argument("--sl-offset-pct", type=float, default=0.001)
+    p.add_argument("--target-mode", choices=["fixed_r", "fixed_pct", "prev_pivot"], default="fixed_r")
     p.add_argument("--target-pct", type=float, default=None)
+    p.add_argument("--min-target-pct", type=float, default=0.005)
     p.add_argument("--min-vrz-width-pct", type=float, default=None)
     p.add_argument("--max-entry-wait-bars", type=int, default=None)
     p.add_argument("--entry-fill-mode", choices=["next_open", "failure_close"], default="next_open")
@@ -108,6 +111,7 @@ def _build_config(args: argparse.Namespace) -> BOFPureConfig:
         vrz_fractal_depth=args.vrz_fractal_depth,
         vrz_strict_inequality=not args.vrz_non_strict,
         vrz_zone_mode=args.vrz_zone_mode,
+        vrz_pool_size=args.vrz_pool_size,
         vrz_band_pct=args.vrz_band_pct,
         include_partial_eod_bar=not args.no_partial_eod_bar,
         exclude_evening_sessions=args.exclude_evening_sessions,
@@ -131,7 +135,9 @@ def _build_config(args: argparse.Namespace) -> BOFPureConfig:
         execution_mode=args.execution_mode,
         entry_offset_pct=args.entry_offset_pct,
         sl_offset_pct=args.sl_offset_pct,
+        target_mode=args.target_mode,
         target_pct=args.target_pct,
+        min_target_pct=args.min_target_pct,
         min_vrz_width_pct=args.min_vrz_width_pct,
         max_entry_wait_bars=args.max_entry_wait_bars,
         entry_fill_mode=args.entry_fill_mode,

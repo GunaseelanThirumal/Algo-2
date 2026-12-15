@@ -377,30 +377,16 @@ class BOFPureEngine:
             if broken_line <= 0 or (zone.width / broken_line) < cfg.min_vrz_width_pct:
                 return None
 
-        # Compute planned Entry / SL / Target based on execution_mode
+        # Compute planned Entry / SL / Target based on execution_mode and target_mode
         if cfg.execution_mode == "vrz_offset":
             if pb.direction == "SHORT":
                 planned_entry = zone.high * (1.0 - cfg.entry_offset_pct)
                 planned_sl = zone.high * (1.0 + cfg.sl_offset_pct)
                 risk = planned_sl - planned_entry
-                if risk <= 0:
-                    return None
-                planned_target = (
-                    planned_entry * (1.0 - cfg.target_pct)
-                    if cfg.target_pct is not None
-                    else planned_entry - cfg.reward_r_multiple * risk
-                )
             else:
                 planned_entry = zone.low * (1.0 + cfg.entry_offset_pct)
                 planned_sl = zone.low * (1.0 - cfg.sl_offset_pct)
                 risk = planned_entry - planned_sl
-                if risk <= 0:
-                    return None
-                planned_target = (
-                    planned_entry * (1.0 + cfg.target_pct)
-                    if cfg.target_pct is not None
-                    else planned_entry + cfg.reward_r_multiple * risk
-                )
         else:
             planned_entry = fail.close
             if pb.direction == "SHORT":
@@ -411,13 +397,6 @@ class BOFPureEngine:
                 )
                 planned_sl = base_sl * (1.0 + cfg.sl_buffer_pct)
                 risk = planned_sl - fail.close
-                if risk <= 0:
-                    return None
-                planned_target = (
-                    fail.close * (1.0 - cfg.target_pct)
-                    if cfg.target_pct is not None
-                    else fail.close - cfg.reward_r_multiple * risk
-                )
             else:
                 base_sl = (
                     fail.low
@@ -426,13 +405,13 @@ class BOFPureEngine:
                 )
                 planned_sl = base_sl * (1.0 - cfg.sl_buffer_pct)
                 risk = fail.close - planned_sl
-                if risk <= 0:
-                    return None
-                planned_target = (
-                    fail.close * (1.0 + cfg.target_pct)
-                    if cfg.target_pct is not None
-                    else fail.close + cfg.reward_r_multiple * risk
-                )
+
+        if risk <= 0:
+            return None
+
+        planned_target = self._compute_target(pb.direction, planned_entry, risk)
+        if planned_target is None:
+            return None
 
         return BOFPureSignal(
             symbol=self.symbol,
@@ -463,6 +442,15 @@ class BOFPureEngine:
             planned_target=planned_target,
         )
 
+    def _compute_target(self, direction: Direction, entry_price: float, risk: float) -> float | None:
+        cfg = self.config
+        if cfg.target_mode == "prev_pivot":
+            return self.vrz.find_prev_pivot_target(direction, entry_price, cfg.min_target_pct)
+        if cfg.target_mode == "fixed_pct" or (cfg.target_mode == "fixed_r" and cfg.target_pct is not None):
+            pct = cfg.target_pct if cfg.target_pct is not None else 0.01
+            return entry_price * (1.0 - pct) if direction == "SHORT" else entry_price * (1.0 + pct)
+        return entry_price - cfg.reward_r_multiple * risk if direction == "SHORT" else entry_price + cfg.reward_r_multiple * risk
+
     def _emit_signal(self, signal: BOFPureSignal, fill_bar: Candle) -> None:
         # Mark one BOF consumed for this (VRZ zone, direction) pair (Sec. 14.6)
         key = (signal.zone.zone_id, signal.direction)
@@ -492,22 +480,21 @@ class BOFPureEngine:
         sl_price = signal.planned_sl
         if signal.direction == "SHORT":
             risk = sl_price - entry_price
-            if risk <= 0:
-                return
-            target_price = (
-                entry_price * (1.0 - cfg.target_pct)
-                if cfg.target_pct is not None
-                else entry_price - cfg.reward_r_multiple * risk
-            )
         else:
             risk = entry_price - sl_price
-            if risk <= 0:
+        if risk <= 0:
+            return
+
+        if cfg.target_mode == "prev_pivot":
+            target_price = signal.planned_target
+            if signal.direction == "SHORT" and target_price >= entry_price:
                 return
-            target_price = (
-                entry_price * (1.0 + cfg.target_pct)
-                if cfg.target_pct is not None
-                else entry_price + cfg.reward_r_multiple * risk
-            )
+            if signal.direction == "LONG" and target_price <= entry_price:
+                return
+        else:
+            target_price = self._compute_target(signal.direction, entry_price, risk)
+            if target_price is None:
+                return
 
         # Position Size = (Fixed Money Risk) / (Stop-Loss Distance) (Sec. 14.3)
         qty = floor(cfg.fixed_money_risk / risk)

@@ -538,3 +538,15 @@ Reused `run_bof_10y` and core engines across `752` symbols (`2016–2026`, `erro
   - `clean_combo` + `sl=0.2%` (`~3.3:1 RR`): Trades=`379`, WR=`28.23%`, EOD=`14.5%`, AvgR=`-0.0202R`, Gross=`-₹7,512.51`, PF=`0.972`
   - `clean_combo` + `sl=0.3%` (`~2.5:1 RR`): Trades=`379`, WR=`33.25%`, EOD=`19.5%`, AvgR=`-0.0409R`, Gross=`-₹15,215.95`, PF=`0.937`
 - **Takeaway:** `fail_no_beyond_bo_extreme` **helps** in this combo (`PF 1.056` vs `1.021`). The WR drop (`34.92% → 21.64%`) came from the tight `0.1%` SL creating a `5:1 RR` — widening SL raises WR back to `33.25%`, but lowers RR and turns gross PnL negative.
+
+
+### Multi-Pivot Pool (`3 High / 3 Low`) & Previous-Pivot Target (`>= 0.5%`) (`BOF_Pure`)
+
+- Added configurable options (defaults preserve baseline behavior):
+  - `vrz_zone_mode="multi_pivot"` with `vrz_pool_size: int = 3` (`--vrz-zone-mode multi_pivot --vrz-pool-size 3`): maintains the latest 3 confirmed 30m VRZ High pivots & 3 confirmed VRZ Low pivots (primed from extra warmup `2025-10-01` and updated dynamically on 30m closes).
+  - `target_mode="prev_pivot"` with `min_target_pct: float = 0.005` (`--target-mode prev_pivot --min-target-pct 0.005`): targets the nearest confirmed prior opposite 30m VRZ pivot `>= 0.5%` away from Entry (zero lookahead).
+- Unit tests: **13/13 passing**.
+- **Q1 2026 Full-Universe Side-by-Side (`730` active symbols, `clean_combo`, `vrz_offset 0.1%/0.1%`, `minW≥1.5%`, `w10`, ₹1,000 fixed risk/trade):**
+  - `pivot_pair` + `fixed_pct=1.0%` (warmup `2025-12-01`): Signals=`716`, Trades=`379` (`W=82 / L=297 / EOD=32` = `8.4%`), WR=`21.64%`, AvgR=`+0.0433R`, Gross=`+₹16,551.41`, **PF=`1.056`**
+  - **`multi_pivot(3)` + `prev_pivot(≥0.5%)` (warmup `2025-10-01`)**: Signals=`515`, Trades=`206` (`W=44 / L=162 / EOD=28` = `13.6%`), WR=`21.36%`, AvgR=`+0.0395R`, Gross=`+₹8,186.37`, **PF=`1.052`**
+- **Artifacts & Verification:** `output/BOF_Pure/bof_pure_multi3_prevpivot_w10_2026_Jan_Mar.html` (`206` trades, `197,552` bytes, `node --check rc = 0`) and `168` smooth charts in `output/BOF_Pure/charts_multi3_prevpivot_w10/` (`206 / 206` links resolved, `0` missing, `ZYDUSLIFE.html` `node --check rc = 0`).

@@ -310,6 +310,34 @@ class TestBOFPureCausal(unittest.TestCase):
         cfg_unlimited = BOFPureConfig(execution_mode="vrz_offset", entry_offset_pct=0.001, sl_offset_pct=0.001, target_pct=0.01, max_entry_wait_bars=None)
         self.assertEqual(len(BOFPureEngine("TEST", cfg_unlimited).run(seed + extra)), 1)
 
+    def test_multi_pivot_and_prev_pivot_target(self) -> None:
+        seed, t = _seed_vrz_pair_candles()  # confirmed Low=90, High=110
+        cfg = BOFPureConfig(
+            vrz_zone_mode="multi_pivot",
+            vrz_pool_size=3,
+            target_mode="prev_pivot",
+            min_target_pct=0.005,
+            execution_mode="vrz_offset",
+            entry_offset_pct=0.001,
+            sl_offset_pct=0.001,
+        )
+        extra = [
+            Candle(t, 95, 96, 91, 92),
+            Candle(t + timedelta(minutes=5), 92, 91, 87, 88),
+            Candle(t + timedelta(minutes=10), 88, 93, 86, 92),
+            # Pull back to touch Entry = 90 * 1.001 = 90.09
+            Candle(t + timedelta(minutes=15), 92, 92, 90.05, 91),
+            # Rally to touch prev VRZ High target = 110.0
+            Candle(t + timedelta(minutes=20), 91, 110.5, 91, 110.2),
+        ]
+        trades = BOFPureEngine("TEST", cfg).run(seed + extra)
+        self.assertGreaterEqual(len(trades), 1)
+        tr = trades[0]
+        self.assertEqual(tr.direction, "LONG")
+        self.assertAlmostEqual(tr.entry_price, 90.09)
+        self.assertAlmostEqual(tr.target_price, 110.0)
+        self.assertEqual(tr.exit_reason, "TARGET")
+
     def test_prefix_invariance_zero_lookahead(self) -> None:
         seed, t = _seed_vrz_pair_candles()
         prefix = seed + [
