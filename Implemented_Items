@@ -496,3 +496,8 @@ Reused `run_bof_10y` and core engines across `752` symbols (`2016–2026`, `erro
   - **Full Clean Combo (`fail_no_beyond + 3rd + no_vrz_touch`)**: Trades=`1,217` (`-70.4%`), WR=`34.92%`, EOD=`31.8%`, AvgR=`-0.0286R`, Gross=`-₹34,935.23` (`-86.9%` loss), **PF=`0.951`**
   - Full Clean Combo + `sl_buffer=0.05%`: Trades=`1,218`, **WR=`36.04%`**, EOD=`36.9%`, AvgR=`-0.0399R`, Gross=`-₹48,932.71`, PF=`0.928`
 - **Takeaway:** Strong synergy — combining `fail_no_beyond` + `3rd_candle` + `no_vrz_touch` lifts PF from `0.903 → 0.951` and cuts gross loss by `86.9%`. Both flags remain `False` by default (Rule 9).
+
+
+### Clean Combo Interactive Ledger & Charts (`BOF_Pure`)
+
+- Generated `output/BOF_Pure/bof_pure_clean_combo_2026_Jan_Mar.html` (`1,217` trades, `925,689` bytes, `node --check rc = 0`) and `513` smooth symbol charts in `output/BOF_Pure/charts_clean_combo/` (`1,217 / 1,217` links resolved, `0` missing, `ZYDUSWELL.html` `node --check rc = 0`).
