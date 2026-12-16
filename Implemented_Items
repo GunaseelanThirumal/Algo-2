@@ -622,3 +622,12 @@ Reused `run_bof_10y` and core engines across `752` symbols (`2016–2026`, `erro
   - `close` *(drops pivot once any bar closes past it)*: Signals=`4,130`, Trades=`587` (`110:477`, `EOD=101`), WR=`18.74%`, AvgR=`-0.1288R`, Gross=`-₹75,374.75`, PF=`0.840`
   - `wick` *(drops pivot once any wick pokes past it)*: Signals=`1,773`, Trades=`214` (`34:180`, `EOD=33`), WR=`15.89%`, AvgR=`-0.1997R`, Gross=`-₹42,601.61`, PF=`0.760`
 - **Takeaway:** Dropping crossed pivots causes `multi_pivot(3)` to fall back to much older pivots (weeks/months old), spiking signals (`515 → 4,130`) and dropping PF sharply (`1.116 → 0.840` / `0.760`). Keep default `none` (Rule 9).
+
+
+### Short Entry Timeout (`w=3` & `w=2` Bars After Confirmation) — New Best `PF 1.335` (`BOF_Pure`)
+
+- **Q1 2026 Full-Universe Side-by-Side (`730` active symbols, `multi_pivot(3)` + `prev_pivot(≥0.5%)` + `clean_combo` + `vrz_offset 0.1%/0.1%` + `minW≥1.5%`, ₹1,000 fixed risk/trade):**
+  - `max_entry_wait_bars = 10`: Trades=`206` (`41:165`, `EOD=34`), WR=`19.90%`, AvgR=`+0.0909R`, Gross=`+₹18,779.00`, PF=`1.116`
+  - `max_entry_wait_bars = 3` *(3 fill bars after 3rd-candle confirm)*: Trades=`153` (`32:121`, `EOD=26`), WR=`20.92%`, **AvgR=`+0.2047R`**, **Gross=`+₹31,312.77`**, **PF=`1.263`**
+  - **`max_entry_wait_bars = 2`** *(exact 3 candles after failure candle, incl. 3rd-candle confirm)*: Trades=`126` (`28:98`, `EOD=23`), **WR=`22.22%`**, **AvgR=`+0.2549R`**, **Gross=`+₹32,113.56`**, **PF=`1.335`**
+- **Takeaway:** Monotonic improvement — tightening the limit fill window directly eliminates the stale adverse-pullback trap, cutting trades by `39%` while raising gross profit by **`+71%`** (`+₹18,779 → +₹32,114`, `PF 1.116 → 1.335`).
