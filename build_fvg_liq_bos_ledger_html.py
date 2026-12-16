@@ -335,7 +335,7 @@ function renderTable() {{
   document.getElementById('tbody').innerHTML = slice.map((t, i) => `
     <tr>
       <td>${{start + i + 1}}</td>
-      <td><b>${{t.symbol}}</b></td>
+      <td><a href="../charts/fvg_liq_bos_q1_2026/${{encodeURIComponent(t.symbol)}}.html?date=${{encodeURIComponent(t.date)}}&entry=${{encodeURIComponent(t.entry_time.slice(11,16))}}" target="_blank" style="color:#4ea1ff;font-weight:700;text-decoration:none;" title="Open interactive FVG+LIQ+BOS chart">${{t.symbol}} &rarr;</a></td>
       <td><span class="badge ${{t.side==='LONG'?'b-long':'b-short'}}">${{t.side}}</span></td>
       <td>${{t.fvg_time}}</td>
       <td>${{t.bos_time}}</td>
