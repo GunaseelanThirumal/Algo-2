@@ -34,11 +34,47 @@ class CausalVRZDetector:
         self.pivots: list[VRZPivot] = []
         self.high_pivots: list[VRZPivot] = []
         self.low_pivots: list[VRZPivot] = []
+        self._crossed_pivot_keys: set[tuple[str, int]] = set()
 
         self.latest_high_pivot: VRZPivot | None = None
         self.latest_low_pivot: VRZPivot | None = None
         self.active_zones: list[VRZZone] = []
         self._zone_counter = 0
+
+    def _is_crossed(self, pivot: VRZPivot) -> bool:
+        return (pivot.kind, pivot.bar_index_30m) in self._crossed_pivot_keys
+
+    def _uncrossed_highs(self) -> list[VRZPivot]:
+        if self._config.uncrossed_vrz_mode == "none":
+            return self.high_pivots
+        return [p for p in self.high_pivots if not self._is_crossed(p)]
+
+    def _uncrossed_lows(self) -> list[VRZPivot]:
+        if self._config.uncrossed_vrz_mode == "none":
+            return self.low_pivots
+        return [p for p in self.low_pivots if not self._is_crossed(p)]
+
+    def _mark_crossed_by_candle(self, candle_5m: Candle) -> bool:
+        """Mark any already-confirmed pivot crossed by this closed 5m candle."""
+        mode = self._config.uncrossed_vrz_mode
+        if mode == "none":
+            return False
+        changed = False
+        for p in self.high_pivots:
+            if self._is_crossed(p):
+                continue
+            hit = candle_5m.close > p.price if mode == "close" else candle_5m.high > p.price
+            if hit:
+                self._crossed_pivot_keys.add((p.kind, p.bar_index_30m))
+                changed = True
+        for p in self.low_pivots:
+            if self._is_crossed(p):
+                continue
+            hit = candle_5m.close < p.price if mode == "close" else candle_5m.low < p.price
+            if hit:
+                self._crossed_pivot_keys.add((p.kind, p.bar_index_30m))
+                changed = True
+        return changed
 
     @property
     def bars_30m(self) -> list[HTFBar]:
@@ -46,6 +82,8 @@ class CausalVRZDetector:
 
     def update(self, candle_5m: Candle) -> list[VRZPivot]:
         """Feed one closed 5m candle and return any newly confirmed 30m VRZ pivots."""
+        # First mark existing confirmed pivots that this closed candle just crossed.
+        crossed_any = self._mark_crossed_by_candle(candle_5m)
         self._resampler.update(candle_5m)
         newly_confirmed: list[VRZPivot] = []
         bars = self._resampler.bars_30m
@@ -95,6 +133,8 @@ class CausalVRZDetector:
                 self._record_pivot(p_high)
                 newly_confirmed.append(p_high)
 
+        if crossed_any and not newly_confirmed:
+            self._rebuild_active_zones_from_latest()
         return newly_confirmed
 
     def _is_vrz_low(self, center: HTFBar, neighbors: list[HTFBar]) -> bool:
@@ -217,12 +257,14 @@ class CausalVRZDetector:
 
         if mode == "multi_pivot":
             n = max(1, self._config.vrz_pool_size)
-            recent_highs = self.high_pivots[-n:]
-            recent_lows = self.low_pivots[-n:]
+            all_highs = self._uncrossed_highs()
+            all_lows = self._uncrossed_lows()
+            recent_highs = all_highs[-n:]
+            recent_lows = all_lows[-n:]
             zones = []
             # Each recent VRZ High paired with nearest confirmed VRZ Low below it
             for hp in recent_highs:
-                below = [lp for lp in self.low_pivots if lp.price < hp.price]
+                below = [lp for lp in all_lows if lp.price < hp.price]
                 if not below:
                     continue
                 nearest_lo = max(below, key=lambda lp: lp.price)
@@ -238,7 +280,7 @@ class CausalVRZDetector:
                 )
             # Each recent VRZ Low paired with nearest confirmed VRZ High above it
             for lp in recent_lows:
-                above = [hp for hp in self.high_pivots if hp.price > lp.price]
+                above = [hp for hp in all_highs if hp.price > lp.price]
                 if not above:
                     continue
                 nearest_hi = min(above, key=lambda hp: hp.price)
@@ -257,6 +299,18 @@ class CausalVRZDetector:
 
         raise ValueError(f"Unknown vrz_zone_mode: {mode!r}")
 
+    def _rebuild_active_zones_from_latest(self) -> None:
+        if self._config.vrz_zone_mode == "multi_pivot":
+            if self.pivots:
+                self._rebuild_active_zones(self.pivots[-1])
+        else:
+            uh = self._uncrossed_highs()
+            ul = self._uncrossed_lows()
+            self.latest_high_pivot = uh[-1] if uh else None
+            self.latest_low_pivot = ul[-1] if ul else None
+            if self.pivots:
+                self._rebuild_active_zones(self.pivots[-1])
+
     def find_prev_pivot_target(
         self,
         direction: Literal["LONG", "SHORT"],
@@ -270,11 +324,13 @@ class CausalVRZDetector:
         """
         n = max(1, self._config.vrz_pool_size) if self._config.vrz_zone_mode == "multi_pivot" else None
         if direction == "LONG":
-            pool = self.high_pivots[-n:] if n is not None else self.high_pivots
+            all_h = self._uncrossed_highs()
+            pool = all_h[-n:] if n is not None else all_h
             min_price = entry_price * (1.0 + min_target_pct)
             cands = [hp.price for hp in pool if hp.price >= min_price]
             return min(cands) if cands else None
-        pool = self.low_pivots[-n:] if n is not None else self.low_pivots
+        all_l = self._uncrossed_lows()
+        pool = all_l[-n:] if n is not None else all_l
         max_price = entry_price * (1.0 - min_target_pct)
         cands = [lp.price for lp in pool if lp.price <= max_price]
         return max(cands) if cands else None

@@ -396,6 +396,24 @@ class TestBOFPureCausal(unittest.TestCase):
         self.assertIn(t + timedelta(minutes=15), {s.breakout_bar_time for s in e2.signals})
         self.assertNotIn(t + timedelta(minutes=15), {s.breakout_bar_time for s in e3.signals})
 
+    def test_uncrossed_vrz_mode_drops_crossed_pivots(self) -> None:
+        seed, t = _seed_vrz_pair_candles()  # VRZ Low=90, High=110
+        # Price breaks above 110 (no reversal), returns inside, then breaks & fails again
+        seq = [
+            Candle(t, 102, 108, 101, 107),
+            Candle(t + timedelta(minutes=5), 107, 113, 109, 112),   # closes > 110 (crosses!)
+            Candle(t + timedelta(minutes=10), 112, 115, 111, 114),  # stays above
+            Candle(t + timedelta(minutes=15), 114, 114, 106, 107),  # returns inside
+            Candle(t + timedelta(minutes=20), 107, 113, 109, 112),  # 2nd BO
+            Candle(t + timedelta(minutes=25), 112, 113, 104, 107),  # FAIL
+            Candle(t + timedelta(minutes=30), 107, 108, 102, 103),
+        ]
+        # Default "none" allows the 2nd BO on the chewed-up pivot
+        self.assertEqual(len(BOFPureEngine("TEST", BOFPureConfig(uncrossed_vrz_mode="none")).run(seed + seq)), 1)
+        # "close" and "wick" permanently drop 110 after it's crossed -> 0 trades!
+        self.assertEqual(BOFPureEngine("TEST", BOFPureConfig(uncrossed_vrz_mode="close")).run(seed + seq), [])
+        self.assertEqual(BOFPureEngine("TEST", BOFPureConfig(uncrossed_vrz_mode="wick")).run(seed + seq), [])
+
     def test_prefix_invariance_zero_lookahead(self) -> None:
         seed, t = _seed_vrz_pair_candles()
         prefix = seed + [

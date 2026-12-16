@@ -611,3 +611,14 @@ Reused `run_bof_10y` and core engines across `752` symbols (`2016–2026`, `erro
   - `N=15`: Trades=`66` (`12:54`), WR=`18.18%`, AvgR=`-0.1742R`, Gross=`-₹11,443`, PF=`0.783`
   - `N=20`: Trades=`60` (`11:49`), WR=`18.33%`, AvgR=`-0.1416R`, Gross=`-₹8,444`, PF=`0.823`
 - **Takeaway:** Cross-day lookback recovers trades and improves `N=5..20` relative to same-day-only, but **`N=1` (`PF 1.116`)** and **same-day `N=3` (`PF 1.102`)** remain the clear winners. Default remains `min_bars_inside_before_bo = 1`.
+
+
+### Configurable `uncrossed_vrz_mode` (`none` / `close` / `wick`) & Q1 2026 Test (`BOF_Pure`)
+
+- Added `uncrossed_vrz_mode: Literal["none", "close", "wick"] = "none"` (`--uncrossed-vrz-mode`) to `bof_pure/models.py`, `bof_pure/vrz.py`, `run_bof_pure.py`, and unit test in `tests/test_bof_pure_causal.py` (**17/17 passing**).
+  - Verified on `VTL` `2026-02-23` `13:15`: `VRZ High = 531.20` (pivot `2026-02-19 14:15`) had already been crossed 20+ times on `2026-02-20` and `2026-02-23`.
+- **Q1 2026 Full-Universe Side-by-Side (`730` active symbols, `multi_pivot(3)` + `prev_pivot(≥0.5%)` + `clean_combo` + `vrz_offset 0.1%/0.1%` + `minW≥1.5%` + `w10`, ₹1,000 fixed risk/trade):**
+  - `none` *(default)*: Signals=`515`, Trades=`206` (`41:165`, `EOD=34`), **WR=`19.90%`**, **AvgR=`+0.0909R`**, **Gross=`+₹18,779.00`**, **PF=`1.116`**
+  - `close` *(drops pivot once any bar closes past it)*: Signals=`4,130`, Trades=`587` (`110:477`, `EOD=101`), WR=`18.74%`, AvgR=`-0.1288R`, Gross=`-₹75,374.75`, PF=`0.840`
+  - `wick` *(drops pivot once any wick pokes past it)*: Signals=`1,773`, Trades=`214` (`34:180`, `EOD=33`), WR=`15.89%`, AvgR=`-0.1997R`, Gross=`-₹42,601.61`, PF=`0.760`
+- **Takeaway:** Dropping crossed pivots causes `multi_pivot(3)` to fall back to much older pivots (weeks/months old), spiking signals (`515 → 4,130`) and dropping PF sharply (`1.116 → 0.840` / `0.760`). Keep default `none` (Rule 9).

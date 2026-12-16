@@ -9,6 +9,7 @@ from typing import Literal
 Direction = Literal["LONG", "SHORT"]
 VRZZoneMode = Literal["pivot_pair", "middle_candle", "pct_band", "multi_pivot"]
 TargetMode = Literal["fixed_r", "fixed_pct", "prev_pivot"]
+UncrossedVRZMode = Literal["none", "close", "wick"]
 SLAnchorMode = Literal["failure_candle", "two_bar_extreme"]
 EntryFillMode = Literal["next_open", "failure_close"]
 ExecutionMode = Literal["candle", "vrz_offset"]
@@ -26,6 +27,7 @@ class BOFPureConfig:
     vrz_strict_inequality: bool = True  # Strict < for Low, strict > for High
     vrz_zone_mode: VRZZoneMode = "pivot_pair"  # [VRZ_Low, VRZ_High] band or "multi_pivot"
     vrz_pool_size: int = 3  # Used when vrz_zone_mode == "multi_pivot" (latest N highs & N lows)
+    uncrossed_vrz_mode: UncrossedVRZMode = "none"  # "none" | "close" | "wick" (drop crossed pivots)
     vrz_band_pct: float = 0.001  # Used only when vrz_zone_mode == "pct_band" (0.10%)
     session_start_hour: int = 9
     session_start_minute: int = 15
