@@ -19,6 +19,7 @@ import html
 import json
 from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor, as_completed
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from data_loader.csv_loader import load_symbol_5m_candles
@@ -40,11 +41,19 @@ def _load_all_trades() -> dict[str, list[dict]]:
             continue
         with p.open("r", encoding="utf-8", newline="") as fh:
             for r in csv.DictReader(fh):
+                fvg_dt = datetime.strptime(r["FVG_Time"], "%Y-%m-%d %H:%M")
+                if var_label.startswith("15m"):
+                    # c2 closes at FVG_Time; c1 (the FVG gap candle) is the preceding 15m bucket start
+                    c2_bucket = fvg_dt.replace(minute=(fvg_dt.minute // 15) * 15, second=0, microsecond=0)
+                    fvg_box_ts = (c2_bucket - timedelta(minutes=15)).strftime("%Y-%m-%d %H:%M")
+                else:
+                    fvg_box_ts = (fvg_dt - timedelta(minutes=5)).strftime("%Y-%m-%d %H:%M")
                 grouped[r["Symbol"]].append(
                     {
                         "var": var_label,
                         "direction": r["Side"],
                         "fvg_ts": r["FVG_Time"],
+                        "fvg_box_ts": fvg_box_ts,
                         "bos_ts": r["BOS_Time"],
                         "confirm_ts": r["Confirm_Time"],
                         "entry_ts": r["Entry_Time"],
@@ -456,7 +465,7 @@ function draw() {{
     return Math.max(padL, xOfGlobal(findBarIdx(ts, arr)));
   }};
   if (tr) {{
-    const xFvg = tsStartX(tr.fvg_ts);
+    const xFvg = tsStartX(tr.fvg_box_ts || tr.fvg_ts);
     const yTop = yOf(tr.fvg_high), yBot = yOf(tr.fvg_low);
     if (xFvg < W - padR) {{
       ctx.fillStyle = "rgba(171, 71, 188, 0.18)";
