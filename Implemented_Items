@@ -742,3 +742,8 @@ Reused `run_bof_10y` and core engines across `752` symbols (`2016–2026`, `erro
 - Added `open_gap_dir` (`09:15 Gap`: `"Gap Up"` / `"Gap Down"` / `"Flat"`) and `open_bar_move_pct` (`09:15 Move%`: signed `(Close - Open) / Open * 100`) to `bof_pure/engine.py`, `run_bof_pure.py`, and `build_bof_pure_lens_html.py`.
 - Updated `build_bof_pure_charts.py` with a switchable **`VRZ Pool (3)` / `Trade VRZ Only`** toggle showing all 3 active causal Highs and 3 Lows (cancelling older lines within `0.3%` of a fresher one) in both the chart canvas and the sidebar `Active 30m VRZ` card.
 - Updated `tests/test_bof_pure_causal.py` (**23/23 passing** in `0.035s`), rebuilt `output/BOF_Pure/bof_pure_period_lens_2025_2026.html` + `23` shards, and updated `728` charts in `output/BOF_Pure/charts_unfiltered_2025_2026/` in-place (`node --check` passed).
+
+
+### Pivot-Origin VRZ Lines in Chart Viewer (`BOF_Pure`)
+- Updated `build_bof_pure_charts.py` (`pivotStartX` & `findTradePivotTs`) so every VRZ High and Low line (both the 3-Pool lines and the active trade's `VRZ H` / `VRZ L`) starts at the exact pivot candle timestamp where it was marked rather than spanning the full chart width.
+- Rebuilt all `728` chart HTML files in `output/BOF_Pure/charts_unfiltered_2025_2026/` (`node --check` passed).

@@ -478,7 +478,20 @@ function draw() {{
     if (d !== lastDay) {{ lastDay = d; ctx.strokeStyle = "#262b38"; ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, H - padB); ctx.stroke(); }}
   }}
 
-  // VRZ band + optional 3-High/3-Low Pool on 5m view
+  // VRZ band + optional 3-High/3-Low Pool on 5m view (lines start at exact pivot candle)
+  const pivotStartX = (ts) => {{
+    if (!ts || !arr.length) return padL;
+    if (ts < arr[0][0]) return padL;
+    const gi = findBarIdx(ts, arr);
+    return Math.max(padL, xOfGlobal(gi));
+  }};
+  const findTradePivotTs = (kind, price, boTs) => {{
+    for (let i = D.p30.length - 1; i >= 0; i--) {{
+      const p = D.p30[i];
+      if (p.kind === kind && Math.abs(p.price - price) < 0.02 && (!boTs || p.conf <= boTs)) return p.ts;
+    }}
+    return null;
+  }};
   const tr = D.t[tradeIdx];
   if (tf === "5m") {{
     if (showVrzPool) {{
@@ -487,17 +500,17 @@ function draw() {{
       ctx.setLineDash([3, 4]); ctx.lineWidth = 1.0; ctx.font = "10px sans-serif"; ctx.textAlign = "right";
       highs.forEach((p, i) => {{
         if (tr && Math.abs(p.price - tr.vrz_high) < 0.01) return;
-        const y = yOf(p.price);
-        if (y >= padT && y <= H - padB) {{
-          ctx.strokeStyle = "rgba(239,83,80,0.45)"; ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(W - padR, y); ctx.stroke();
+        const y = yOf(p.price), x0 = pivotStartX(p.ts);
+        if (y >= padT && y <= H - padB && x0 < W - padR) {{
+          ctx.strokeStyle = "rgba(239,83,80,0.45)"; ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(W - padR, y); ctx.stroke();
           ctx.fillStyle = "rgba(239,83,80,0.75)"; ctx.fillText(`H${{i+1}} ${{p.price.toFixed(2)}}`, W - padR - 4, y - 3);
         }}
       }});
       lows.forEach((p, i) => {{
         if (tr && Math.abs(p.price - tr.vrz_low) < 0.01) return;
-        const y = yOf(p.price);
-        if (y >= padT && y <= H - padB) {{
-          ctx.strokeStyle = "rgba(38,166,154,0.45)"; ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(W - padR, y); ctx.stroke();
+        const y = yOf(p.price), x0 = pivotStartX(p.ts);
+        if (y >= padT && y <= H - padB && x0 < W - padR) {{
+          ctx.strokeStyle = "rgba(38,166,154,0.45)"; ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(W - padR, y); ctx.stroke();
           ctx.fillStyle = "rgba(38,166,154,0.75)"; ctx.fillText(`L${{i+1}} ${{p.price.toFixed(2)}}`, W - padR - 4, y + 10);
         }}
       }});
@@ -505,14 +518,23 @@ function draw() {{
     }}
     if (tr) {{
       const yHi = yOf(tr.vrz_high), yLo = yOf(tr.vrz_low);
-      ctx.fillStyle = "rgba(41,98,255,0.08)"; ctx.fillRect(padL, yHi, pW, yLo - yHi);
+      const xHi0 = pivotStartX(findTradePivotTs("high", tr.vrz_high, tr.bo_ts));
+      const xLo0 = pivotStartX(findTradePivotTs("low", tr.vrz_low, tr.bo_ts));
+      const xBand0 = Math.max(xHi0, xLo0);
+      if (xBand0 < W - padR) {{
+        ctx.fillStyle = "rgba(41,98,255,0.08)"; ctx.fillRect(xBand0, yHi, (W - padR) - xBand0, yLo - yHi);
+      }}
       ctx.setLineDash([5, 4]); ctx.lineWidth = 1.3;
-      ctx.strokeStyle = "#ef5350"; ctx.beginPath(); ctx.moveTo(padL, yHi); ctx.lineTo(W - padR, yHi); ctx.stroke();
-      ctx.strokeStyle = "#26a69a"; ctx.beginPath(); ctx.moveTo(padL, yLo); ctx.lineTo(W - padR, yLo); ctx.stroke();
+      if (xHi0 < W - padR) {{
+        ctx.strokeStyle = "#ef5350"; ctx.beginPath(); ctx.moveTo(xHi0, yHi); ctx.lineTo(W - padR, yHi); ctx.stroke();
+      }}
+      if (xLo0 < W - padR) {{
+        ctx.strokeStyle = "#26a69a"; ctx.beginPath(); ctx.moveTo(xLo0, yLo); ctx.lineTo(W - padR, yLo); ctx.stroke();
+      }}
       ctx.setLineDash([]);
       ctx.font = "10px sans-serif"; ctx.textAlign = "left";
-      ctx.fillStyle = "#ef5350"; ctx.fillText(`VRZ H ${{tr.vrz_high.toFixed(2)}}`, padL + 4, yHi - 3);
-      ctx.fillStyle = "#26a69a"; ctx.fillText(`VRZ L ${{tr.vrz_low.toFixed(2)}}`, padL + 4, yLo + 11);
+      ctx.fillStyle = "#ef5350"; ctx.fillText(`VRZ H ${{tr.vrz_high.toFixed(2)}}`, Math.min(W - padR - 90, xHi0 + 4), yHi - 3);
+      ctx.fillStyle = "#26a69a"; ctx.fillText(`VRZ L ${{tr.vrz_low.toFixed(2)}}`, Math.min(W - padR - 90, xLo0 + 4), yLo + 11);
     }}
   }}
 
