@@ -702,3 +702,13 @@ Reused `run_bof_10y` and core engines across `752` symbols (`2016–2026`, `erro
 ### Ledger Build & Next-Task Documentation (`zz_2atr_05pct`)
 - Built Q1 2026 HTML ledger (`output/BOF_Pure/bof_pure_zz2_p05_exc75_2026_Jan_Mar.html`, `108` trades, `PF 1.665`) and `99` offline symbol charts (`output/BOF_Pure/charts_zz2_p05_exc75/`).
 - Documented **March 2026 Unfiltered Filter-Audit Ledger** (`Filter Reason` diagnostic + 2 open confirmations) in `docs/BOF_PURE_STRATEGY_SPEC.md` Section 11 as the next immediate action item.
+
+
+### Abnormal Opening Gap Cap (`--max-opening-gap-pct 0.01`, `ELLEN`) — New Best `PF 1.740` (`BOF_Pure`)
+
+- Added configurable `max_opening_gap_pct: float | None = None` (`--max-opening-gap-pct`) to `bof_pure/models.py`, `bof_pure/engine.py`, `run_bof_pure.py`, and unit test `test_max_opening_gap_pct_blocks_abnormal_open_day` in `tests/test_bof_pure_causal.py` (**21/21 passing** in `0.033s`).
+- **Q1 2026 Full-Universe (`zz_2atr_05pct + exc75 + max_opening_gap_pct=0.01`, `752` symbols, ₹1,000 fixed risk/trade):**
+  - `zz_2atr_05pct` (without gap cap): `N=108` (`27:81`, EOD=19), WR=`25.00%`, AvgR=`+0.4863R`, Gross=`+₹52,498`, PF=`1.665`
+  - **`zz_2atr_05pct + open_gap<=1.0%`**: **`N=87` (`23:64`, EOD=14)**, **WR=`26.44%`**, **AvgR=`+0.5331R`**, **Gross=`+₹46,357`**, **PF=`1.740`** *(skips `ELLEN` `2026-01-07` and `17` losses vs `4` wins)*
+- Built HTML ledger `output/BOF_Pure/bof_pure_zz2_p05_exc75_gap1_2026_Jan_Mar.html` (`110,364` bytes) and `83` offline symbol charts in `output/BOF_Pure/charts_zz2_p05_exc75_gap1/`.
+- Updated `docs/BOF_PURE_STRATEGY_SPEC.md` Section 10. Default remains `None` pending user approval (Rule 9).

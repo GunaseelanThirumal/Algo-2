@@ -281,6 +281,7 @@ python build_bof_pure_charts.py --csv output/BOF_Pure/<exp>.csv --out-dir output
 | `max_prior_bars_outside_today` | `--max-prior-bars-outside-today` | `None` | Acceptance filter: skip if `> K` earlier bars today closed outside line |
 | `max_prior_excursion_target_ratio` | `--max-prior-excursion-target-ratio` | `None` | Skip if deepest prior excursion outside line today `>= ratio * \|TGT − Entry\|` |
 | `max_opening_gap_outside_vrz_pct` | `--max-opening-gap-outside-vrz-pct` | `None` | Skip if `09:15` open gapped `> X` fraction outside VRZ line |
+| `max_opening_gap_pct` | `--max-opening-gap-pct` | `None` | Skip whole day if `\|today_open − prev_day_close\| / prev_day_close > X` |
 | `execution_mode` | `--execution-mode` | `"candle"` | `"candle"` \| `"vrz_offset"` (limit entry inside VRZ line) |
 | `entry_offset_pct` | `--entry-offset-pct` | `0.001` | `vrz_offset`: entry `0.1%` inside broken VRZ line |
 | `sl_offset_pct` | `--sl-offset-pct` | `0.001` | `vrz_offset`: SL `0.1%` outside broken VRZ line |
@@ -318,7 +319,8 @@ python build_bof_pure_charts.py --csv output/BOF_Pure/<exp>.csv --out-dir output
 | `w=2 + miss50` (`max_pre_entry_target_progress=0.50`) | 119 | 27:92 (23) | 22.69% | +0.2951R | +₹35,118 | 1.391 | Strong keep |
 | `w=3 + miss50` (`max_pre_entry_target_progress=0.50`) | 139 | 30:109 (25) | 21.58% | +0.2854R | +₹39,667 | 1.371 | Highest gross profit |
 | `w=2 + miss50 + exc75` (`max_prior_excursion_target_ratio=0.75`) | 96 | 22:74 (20) | 22.92% | +0.3722R | +₹35,725 | 1.497 | Strong keep (`30m` pivot) |
-| **`w=2 + miss50 + exc75 + zz_2atr_05pct` (`swing_5m_zigzag`, `2×ATR`, `0.5%`)** | **108** | **27:81 (19)** | **25.00%** | **+0.4863R** | **+₹52,498** | **1.665** | **NEW BEST ALL-AROUND (`HAPPYFORGE`→`1178.40`)** |
+| `w=2 + miss50 + exc75 + zz_2atr_05pct` (`swing_5m_zigzag`, `2×ATR`, `0.5%`) | 108 | 27:81 (19) | 25.00% | +0.4863R | +₹52,498 | 1.665 | Strong keep (`HAPPYFORGE`→`1178.40`) |
+| **`w=2 + miss50 + exc75 + zz_2atr_05pct + open_gap<=1%`** | **87** | **23:64 (14)** | **26.44%** | **+0.5331R** | **+₹46,357** | **1.740** | **NEW BEST WR, AvgR & PF (`ELLEN` skipped)** |
 | `w=2 + miss50 + exc75 + fr_d4_075atr` (`swing_5m_atr_fractal`, `d=4`, `0.75×ATR`) | 115 | 29:86 (23) | 25.22% | +0.4337R | +₹49,855 | 1.594 | Strong runner-up |
 | `w=2 + miss50 + exc75 + zz_3atr_05pct` (`swing_5m_zigzag`, `3×ATR`, `0.5%`) | 117 | 27:90 (24) | 23.08% | +0.3703R | +₹43,310 | 1.493 | Matches `30m` PF with more trades |
 | `w=2 + miss50 + exc75 + fr_d4_100atr` (`swing_5m_atr_fractal`, `d=4`, `1.0×ATR`) | 119 | 28:91 (24) | 23.53% | +0.3403R | +₹40,475 | 1.455 | Good but weaker than `0.75×ATR` |

@@ -515,6 +515,21 @@ class TestBOFPureCausal(unittest.TestCase):
         self.assertIn(110.0, [p.price for p in fr.high_pivots])
         self.assertEqual(fr.find_target("LONG", 103.5, 0.005), 110.0)
 
+    def test_max_opening_gap_pct_blocks_abnormal_open_day(self) -> None:
+        seed, t = _seed_vrz_pair_candles()
+        # Next day opens at 105 vs prev close 102 (~2.94% gap > 1.0%)
+        next_day = t + timedelta(days=1)
+        seq = [
+            Candle(next_day, 105.0, 105.5, 101.0, 102.0),
+            Candle(next_day + timedelta(minutes=5), 102.0, 108.0, 101.5, 107.0),
+            Candle(next_day + timedelta(minutes=10), 107.0, 113.0, 109.0, 112.0),
+            Candle(next_day + timedelta(minutes=15), 112.0, 113.0, 106.0, 107.0),
+            Candle(next_day + timedelta(minutes=20), 107.0, 108.0, 102.0, 103.0),
+        ]
+        # Without cap -> trade happens; with 1% cap -> blocked
+        self.assertEqual(len(BOFPureEngine("TEST").run(seed + seq)), 1)
+        self.assertEqual(BOFPureEngine("TEST", BOFPureConfig(max_opening_gap_pct=0.01)).run(seed + seq), [])
+
 
 if __name__ == "__main__":
     unittest.main()

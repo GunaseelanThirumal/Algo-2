@@ -82,6 +82,8 @@ class BOFPureEngine:
         self._day_closes: list[float] = []
         self._today_bars: list[Candle] = []
         self._today_open: float | None = None
+        self._prev_day_close: float | None = None
+        self._today_gap_pct: float = 0.0
         self._pending_breakouts: list[_PendingBreakout] = []
         self._pending_third_confirms: list[_PendingThirdBarConfirm] = []
         self._pending_entry_signal: BOFPureSignal | None = None
@@ -147,12 +149,18 @@ class BOFPureEngine:
             self._pending_limit_signals.clear()
             self._broken_no_bof_today.clear()
             self._today_bars.clear()
+            self._prev_day_close = self._prev_candle.close
             self._today_open = None
+            self._today_gap_pct = 0.0
             if not cfg.cross_day_inside_lookback:
                 self._day_closes.clear()
 
         if self._today_open is None:
             self._today_open = candle.open
+            if self._prev_day_close is not None and self._prev_day_close > 0:
+                self._today_gap_pct = abs(self._today_open - self._prev_day_close) / self._prev_day_close
+            else:
+                self._today_gap_pct = 0.0
 
         # 2. Fill pending next-bar-open entry signal at this bar's open
         if self._pending_entry_signal is not None:
@@ -292,6 +300,8 @@ class BOFPureEngine:
         cfg = self.config
         prev = self._prev_candle
         if prev is None or prev.timestamp.date() != candle.timestamp.date():
+            return
+        if cfg.max_opening_gap_pct is not None and self._today_gap_pct > cfg.max_opening_gap_pct:
             return
 
         # Optional breakout candle range filter (Sec. 15.6)
