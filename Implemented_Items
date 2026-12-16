@@ -664,3 +664,20 @@ Reused `run_bof_10y` and core engines across `752` symbols (`2016–2026`, `erro
   - `2026 YTD`: 16 trades, `-₹3,391` | `-₹6,958` | `0.720`
 - **Key Insight:** Gross edge is genuinely positive across 10 years (`+₹71,006`, `PF 1.046`, strong 2023–2025 run of `PF 1.24–1.31`), **but** the `0.2%` stop-loss creates ~`₹5L` notional per `₹1,000` risk, making Zerodha MIS friction **`~0.22R/trade`** (`₹425k` total).
 - **Q1 2026 Artifacts:** `output/BOF_Pure/bof_pure_w2_miss50_2026_Jan_Mar.html` (`119` trades, `133,599` bytes, `node --check rc = 0`) and `105` smooth charts in `output/BOF_Pure/charts_w2_miss50/` (`119 / 119` links resolved, `0` missing).
+
+
+### `PAGEIND` Gap, Chop & Acceptance Filters (`BOF_Pure`) — New Best `PF 1.497`
+
+- Added 4 configurable causal filters (defaults `None`) to `bof_pure/models.py`, `bof_pure/engine.py`, `run_bof_pure.py`, and unit test in `tests/test_bof_pure_causal.py` (**19/19 passing**):
+  - `max_line_crosses_today`, `max_prior_bars_outside_today`, `max_prior_excursion_target_ratio`, `max_opening_gap_outside_vrz_pct`.
+- **Q1 2026 Full-Universe Side-by-Side (on top of `w=2 + miss50`, `730` active symbols, ₹1,000 risk/trade):**
+  - Champion (`none`): `N=119`, `27:92 (23)`, WR=`22.69%`, AvgR=`+0.2951R`, Gross=`+₹35,118`, PF=`1.391`
+  - **`excursion < 75% tgt` (`0.75`)**: **`N=96`**, **`22:74 (20)`**, **WR=`22.92%`**, **AvgR=`+0.3722R`**, **Gross=`+₹35,725`**, **PF=`1.497`** *(clears `~0.22R` Zerodha friction hurdle!)*
+  - `excursion < 50% tgt` (`0.50`): `N=86`, WR=`20.93%`, AvgR=`+0.1935R`, Gross=`+₹16,643`, PF=`1.252`
+  - `open_gap <= 0.25%`: `N=101`, WR=`21.78%`, AvgR=`+0.1837R`, Gross=`+₹18,550`, PF=`1.241`
+  - `open_gap <= 0.00%`: `N=96`, WR=`20.83%`, AvgR=`+0.1303R`, Gross=`+₹12,514`, PF=`1.169`
+  - `prior_outside <= 2`: `N=59`, WR=`18.64%`, AvgR=`+0.0967R`, Gross=`+₹5,706`, PF=`1.121`
+  - `crosses < 3`: `N=72`, WR=`18.06%`, AvgR=`-0.1050R`, Gross=`-₹7,519`, PF=`0.869`
+  - `crosses < 2`: `N=49`, WR=`14.29%`, AvgR=`-0.3492R`, Gross=`-₹17,042`, PF=`0.587`
+  - `prior_outside <= 1`: `N=51`, WR=`13.73%`, AvgR=`-0.3525R`, Gross=`-₹17,913`, PF=`0.586`
+- Also updated `docs/BOF_PURE_STRATEGY_SPEC.md` Section 10 with all added parameters and the full experiment log.

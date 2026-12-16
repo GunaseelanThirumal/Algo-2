@@ -431,6 +431,30 @@ class TestBOFPureCausal(unittest.TestCase):
         cfg_cancel = BOFPureConfig(execution_mode="vrz_offset", entry_offset_pct=0.001, sl_offset_pct=0.001, target_pct=0.01, max_entry_wait_bars=3, max_pre_entry_target_progress=0.50)
         self.assertEqual(BOFPureEngine("TEST", cfg_cancel).run(seed + seq), [])
 
+    def test_pageind_gap_chop_acceptance_filters(self) -> None:
+        seed, _ = _seed_vrz_pair_candles()  # VRZ [90, 110]
+        # Next trading day opens GAP DOWN below 90 (O=88), chops across 90 twice, then BO -> FAIL
+        d2 = datetime(2026, 1, 3, 9, 15, tzinfo=IST)
+        seq = [
+            Candle(d2, 88, 89, 80, 86),                              # 09:15 gap down (-2.22% outside), low=80 (excursion=10)
+            Candle(d2 + timedelta(minutes=5), 86, 92, 85, 91),       # 09:20 cross #1 above 90
+            Candle(d2 + timedelta(minutes=10), 91, 91, 87, 88),      # 09:25 cross #2 below 90
+            Candle(d2 + timedelta(minutes=15), 88, 92, 88, 91),      # 09:30 cross #3 above 90
+            Candle(d2 + timedelta(minutes=20), 91, 91, 87, 88),      # 09:35 BO below 90
+            Candle(d2 + timedelta(minutes=25), 88, 93, 87, 92),      # 09:40 FAIL above 90
+            Candle(d2 + timedelta(minutes=30), 92, 93, 91, 92),
+        ]
+        # Unfiltered allows it
+        self.assertEqual(len(BOFPureEngine("TEST", BOFPureConfig()).run(seed + seq)), 1)
+        # Opening gap outside VRZ (2.22% > 0.25%) blocks it
+        self.assertEqual(BOFPureEngine("TEST", BOFPureConfig(max_opening_gap_outside_vrz_pct=0.0025)).run(seed + seq), [])
+        # Line-cross count (3 crosses >= 2) blocks it
+        self.assertEqual(BOFPureEngine("TEST", BOFPureConfig(max_line_crosses_today=2)).run(seed + seq), [])
+        # Prior bars closed outside (2 bars > 1) blocks it
+        self.assertEqual(BOFPureEngine("TEST", BOFPureConfig(max_prior_bars_outside_today=1)).run(seed + seq), [])
+        # Prior excursion (10) >= 0.5 * target_dist (18) blocks it
+        self.assertEqual(BOFPureEngine("TEST", BOFPureConfig(max_prior_excursion_target_ratio=0.50)).run(seed + seq), [])
+
     def test_prefix_invariance_zero_lookahead(self) -> None:
         seed, t = _seed_vrz_pair_candles()
         prefix = seed + [

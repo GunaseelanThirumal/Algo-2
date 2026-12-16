@@ -258,3 +258,68 @@ python build_bof_pure_charts.py --csv output/BOF_Pure/<exp>.csv --out-dir output
   - `build_bof_pure_ledger_html.py` — Interactive dark-theme HTML ledger builder
   - `build_bof_pure_charts.py` — Offline TradingView-style Canvas chart builder with replay, audit, yellow lines, and manual review
   - `tests/test_bof_pure_causal.py` — Unit & zero-lookahead tests
+
+
+---
+
+## 10. Added Configurable Parameters & Experiment Log (Running Record)
+
+### Additional Configurable Parameters Added Since Baseline (`bof_pure/models.py` & `run_bof_pure.py`)
+
+| Config Field | CLI Flag | Default | Effect |
+| :--- | :--- | :--- | :--- |
+| `vrz_pool_size` | `--vrz-pool-size` | `3` | Active recent confirmed Highs/Lows in `multi_pivot` mode |
+| `uncrossed_vrz_mode` | `--uncrossed-vrz-mode` | `"none"` | `"none"` \| `"close"` \| `"wick"` — permanently drop crossed pivots |
+| `min_bars_inside_before_bo` | `--min-bars-inside-before-bo` | `1` | Min consecutive prior closes inside/at boundary before BO |
+| `cross_day_inside_lookback` | `--no-cross-day-inside-lookback` *(False)* | `True` | Allow `min_bars_inside_before_bo` to look back into prior day |
+| `require_bo_close_beyond_prev_extreme` | `--require-bo-close-beyond-prev-extreme` | `False` | LONG: `C_t <= L_{t-1}`; SHORT: `C_t >= H_{t-1}` |
+| `require_fail_no_beyond_bo_extreme` | `--require-fail-no-beyond-bo-extreme` | `False` | SHORT: `H_{t+1} <= H_t`; LONG: `L_{t+1} >= L_t` |
+| `require_third_candle_no_vrz_touch` | `--require-third-candle-no-vrz-touch` | `False` | SHORT: `H_{t+2} < VRZ_high`; LONG: `L_{t+2} > VRZ_low` |
+| `max_failure_range_pct` | `--max-failure-range-pct` | `None` | Max `(H_{t+1} - L_{t+1}) / C_{t+1}` |
+| `block_rebreak_after_failed_bof_same_day` | `--block-rebreak-after-failed-bof-same-day` | `False` | Skip same VRZ+side if earlier BO today had no reversal |
+| `max_line_crosses_today` | `--max-line-crosses-today` | `None` | Chop filter: skip if today's closes crossed VRZ line `>= K` times |
+| `max_prior_bars_outside_today` | `--max-prior-bars-outside-today` | `None` | Acceptance filter: skip if `> K` earlier bars today closed outside line |
+| `max_prior_excursion_target_ratio` | `--max-prior-excursion-target-ratio` | `None` | Skip if deepest prior excursion outside line today `>= ratio * \|TGT − Entry\|` |
+| `max_opening_gap_outside_vrz_pct` | `--max-opening-gap-outside-vrz-pct` | `None` | Skip if `09:15` open gapped `> X` fraction outside VRZ line |
+| `execution_mode` | `--execution-mode` | `"candle"` | `"candle"` \| `"vrz_offset"` (limit entry inside VRZ line) |
+| `entry_offset_pct` | `--entry-offset-pct` | `0.001` | `vrz_offset`: entry `0.1%` inside broken VRZ line |
+| `sl_offset_pct` | `--sl-offset-pct` | `0.001` | `vrz_offset`: SL `0.1%` outside broken VRZ line |
+| `target_mode` | `--target-mode` | `"fixed_r"` | `"fixed_r"` \| `"fixed_pct"` \| `"prev_pivot"` (active-pool pivot) |
+| `target_pct` | `--target-pct` | `None` | Fixed `%` target from Entry (e.g. `0.01` = `1.0%`) |
+| `min_target_pct` | `--min-target-pct` | `0.005` | `prev_pivot`: min `%` distance from Entry (`0.5%`) |
+| `min_vrz_width_pct` | `--min-vrz-width-pct` | `None` | Min `(VRZ_high - VRZ_low) / broken_line` (e.g. `0.015` = `1.5%`) |
+| `max_entry_wait_bars` | `--max-entry-wait-bars` | `None` | Max 5m bars to wait for `vrz_offset` limit fill |
+| `max_pre_entry_target_progress` | `--max-pre-entry-target-progress` | `None` | Cancel pending limit order if price hits `X` fraction of target before fill |
+
+### Complete Progression & Experiment Results (Q1 2026, `730` Active Symbols, ₹1,000 Fixed Risk/Trade)
+
+| Experiment | Trades | W : L (EOD) | WR | Avg R | Gross PnL (₹) | PF | Status |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | :--- |
+| Baseline (`candle`, `3R`, no filters) | 4,118 | 1,197:2,921 (787) | 29.07% | -0.0649R | -₹266,417 | 0.903 | Baseline |
+| `3rd_candle_confirm=True` | 1,827 | 619:1,208 (584) | 33.88% | -0.0700R | -₹128,459 | 0.882 | Standalone weak; strong in combo |
+| `max_failure_range_pct=0.50%` | 2,862 | 764:2,098 (355) | 26.69% | -0.0818R | -₹233,465 | 0.884 | Rejected (keep `None`) |
+| `clean_combo` (`no_beyond + 3rd + no_vrz_touch`, `3R`) | 1,217 | 425:792 (387) | 34.92% | -0.0286R | -₹34,935 | 0.951 | Keep |
+| `clean_combo + vrz_offset (0.1%/0.1%/1.0%, minW≥1.5%)` | 491 | 98:393 (43) | 19.96% | -0.0604R | -₹29,476 | 0.924 | Superseded by timeout |
+| `clean_combo + vrz_offset + w=10` | 379 | 82:297 (32) | 21.64% | +0.0433R | +₹16,551 | 1.056 | Keep (superseded by `w=2`) |
+| `multi_pivot(3) + prev_pivot(≥0.5%) + w=10` *(before bug fix)* | 206 | 44:162 (28) | 21.36% | +0.0395R | +₹8,186 | 1.052 | Bug fixed (`HAPPYFORGE`) |
+| `multi_pivot(3) + prev_pivot(≥0.5%) + w=10` *(active-pool fix)* | 206 | 41:165 (34) | 19.90% | +0.0909R | +₹18,779 | 1.116 | Bug fix kept |
+| `require_bo_close_beyond_prev_extreme=True` (`CASTROLIND`) | 116 | 21:95 (18) | 18.10% | -0.0963R | -₹11,058 | 0.881 | Rejected (keep `False`) |
+| `block_rebreak_after_failed_bof_same_day=True` | 94 | 15:79 (12) | 15.96% | -0.2271R | -₹21,256 | 0.728 | Rejected (keep `False`) |
+| `min_bars_inside_before_bo=3` (same-day / cross-day) | 112 / 119 | 26:86 / 26:93 | 23.21% / 21.85% | +0.0753 / +0.0120R | +₹8,472 / +₹1,478 | 1.102 / 1.016 | Optional (`N≥5` negative) |
+| `uncrossed_vrz_mode=close / wick` (`VTL`) | 587 / 214 | 110:477 / 34:180 | 18.74% / 15.89% | -0.1288 / -0.1997R | -₹75,375 / -₹42,602 | 0.840 / 0.760 | Rejected (keep `"none"`) |
+| `w=3` (3 bars after 3rd-candle confirm) | 153 | 32:121 (26) | 20.92% | +0.2047R | +₹31,313 | 1.263 | Keep candidate |
+| `w=2` (exact 3 candles after failure candle) | 126 | 28:98 (23) | 22.22% | +0.2549R | +₹32,114 | 1.335 | Keep candidate |
+| `w=2 + miss50` (`max_pre_entry_target_progress=0.50`) | 119 | 27:92 (23) | 22.69% | +0.2951R | +₹35,118 | 1.391 | Strong keep |
+| `w=3 + miss50` (`max_pre_entry_target_progress=0.50`) | 139 | 30:109 (25) | 21.58% | +0.2854R | +₹39,667 | 1.371 | Highest gross profit |
+| **`w=2 + miss50 + exc75` (`max_prior_excursion_target_ratio=0.75`)** | **96** | **22:74 (20)** | **22.92%** | **+0.3722R** | **+₹35,725** | **1.497** | **NEW BEST PF & AvgR** |
+| `w=2 + miss50 + exc50` (`max_prior_excursion_target_ratio=0.50`) | 86 | 18:68 (17) | 20.93% | +0.1935R | +₹16,643 | 1.252 | Too strict vs `0.75` |
+| `w=2 + miss50 + open_gap <= 0.25%` | 101 | 22:79 (20) | 21.78% | +0.1837R | +₹18,550 | 1.241 | Weaker than champion |
+| `w=2 + miss50 + open_gap <= 0.00%` | 96 | 20:76 (19) | 20.83% | +0.1303R | +₹12,514 | 1.169 | Weaker than champion |
+| `w=2 + miss50 + prior_outside <= 2` | 59 | 11:48 (9) | 18.64% | +0.0967R | +₹5,706 | 1.121 | Too strict |
+| `w=2 + miss50 + prior_outside <= 1` | 51 | 7:44 (6) | 13.73% | -0.3525R | -₹17,913 | 0.586 | Rejected |
+| `w=2 + miss50 + crosses < 3` | 72 | 13:59 (12) | 18.06% | -0.1050R | -₹7,519 | 0.869 | Rejected |
+| `w=2 + miss50 + crosses < 2` | 49 | 7:42 (6) | 14.29% | -0.3492R | -₹17,042 | 0.587 | Rejected |
+
+### 10-Year Out-of-Sample Benchmark (`2016–2026`, `w=2 + miss50`)
+- `1,905` trades (`327 W : 1,578 L`, `241 EOD`), WR=`17.17%`, AvgR=`+0.0374R`, **PF=`1.046`**, **Gross=`+₹71,006`**, Zerodha MIS Friction=`₹425,231` (`~0.22R/trade`), Post-Tax=`-₹354,225`.
+- Strongest recent stretch: **2023–2025** (`+₹58k`, `+₹76k`, `+₹37k` gross; **`PF 1.24–1.31`**).

@@ -59,6 +59,10 @@ class BOFPureConfig:
     # --- Overtrading & Regime rules (Sec. 14.6, Sec. 17.1) ---
     max_bof_per_vrz_side: int = 1  # 1 upside (Short) + 1 downside (Long) per VRZ
     block_rebreak_after_failed_bof_same_day: bool = False  # Skip same VRZ+side if earlier BO today had no reversal
+    max_line_crosses_today: int | None = None  # Chop filter: skip if today's closes crossed VRZ line >= K times before BO
+    max_prior_bars_outside_today: int | None = None  # Acceptance filter: skip if > K earlier bars today closed outside VRZ line
+    max_prior_excursion_target_ratio: float | None = None  # Skip if prior excursion outside VRZ today >= R * |Target - Entry|
+    max_opening_gap_outside_vrz_pct: float | None = None  # Skip if day open gapped > X fraction outside VRZ line
     regime_filter: RegimeFilter = "none"  # Default "none" (pure indicator-free)
 
     # --- Execution, Risk & Reward rules (Sec. 12.5-12.6, 13.4-13.6, 14.1-14.3) ---

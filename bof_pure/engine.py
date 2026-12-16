@@ -74,6 +74,8 @@ class BOFPureEngine:
         # State tracking
         self._prev_candle: Candle | None = None
         self._day_closes: list[float] = []
+        self._today_bars: list[Candle] = []
+        self._today_open: float | None = None
         self._pending_breakouts: list[_PendingBreakout] = []
         self._pending_third_confirms: list[_PendingThirdBarConfirm] = []
         self._pending_entry_signal: BOFPureSignal | None = None
@@ -138,8 +140,13 @@ class BOFPureEngine:
             self._pending_entry_signal = None
             self._pending_limit_signals.clear()
             self._broken_no_bof_today.clear()
+            self._today_bars.clear()
+            self._today_open = None
             if not cfg.cross_day_inside_lookback:
                 self._day_closes.clear()
+
+        if self._today_open is None:
+            self._today_open = candle.open
 
         # 2. Fill pending next-bar-open entry signal at this bar's open
         if self._pending_entry_signal is not None:
@@ -268,6 +275,7 @@ class BOFPureEngine:
         # 5. Update 30m VRZ detector with the closed 5m candle (causal: affects future bars only)
         self.vrz.update(candle)
         self._day_closes.append(candle.close)
+        self._today_bars.append(candle)
         if len(self._day_closes) > 200:
             del self._day_closes[:-100]
         self._prev_candle = candle
@@ -309,7 +317,11 @@ class BOFPureEngine:
                 and fresh_up
                 and ((not cfg.require_bo_close_beyond_prev_extreme) or candle.close >= prev.high)
             )
-            if upside_bo and self._can_take_zone_side(zone.zone_id, "SHORT"):
+            if (
+                upside_bo
+                and self._can_take_zone_side(zone.zone_id, "SHORT")
+                and self._passes_same_day_structure_filters(zone, "SHORT")
+            ):
                 bem = candle.close - zone.high
                 bem_pct = bem / zone.high if zone.high > 0 else 0.0
                 bem_vrz = bem / zone.width if zone.width > 0 else 0.0
@@ -336,7 +348,11 @@ class BOFPureEngine:
                 and fresh_dn
                 and ((not cfg.require_bo_close_beyond_prev_extreme) or candle.close <= prev.low)
             )
-            if downside_bo and self._can_take_zone_side(zone.zone_id, "LONG"):
+            if (
+                downside_bo
+                and self._can_take_zone_side(zone.zone_id, "LONG")
+                and self._passes_same_day_structure_filters(zone, "LONG")
+            ):
                 bem = zone.low - candle.close
                 bem_pct = bem / zone.low if zone.low > 0 else 0.0
                 bem_vrz = bem / zone.width if zone.width > 0 else 0.0
@@ -354,6 +370,40 @@ class BOFPureEngine:
                             bo_wick_ratio=bo_wick_ratio,
                         )
                     )
+
+    def _passes_same_day_structure_filters(self, zone: VRZZone, direction: Direction) -> bool:
+        """Apply causal chop/acceptance/gap filters using ONLY bars strictly before breakout."""
+        cfg = self.config
+        line = zone.high if direction == "SHORT" else zone.low
+
+        if cfg.max_opening_gap_outside_vrz_pct is not None and self._today_open is not None and line > 0:
+            gap_frac = (
+                (self._today_open - line) / line
+                if direction == "SHORT"
+                else (line - self._today_open) / line
+            )
+            if gap_frac > cfg.max_opening_gap_outside_vrz_pct:
+                return False
+
+        if cfg.max_prior_bars_outside_today is not None:
+            out_cnt = sum(
+                1 for b in self._today_bars
+                if (b.close > line if direction == "SHORT" else b.close < line)
+            )
+            if out_cnt > cfg.max_prior_bars_outside_today:
+                return False
+
+        if cfg.max_line_crosses_today is not None and len(self._today_bars) >= 2:
+            crosses = 0
+            for i in range(1, len(self._today_bars)):
+                prev_above = self._today_bars[i - 1].close > line
+                cur_above = self._today_bars[i].close > line
+                if prev_above != cur_above:
+                    crosses += 1
+            if crosses >= cfg.max_line_crosses_today:
+                return False
+
+        return True
 
     def _can_take_zone_side(self, zone_id: str, direction: Direction) -> bool:
         key = (zone_id, direction)
@@ -468,6 +518,19 @@ class BOFPureEngine:
         planned_target = self._compute_target(pb.direction, planned_entry, risk)
         if planned_target is None:
             return None
+
+        # Optional prior-excursion vs target-distance filter (checked strictly before BO bar)
+        if cfg.max_prior_excursion_target_ratio is not None and len(self._today_bars) >= 2:
+            prior_bars = [b for b in self._today_bars if b.timestamp < bo.timestamp]
+            if prior_bars:
+                target_dist = abs(planned_target - planned_entry)
+                if target_dist > 0:
+                    if pb.direction == "SHORT":
+                        excursion = max(0.0, max(b.high for b in prior_bars) - zone.high)
+                    else:
+                        excursion = max(0.0, zone.low - min(b.low for b in prior_bars))
+                    if excursion >= cfg.max_prior_excursion_target_ratio * target_dist:
+                        return None
 
         return BOFPureSignal(
             symbol=self.symbol,

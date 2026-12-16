@@ -86,6 +86,10 @@ def _parse_args() -> argparse.Namespace:
     # Overtrading & Regime rules
     p.add_argument("--max-bof-per-vrz-side", type=int, default=1)
     p.add_argument("--block-rebreak-after-failed-bof-same-day", action="store_true")
+    p.add_argument("--max-line-crosses-today", type=int, default=None)
+    p.add_argument("--max-prior-bars-outside-today", type=int, default=None)
+    p.add_argument("--max-prior-excursion-target-ratio", type=float, default=None)
+    p.add_argument("--max-opening-gap-outside-vrz-pct", type=float, default=None)
     p.add_argument("--regime-filter", choices=["none", "swing_structure"], default="none")
 
     # Execution, Risk, Reward & Session rules
@@ -142,6 +146,10 @@ def _build_config(args: argparse.Namespace) -> BOFPureConfig:
         max_failure_range_pct=args.max_failure_range_pct,
         max_bof_per_vrz_side=args.max_bof_per_vrz_side,
         block_rebreak_after_failed_bof_same_day=args.block_rebreak_after_failed_bof_same_day,
+        max_line_crosses_today=args.max_line_crosses_today,
+        max_prior_bars_outside_today=args.max_prior_bars_outside_today,
+        max_prior_excursion_target_ratio=args.max_prior_excursion_target_ratio,
+        max_opening_gap_outside_vrz_pct=args.max_opening_gap_outside_vrz_pct,
         regime_filter=args.regime_filter,
         execution_mode=args.execution_mode,
         entry_offset_pct=args.entry_offset_pct,
