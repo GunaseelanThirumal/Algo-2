@@ -681,3 +681,19 @@ Reused `run_bof_10y` and core engines across `752` symbols (`2016–2026`, `erro
   - `crosses < 2`: `N=49`, WR=`14.29%`, AvgR=`-0.3492R`, Gross=`-₹17,042`, PF=`0.587`
   - `prior_outside <= 1`: `N=51`, WR=`13.73%`, AvgR=`-0.3525R`, Gross=`-₹17,913`, PF=`0.586`
 - Also updated `docs/BOF_PURE_STRATEGY_SPEC.md` Section 10 with all added parameters and the full experiment log.
+
+
+### Visual 5m Swing Targets (`swing_5m_zigzag` & `swing_5m_atr_fractal`) — New Best `PF 1.665` (`BOF_Pure`)
+
+- Added [bof_pure/swings.py](bof_pure/swings.py) (`Causal5mSwingDetector`) with zero-lookahead 5m ATR-filtered ZigZag and ATR-prominent Fractal target detectors, configurable via `BOFPureConfig` and `run_bof_pure.py`:
+  - `--target-mode {swing_5m_zigzag,swing_5m_atr_fractal}`
+  - `--swing-atr-period` (`14`), `--swing-zigzag-atr-mult` (`2.0`), `--swing-zigzag-min-pct` (`0.0`), `--swing-fractal-depth` (`4`), `--swing-fractal-atr-mult` (`1.0`), `--swing-pool-size` (`6`).
+- Added `test_swing_5m_zigzag_and_fractal_zero_lookahead` to `tests/test_bof_pure_causal.py` (**20/20 passing** in `0.036s`).
+- **Q1 2026 Full-Universe Side-by-Side (on top of `w=2 + miss50 + exc75`, `752` symbols, ₹1,000 risk/trade):**
+  - Champion `30m prev_pivot` (`exc75`): `N=96` (`22:74`, EOD=20), WR=`22.92%`, AvgR=`+0.3722R`, Gross=`+₹35,725`, PF=`1.497`, `HAPPYFORGE` target=`1193.00`
+  - **`zz_2atr_05pct` (`swing_5m_zigzag`, `2.0×ATR`, min `0.5%`)**: **`N=108` (`27:81`, EOD=19)**, **WR=`25.00%`**, **AvgR=`+0.4863R`**, **Gross=`+₹52,498`**, **PF=`1.665`**, **`HAPPYFORGE` target=`1178.40`** *(exact `11:15` high!)*
+  - **`fr_d4_075atr` (`swing_5m_atr_fractal`, `d=4`, `0.75×ATR`)**: `N=115` (`29:86`, EOD=23), **WR=`25.22%`**, AvgR=`+0.4337R`, Gross=`+₹49,855`, PF=`1.594`, `HAPPYFORGE` target=`1193.60`
+  - `zz_3atr_05pct` (`3.0×ATR`, min `0.5%`): `N=117` (`27:90`, EOD=24), WR=`23.08%`, AvgR=`+0.3703R`, Gross=`+₹43,310`, PF=`1.493`, `HAPPYFORGE` target=`1178.40`
+  - `fr_d4_100atr` (`d=4`, `1.0×ATR`): `N=119` (`28:91`, EOD=24), WR=`23.53%`, AvgR=`+0.3403R`, Gross=`+₹40,475`, PF=`1.455`, `HAPPYFORGE` target=`1193.60`
+  - `zz_4atr` (`4.0×ATR`, no floor): `N=130` (`29:101`, EOD=28), WR=`22.31%`, AvgR=`+0.2280R`, Gross=`+₹29,643`, PF=`1.300`, `HAPPYFORGE` target=`1178.40`
+- All baseline defaults in `BOFPureConfig` remain untouched (Rule 9).

@@ -18,6 +18,7 @@ from .models import (
     TrendState,
     VRZZone,
 )
+from .swings import Causal5mSwingDetector
 from .vrz import CausalVRZDetector
 
 
@@ -70,6 +71,11 @@ class BOFPureEngine:
         self.config = config or BOFPureConfig()
         self._eod_time = _parse_hhmm(self.config.eod_time)
         self.vrz = CausalVRZDetector(self.config)
+        self.swings = (
+            Causal5mSwingDetector(self.config)
+            if self.config.target_mode in ("swing_5m_zigzag", "swing_5m_atr_fractal")
+            else None
+        )
 
         # State tracking
         self._prev_candle: Candle | None = None
@@ -272,8 +278,10 @@ class BOFPureEngine:
             self._pending_breakouts.clear()
             self._pending_third_confirms.clear()
 
-        # 5. Update 30m VRZ detector with the closed 5m candle (causal: affects future bars only)
+        # 5. Update 30m VRZ detector & optional 5m swing detector (causal: affects future bars only)
         self.vrz.update(candle)
+        if self.swings is not None:
+            self.swings.update(candle)
         self._day_closes.append(candle.close)
         self._today_bars.append(candle)
         if len(self._day_closes) > 200:
@@ -565,6 +573,9 @@ class BOFPureEngine:
         cfg = self.config
         if cfg.target_mode == "prev_pivot":
             return self.vrz.find_prev_pivot_target(direction, entry_price, cfg.min_target_pct)
+        if cfg.target_mode in ("swing_5m_zigzag", "swing_5m_atr_fractal"):
+            assert self.swings is not None
+            return self.swings.find_target(direction, entry_price, cfg.min_target_pct)
         if cfg.target_mode == "fixed_pct" or (cfg.target_mode == "fixed_r" and cfg.target_pct is not None):
             pct = cfg.target_pct if cfg.target_pct is not None else 0.01
             return entry_price * (1.0 - pct) if direction == "SHORT" else entry_price * (1.0 + pct)
@@ -604,7 +615,7 @@ class BOFPureEngine:
         if risk <= 0:
             return
 
-        if cfg.target_mode == "prev_pivot":
+        if cfg.target_mode in ("prev_pivot", "swing_5m_zigzag", "swing_5m_atr_fractal"):
             target_price = signal.planned_target
             if signal.direction == "SHORT" and target_price >= entry_price:
                 return

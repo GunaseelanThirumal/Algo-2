@@ -284,9 +284,15 @@ python build_bof_pure_charts.py --csv output/BOF_Pure/<exp>.csv --out-dir output
 | `execution_mode` | `--execution-mode` | `"candle"` | `"candle"` \| `"vrz_offset"` (limit entry inside VRZ line) |
 | `entry_offset_pct` | `--entry-offset-pct` | `0.001` | `vrz_offset`: entry `0.1%` inside broken VRZ line |
 | `sl_offset_pct` | `--sl-offset-pct` | `0.001` | `vrz_offset`: SL `0.1%` outside broken VRZ line |
-| `target_mode` | `--target-mode` | `"fixed_r"` | `"fixed_r"` \| `"fixed_pct"` \| `"prev_pivot"` (active-pool pivot) |
+| `target_mode` | `--target-mode` | `"fixed_r"` | `"fixed_r"` \| `"fixed_pct"` \| `"prev_pivot"` \| `"swing_5m_zigzag"` \| `"swing_5m_atr_fractal"` |
 | `target_pct` | `--target-pct` | `None` | Fixed `%` target from Entry (e.g. `0.01` = `1.0%`) |
-| `min_target_pct` | `--min-target-pct` | `0.005` | `prev_pivot`: min `%` distance from Entry (`0.5%`) |
+| `min_target_pct` | `--min-target-pct` | `0.005` | Pivot/swing target: min `%` distance from Entry (`0.5%`) |
+| `swing_atr_period` | `--swing-atr-period` | `14` | Rolling ATR period for 5m visual swing detectors |
+| `swing_zigzag_atr_mult` | `--swing-zigzag-atr-mult` | `2.0` | `swing_5m_zigzag`: ATR reversal multiple to confirm swing |
+| `swing_zigzag_min_pct` | `--swing-zigzag-min-pct` | `0.0` | `swing_5m_zigzag`: optional min `%` reversal floor (e.g. `0.005`) |
+| `swing_fractal_depth` | `--swing-fractal-depth` | `4` | `swing_5m_atr_fractal`: bars each side of center bar |
+| `swing_fractal_atr_mult` | `--swing-fractal-atr-mult` | `1.0` | `swing_5m_atr_fractal`: min peak height above neighbor avg (ATR units) |
+| `swing_pool_size` | `--swing-pool-size` | `6` | Recent uncrossed 5m swings to scan (`0` = all) |
 | `min_vrz_width_pct` | `--min-vrz-width-pct` | `None` | Min `(VRZ_high - VRZ_low) / broken_line` (e.g. `0.015` = `1.5%`) |
 | `max_entry_wait_bars` | `--max-entry-wait-bars` | `None` | Max 5m bars to wait for `vrz_offset` limit fill |
 | `max_pre_entry_target_progress` | `--max-pre-entry-target-progress` | `None` | Cancel pending limit order if price hits `X` fraction of target before fill |
@@ -311,7 +317,12 @@ python build_bof_pure_charts.py --csv output/BOF_Pure/<exp>.csv --out-dir output
 | `w=2` (exact 3 candles after failure candle) | 126 | 28:98 (23) | 22.22% | +0.2549R | +₹32,114 | 1.335 | Keep candidate |
 | `w=2 + miss50` (`max_pre_entry_target_progress=0.50`) | 119 | 27:92 (23) | 22.69% | +0.2951R | +₹35,118 | 1.391 | Strong keep |
 | `w=3 + miss50` (`max_pre_entry_target_progress=0.50`) | 139 | 30:109 (25) | 21.58% | +0.2854R | +₹39,667 | 1.371 | Highest gross profit |
-| **`w=2 + miss50 + exc75` (`max_prior_excursion_target_ratio=0.75`)** | **96** | **22:74 (20)** | **22.92%** | **+0.3722R** | **+₹35,725** | **1.497** | **NEW BEST PF & AvgR** |
+| `w=2 + miss50 + exc75` (`max_prior_excursion_target_ratio=0.75`) | 96 | 22:74 (20) | 22.92% | +0.3722R | +₹35,725 | 1.497 | Strong keep (`30m` pivot) |
+| **`w=2 + miss50 + exc75 + zz_2atr_05pct` (`swing_5m_zigzag`, `2×ATR`, `0.5%`)** | **108** | **27:81 (19)** | **25.00%** | **+0.4863R** | **+₹52,498** | **1.665** | **NEW BEST ALL-AROUND (`HAPPYFORGE`→`1178.40`)** |
+| `w=2 + miss50 + exc75 + fr_d4_075atr` (`swing_5m_atr_fractal`, `d=4`, `0.75×ATR`) | 115 | 29:86 (23) | 25.22% | +0.4337R | +₹49,855 | 1.594 | Strong runner-up |
+| `w=2 + miss50 + exc75 + zz_3atr_05pct` (`swing_5m_zigzag`, `3×ATR`, `0.5%`) | 117 | 27:90 (24) | 23.08% | +0.3703R | +₹43,310 | 1.493 | Matches `30m` PF with more trades |
+| `w=2 + miss50 + exc75 + fr_d4_100atr` (`swing_5m_atr_fractal`, `d=4`, `1.0×ATR`) | 119 | 28:91 (24) | 23.53% | +0.3403R | +₹40,475 | 1.455 | Good but weaker than `0.75×ATR` |
+| `w=2 + miss50 + exc75 + zz_4atr` (`swing_5m_zigzag`, `4×ATR`, no floor) | 130 | 29:101 (28) | 22.31% | +0.2280R | +₹29,643 | 1.300 | Too wide |
 | `w=2 + miss50 + exc50` (`max_prior_excursion_target_ratio=0.50`) | 86 | 18:68 (17) | 20.93% | +0.1935R | +₹16,643 | 1.252 | Too strict vs `0.75` |
 | `w=2 + miss50 + open_gap <= 0.25%` | 101 | 22:79 (20) | 21.78% | +0.1837R | +₹18,550 | 1.241 | Weaker than champion |
 | `w=2 + miss50 + open_gap <= 0.00%` | 96 | 20:76 (19) | 20.83% | +0.1303R | +₹12,514 | 1.169 | Weaker than champion |

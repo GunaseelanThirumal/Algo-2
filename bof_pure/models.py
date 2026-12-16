@@ -8,7 +8,7 @@ from typing import Literal
 
 Direction = Literal["LONG", "SHORT"]
 VRZZoneMode = Literal["pivot_pair", "middle_candle", "pct_band", "multi_pivot"]
-TargetMode = Literal["fixed_r", "fixed_pct", "prev_pivot"]
+TargetMode = Literal["fixed_r", "fixed_pct", "prev_pivot", "swing_5m_zigzag", "swing_5m_atr_fractal"]
 UncrossedVRZMode = Literal["none", "close", "wick"]
 SLAnchorMode = Literal["failure_candle", "two_bar_extreme"]
 EntryFillMode = Literal["next_open", "failure_close"]
@@ -69,9 +69,15 @@ class BOFPureConfig:
     execution_mode: ExecutionMode = "candle"  # "candle" (baseline) or "vrz_offset" (limit at VRZ±offset)
     entry_offset_pct: float = 0.001  # Used in vrz_offset: 0.1% inside VRZ line
     sl_offset_pct: float = 0.001  # Used in vrz_offset: 0.1% outside VRZ line
-    target_mode: TargetMode = "fixed_r"  # "fixed_r" | "fixed_pct" | "prev_pivot"
+    target_mode: TargetMode = "fixed_r"  # "fixed_r" | "fixed_pct" | "prev_pivot" | "swing_5m_zigzag" | "swing_5m_atr_fractal"
     target_pct: float | None = None  # Optional fixed % target from Entry (e.g. 0.01 = 1.0%)
-    min_target_pct: float = 0.005  # Used when target_mode == "prev_pivot" (>= 0.5% from Entry)
+    min_target_pct: float = 0.005  # Used when target_mode is pivot/swing (>= 0.5% from Entry)
+    swing_atr_period: int = 14  # ATR period for 5m visual swing detectors
+    swing_zigzag_atr_mult: float = 2.0  # Reversal multiple of ATR to confirm a 5m ZigZag swing
+    swing_zigzag_min_pct: float = 0.0  # Optional minimum % reversal floor for 5m ZigZag (e.g. 0.005)
+    swing_fractal_depth: int = 4  # Bars each side for 5m ATR-prominent fractal
+    swing_fractal_atr_mult: float = 1.0  # Min peak height above neighbor average in ATR units
+    swing_pool_size: int = 6  # Recent uncrossed 5m swings to scan for target (0 = all)
     min_vrz_width_pct: float | None = None  # Optional min (VRZ_high - VRZ_low) / broken_line (e.g. 0.015 = 1.5%)
     max_entry_wait_bars: int | None = None  # Max 5m bars to wait for vrz_offset limit fill (None = EOD)
     max_pre_entry_target_progress: float | None = None  # Cancel limit order if price hits X fraction (e.g. 0.5) of target before fill

@@ -96,9 +96,19 @@ def _parse_args() -> argparse.Namespace:
     p.add_argument("--execution-mode", choices=["candle", "vrz_offset"], default="candle")
     p.add_argument("--entry-offset-pct", type=float, default=0.001)
     p.add_argument("--sl-offset-pct", type=float, default=0.001)
-    p.add_argument("--target-mode", choices=["fixed_r", "fixed_pct", "prev_pivot"], default="fixed_r")
+    p.add_argument(
+        "--target-mode",
+        choices=["fixed_r", "fixed_pct", "prev_pivot", "swing_5m_zigzag", "swing_5m_atr_fractal"],
+        default="fixed_r",
+    )
     p.add_argument("--target-pct", type=float, default=None)
     p.add_argument("--min-target-pct", type=float, default=0.005)
+    p.add_argument("--swing-atr-period", type=int, default=14)
+    p.add_argument("--swing-zigzag-atr-mult", type=float, default=2.0)
+    p.add_argument("--swing-zigzag-min-pct", type=float, default=0.0)
+    p.add_argument("--swing-fractal-depth", type=int, default=4)
+    p.add_argument("--swing-fractal-atr-mult", type=float, default=1.0)
+    p.add_argument("--swing-pool-size", type=int, default=6)
     p.add_argument("--min-vrz-width-pct", type=float, default=None)
     p.add_argument("--max-entry-wait-bars", type=int, default=None)
     p.add_argument("--max-pre-entry-target-progress", type=float, default=None)
@@ -157,6 +167,12 @@ def _build_config(args: argparse.Namespace) -> BOFPureConfig:
         target_mode=args.target_mode,
         target_pct=args.target_pct,
         min_target_pct=args.min_target_pct,
+        swing_atr_period=args.swing_atr_period,
+        swing_zigzag_atr_mult=args.swing_zigzag_atr_mult,
+        swing_zigzag_min_pct=args.swing_zigzag_min_pct,
+        swing_fractal_depth=args.swing_fractal_depth,
+        swing_fractal_atr_mult=args.swing_fractal_atr_mult,
+        swing_pool_size=args.swing_pool_size,
         min_vrz_width_pct=args.min_vrz_width_pct,
         max_entry_wait_bars=args.max_entry_wait_bars,
         max_pre_entry_target_progress=args.max_pre_entry_target_progress,

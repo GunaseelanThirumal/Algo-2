@@ -480,6 +480,41 @@ class TestBOFPureCausal(unittest.TestCase):
         self.assertEqual(e1.trades[0].sl_price, e2.trades[0].sl_price)
         self.assertEqual(e1.trades[0].target_price, e2.trades[0].target_price)
 
+    def test_swing_5m_zigzag_and_fractal_zero_lookahead(self) -> None:
+        from bof_pure.swings import Causal5mSwingDetector
+
+        t0 = datetime(2026, 1, 5, 9, 15, tzinfo=IST)
+        # Build a clean up-move to 110 followed by a reversal down to 102
+        bars = [
+            Candle(t0 + timedelta(minutes=5 * i), 100 + i * 0.5, 101 + i * 0.5, 99.5 + i * 0.5, 100.5 + i * 0.5)
+            for i in range(10)
+        ]  # reaches high 105.5
+        bars += [
+            Candle(t0 + timedelta(minutes=5 * 10), 105, 110, 105, 109),   # peak 110
+            Candle(t0 + timedelta(minutes=5 * 11), 109, 109, 107, 107.5),
+            Candle(t0 + timedelta(minutes=5 * 12), 107.5, 108, 104, 104.5),  # > 2*ATR drop locks 110
+            Candle(t0 + timedelta(minutes=5 * 13), 104.5, 105, 102, 103),
+            Candle(t0 + timedelta(minutes=5 * 14), 103, 104, 102.5, 103.5),
+        ]
+        # ZigZag: peak 110 not locked on bar 10, locked on bar 12
+        zz = Causal5mSwingDetector(BOFPureConfig(target_mode="swing_5m_zigzag", swing_zigzag_atr_mult=2.0))
+        for b in bars[:11]:
+            zz.update(b)
+        self.assertEqual([p.price for p in zz.high_pivots], [])
+        for b in bars[11:]:
+            zz.update(b)
+        self.assertIn(110.0, [p.price for p in zz.high_pivots])
+        self.assertEqual(zz.find_target("LONG", 103.5, 0.005), 110.0)
+
+        # ATR Fractal (depth=2, atr_mult=0.5): peak 110 confirmed only when bar 12 closes
+        fr = Causal5mSwingDetector(BOFPureConfig(target_mode="swing_5m_atr_fractal", swing_fractal_depth=2, swing_fractal_atr_mult=0.5))
+        for b in bars[:12]:
+            fr.update(b)
+        self.assertEqual([p.price for p in fr.high_pivots], [])
+        fr.update(bars[12])
+        self.assertIn(110.0, [p.price for p in fr.high_pivots])
+        self.assertEqual(fr.find_target("LONG", 103.5, 0.005), 110.0)
+
 
 if __name__ == "__main__":
     unittest.main()
