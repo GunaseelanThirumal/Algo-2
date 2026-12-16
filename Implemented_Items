@@ -697,3 +697,8 @@ Reused `run_bof_10y` and core engines across `752` symbols (`2016–2026`, `erro
   - `fr_d4_100atr` (`d=4`, `1.0×ATR`): `N=119` (`28:91`, EOD=24), WR=`23.53%`, AvgR=`+0.3403R`, Gross=`+₹40,475`, PF=`1.455`, `HAPPYFORGE` target=`1193.60`
   - `zz_4atr` (`4.0×ATR`, no floor): `N=130` (`29:101`, EOD=28), WR=`22.31%`, AvgR=`+0.2280R`, Gross=`+₹29,643`, PF=`1.300`, `HAPPYFORGE` target=`1178.40`
 - All baseline defaults in `BOFPureConfig` remain untouched (Rule 9).
+
+
+### Ledger Build & Next-Task Documentation (`zz_2atr_05pct`)
+- Built Q1 2026 HTML ledger (`output/BOF_Pure/bof_pure_zz2_p05_exc75_2026_Jan_Mar.html`, `108` trades, `PF 1.665`) and `99` offline symbol charts (`output/BOF_Pure/charts_zz2_p05_exc75/`).
+- Documented **March 2026 Unfiltered Filter-Audit Ledger** (`Filter Reason` diagnostic + 2 open confirmations) in `docs/BOF_PURE_STRATEGY_SPEC.md` Section 11 as the next immediate action item.

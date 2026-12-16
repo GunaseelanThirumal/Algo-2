@@ -334,3 +334,16 @@ python build_bof_pure_charts.py --csv output/BOF_Pure/<exp>.csv --out-dir output
 ### 10-Year Out-of-Sample Benchmark (`2016–2026`, `w=2 + miss50`)
 - `1,905` trades (`327 W : 1,578 L`, `241 EOD`), WR=`17.17%`, AvgR=`+0.0374R`, **PF=`1.046`**, **Gross=`+₹71,006`**, Zerodha MIS Friction=`₹425,231` (`~0.22R/trade`), Post-Tax=`-₹354,225`.
 - Strongest recent stretch: **2023–2025** (`+₹58k`, `+₹76k`, `+₹37k` gross; **`PF 1.24–1.31`**).
+
+
+---
+
+## 11. Next Immediate Action Task List
+
+### Task 1: March 2026 Unfiltered Filter-Audit Ledger (`Filter Reason` Diagnostic)
+- **Goal:** Verify whether our active filters are blocking noisy/losing trades or accidentally killing genuine winners, and enable human visual review across ~1,000+ trades.
+- **Scope:** March 2026 (`2026-03-01` to `2026-03-31`, warmup from `2025-12-01`).
+- **Planned Output:** Interactive HTML ledger + clickable charts containing all unfiltered candidates with a **`Filter Reason`** column (`ACCEPTED` vs. exact blocking rule(s): `not_fresh`, `fail_beyond_bo`, `no_3rd_confirm`, `3rd_touched_vrz`, `min_vrz_width<1.5%`, `fill_timeout>2`, `miss50`, `excursion>=75%`, etc.) and simulated What-If Entry / SL / Target / P&L.
+- **Open Confirmations Before Implementation:**
+  1. **Candidate scope:** List all **2-bar Breakout → Next-Bar Failure (BOF)** candidates (~1,000–2,000 rows, tagging `not_fresh` / `no_structure_break` etc.) rather than all ~90,000 raw breakouts that never failed.
+  2. **What-If P&L simulation rules:** Use `vrz_offset` (`0.1% / 0.1%`) + `swing_5m_zigzag` (`2.0× ATR`, min `0.5%`) target (and optionally simulate limit fills up to EOD when `wait > 2` bars so missed-wait trades also show What-If outcomes).
