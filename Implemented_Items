@@ -643,3 +643,24 @@ Reused `run_bof_10y` and core engines across `752` symbols (`2016–2026`, `erro
   - `w=3`, no cancel: Trades=`153` (`32:121`, `EOD=26`), WR=`20.92%`, AvgR=`+0.2047R`, Gross=`+₹31,312.77`, PF=`1.263`
   - **`w=3` + `miss50`**: Trades=`139` (`30:109`, `EOD=25`), WR=`21.58%`, **AvgR=`+0.2854R`**, **Gross=`+₹39,666.75`**, **PF=`1.371`**
 - **Takeaway:** Cancelling missed-takeoff orders boosted **every single metric** on both `w=2` (`PF 1.335 → 1.391`) and `w=3` (`PF 1.263 → 1.371`). Default remains `None` pending user decision (Rule 9).
+
+
+### Full 10-Year (2016–2026) Out-of-Sample Test — `w=2 + miss50` (`BOF_Pure`)
+
+- **Run:** `python run_bof_pure.py --data-root Data --warmup-start 2016-01-01 --start 2016-02-01 --end 2026-03-31 --eod-time 15:10 --vrz-zone-mode multi_pivot --vrz-pool-size 3 --require-fail-no-beyond-bo-extreme --require-third-candle-confirm --require-third-candle-no-vrz-touch --execution-mode vrz_offset --entry-offset-pct 0.001 --sl-offset-pct 0.001 --target-mode prev_pivot --min-target-pct 0.005 --min-vrz-width-pct 0.015 --max-entry-wait-bars 2 --max-pre-entry-target-progress 0.50 --workers 6 --out-csv output/BOF_Pure/bof_pure_w2_miss50_10y_2016_2026.csv`
+- **Aggregate (`752` symbols, `12,589,621` breakouts, `7,899` signals, ₹1,000 fixed risk/trade):**
+  - Closed Trades: `1,905` (`W=327 / L=1,578 / EOD=241`), WR=`17.17%`, AvgR=`+0.0374R`, **PF=`1.046`**, **Gross=`+₹71,006.18`**, Friction=`₹425,231` (`₹223/trade`), Post-Tax=`-₹354,225`.
+- **Year-by-Year (Gross | Post-Tax | PF):**
+  - `2016`: 140 trades, `+₹5,546` | `-₹25,713` | `1.049`
+  - `2017`: 157 trades, `-₹17,429` | `-₹52,491` | `0.863`
+  - `2018`: 69 trades, `-₹34,050` | `-₹49,451` | `0.440`
+  - `2019`: 70 trades, `+₹22,769` | **`+₹7,122`** | **`1.400`**
+  - `2020`: 160 trades, `+₹2,131` | `-₹33,580` | `1.016`
+  - `2021`: 174 trades, `-₹47,430` | `-₹86,266` | `0.687`
+  - `2022`: 289 trades, `-₹27,906` | `-₹92,435` | `0.885`
+  - `2023`: 239 trades, `+₹58,013` | **`+₹4,645`** | **`1.307`**
+  - `2024`: 392 trades, `+₹75,762` | `-₹11,714` | **`1.241`**
+  - `2025`: 199 trades, `+₹36,991` | `-₹7,383` | **`1.236`**
+  - `2026 YTD`: 16 trades, `-₹3,391` | `-₹6,958` | `0.720`
+- **Key Insight:** Gross edge is genuinely positive across 10 years (`+₹71,006`, `PF 1.046`, strong 2023–2025 run of `PF 1.24–1.31`), **but** the `0.2%` stop-loss creates ~`₹5L` notional per `₹1,000` risk, making Zerodha MIS friction **`~0.22R/trade`** (`₹425k` total).
+- **Q1 2026 Artifacts:** `output/BOF_Pure/bof_pure_w2_miss50_2026_Jan_Mar.html` (`119` trades, `133,599` bytes, `node --check rc = 0`) and `105` smooth charts in `output/BOF_Pure/charts_w2_miss50/` (`119 / 119` links resolved, `0` missing).
