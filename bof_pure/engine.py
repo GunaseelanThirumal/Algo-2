@@ -85,7 +85,9 @@ class BOFPureEngine:
         self._today_open: float | None = None
         self._prev_day_close: float | None = None
         self._today_gap_pct: float = 0.0
+        self._today_gap_dir: str = "Flat"
         self._today_open_bar_range_pct: float = 0.0
+        self._today_open_bar_move_pct: float = 0.0
         self._pending_breakouts: list[_PendingBreakout] = []
         self._pending_third_confirms: list[_PendingThirdBarConfirm] = []
         self._pending_entry_signal: BOFPureSignal | None = None
@@ -154,18 +156,25 @@ class BOFPureEngine:
             self._prev_day_close = self._prev_candle.close
             self._today_open = None
             self._today_gap_pct = 0.0
+            self._today_gap_dir = "Flat"
             self._today_open_bar_range_pct = 0.0
+            self._today_open_bar_move_pct = 0.0
             if not cfg.cross_day_inside_lookback:
                 self._day_closes.clear()
 
         if self._today_open is None:
             self._today_open = candle.open
             if self._prev_day_close is not None and self._prev_day_close > 0:
-                self._today_gap_pct = abs(self._today_open - self._prev_day_close) / self._prev_day_close
+                diff = self._today_open - self._prev_day_close
+                self._today_gap_pct = abs(diff) / self._prev_day_close
+                self._today_gap_dir = "Gap Up" if diff > 0 else ("Gap Down" if diff < 0 else "Flat")
             else:
                 self._today_gap_pct = 0.0
+                self._today_gap_dir = "Flat"
             if candle.close > 0:
                 self._today_open_bar_range_pct = (candle.high - candle.low) / candle.close
+            if candle.open > 0:
+                self._today_open_bar_move_pct = (candle.close - candle.open) / candle.open
 
         # 2. Fill pending next-bar-open entry signal at this bar's open
         if self._pending_entry_signal is not None:
@@ -619,7 +628,9 @@ class BOFPureEngine:
                 exc_pct = exc / tdist * 100.0
             diag = {
                 "open_gap_pct": round(self._today_gap_pct * 100.0, 3),
+                "open_gap_dir": self._today_gap_dir,
                 "open_bar_range_pct": round(self._today_open_bar_range_pct * 100.0, 3),
+                "open_bar_move_pct": round(self._today_open_bar_move_pct * 100.0, 3),
                 "vrz_width_pct": round(vrz_w_pct, 3),
                 "bars_inside_before_bo": pb.bars_inside,
                 "fail_beyond_bo": fail_beyond_bo,

@@ -130,6 +130,7 @@ def _render_symbol_html(
     <button class="btn active" id="autoYBtn" title="Auto-scale Y axis to visible candles">Auto Y</button>
     <button class="btn" id="latestBtn">Jump to Latest</button>
     <button class="btn" id="drawYLineBtn" title="Click chart to add yellow horizontal reference line">Draw Y Line</button>
+    <button class="btn active" id="poolVrzBtn" title="Toggle between 3-High/3-Low VRZ Pool and Trade VRZ Only">VRZ Pool (3)</button>
     <select id="tradeSel" style="max-width:260px;"></select>
     <span class="meta-pill" id="cfgPill">{safe_var}</span>
     <span class="meta-pill" id="asOfPill">As of: —</span>
@@ -252,6 +253,7 @@ let stepSize = 1;
 let startIdx = 0.0;
 let viewCount = 80.0;
 let autoY = true;
+let showVrzPool = true;
 let manualYMin = 0, manualYMax = 100;
 let lastAutoMin = 0, lastAutoMax = 100;
 let hoverX = null, hoverY = null;
@@ -319,16 +321,33 @@ function latestCausalPivots(asOfTs) {{
   return {{ hi, lo }};
 }}
 
+function latestCausalPool(asOfTs, n = 3, minSpacingPct = 0.003) {{
+  const highs = [], lows = [];
+  for (let i = D.p30.length - 1; i >= 0; i--) {{
+    const p = D.p30[i];
+    if (p.conf > asOfTs) continue;
+    const arr = p.kind === "high" ? highs : lows;
+    if (arr.length >= n) continue;
+    if (minSpacingPct > 0 && arr.some(x => Math.abs(p.price - x.price) / x.price < minSpacingPct)) continue;
+    arr.push(p);
+  }}
+  return {{ highs, lows }};
+}}
+
 function updateSidebarPanels() {{
   const arr = bars();
   const asOfTs = arr[replayIdx] ? arr[replayIdx][0] : "9999-99-99 99:99";
-  const {{ hi, lo }} = latestCausalPivots(asOfTs);
-  document.getElementById("vrzZoneBadge").textContent = (hi && lo && lo.price < hi.price) ? "ACTIVE" : "NONE";
-  document.getElementById("vrzLevelsBody").innerHTML =
-    `<div class="kv"><span class="muted">VRZ High (Inv-V)</span><span class="neg"><b>${{hi ? hi.price.toFixed(2) : "—"}}</b></span></div>` +
-    `<div class="kv"><span class="muted">High Pivot / Conf</span><span class="muted">${{hi ? hi.ts.slice(5) + " → " + hi.conf.slice(11) : "—"}}</span></div>` +
-    `<div class="kv"><span class="muted">VRZ Low (V-Shape)</span><span class="pos"><b>${{lo ? lo.price.toFixed(2) : "—"}}</b></span></div>` +
-    `<div class="kv"><span class="muted">Low Pivot / Conf</span><span class="muted">${{lo ? lo.ts.slice(5) + " → " + lo.conf.slice(11) : "—"}}</span></div>`;
+  const {{ highs, lows }} = latestCausalPool(asOfTs, 3, 0.003);
+  const hi = highs[0] || null, lo = lows[0] || null;
+  document.getElementById("vrzZoneBadge").textContent = (hi && lo) ? `${{highs.length}}H / ${{lows.length}}L` : "NONE";
+  let vrzHtml = "";
+  highs.forEach((p, i) => {{
+    vrzHtml += `<div class="kv"><span class="muted">VRZ H${{i+1}} <small>(${{p.ts.slice(5)}})</small></span><span class="neg"><b>${{p.price.toFixed(2)}}</b></span></div>`;
+  }});
+  lows.forEach((p, i) => {{
+    vrzHtml += `<div class="kv"><span class="muted">VRZ L${{i+1}} <small>(${{p.ts.slice(5)}})</small></span><span class="pos"><b>${{p.price.toFixed(2)}}</b></span></div>`;
+  }});
+  document.getElementById("vrzLevelsBody").innerHTML = vrzHtml || '<div class="muted" style="font-size:11px;">No confirmed pivots yet</div>';
 
   const tr = D.t[tradeIdx];
   if (!tr) {{ document.getElementById("tradeAuditBody").innerHTML = "No trades"; return; }}
@@ -459,18 +478,42 @@ function draw() {{
     if (d !== lastDay) {{ lastDay = d; ctx.strokeStyle = "#262b38"; ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, H - padB); ctx.stroke(); }}
   }}
 
-  // VRZ band on 5m view
+  // VRZ band + optional 3-High/3-Low Pool on 5m view
   const tr = D.t[tradeIdx];
-  if (tr && tf === "5m") {{
-    const yHi = yOf(tr.vrz_high), yLo = yOf(tr.vrz_low);
-    ctx.fillStyle = "rgba(41,98,255,0.08)"; ctx.fillRect(padL, yHi, pW, yLo - yHi);
-    ctx.setLineDash([5, 4]); ctx.lineWidth = 1.2;
-    ctx.strokeStyle = "#ef5350"; ctx.beginPath(); ctx.moveTo(padL, yHi); ctx.lineTo(W - padR, yHi); ctx.stroke();
-    ctx.strokeStyle = "#26a69a"; ctx.beginPath(); ctx.moveTo(padL, yLo); ctx.lineTo(W - padR, yLo); ctx.stroke();
-    ctx.setLineDash([]);
-    ctx.font = "10px sans-serif"; ctx.textAlign = "left";
-    ctx.fillStyle = "#ef5350"; ctx.fillText(`VRZ H ${{tr.vrz_high.toFixed(2)}}`, padL + 4, yHi - 3);
-    ctx.fillStyle = "#26a69a"; ctx.fillText(`VRZ L ${{tr.vrz_low.toFixed(2)}}`, padL + 4, yLo + 11);
+  if (tf === "5m") {{
+    if (showVrzPool) {{
+      const asOfTs = arr[replayIdx] ? arr[replayIdx][0] : "9999-99-99 99:99";
+      const {{ highs, lows }} = latestCausalPool(asOfTs, 3, 0.003);
+      ctx.setLineDash([3, 4]); ctx.lineWidth = 1.0; ctx.font = "10px sans-serif"; ctx.textAlign = "right";
+      highs.forEach((p, i) => {{
+        if (tr && Math.abs(p.price - tr.vrz_high) < 0.01) return;
+        const y = yOf(p.price);
+        if (y >= padT && y <= H - padB) {{
+          ctx.strokeStyle = "rgba(239,83,80,0.45)"; ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(W - padR, y); ctx.stroke();
+          ctx.fillStyle = "rgba(239,83,80,0.75)"; ctx.fillText(`H${{i+1}} ${{p.price.toFixed(2)}}`, W - padR - 4, y - 3);
+        }}
+      }});
+      lows.forEach((p, i) => {{
+        if (tr && Math.abs(p.price - tr.vrz_low) < 0.01) return;
+        const y = yOf(p.price);
+        if (y >= padT && y <= H - padB) {{
+          ctx.strokeStyle = "rgba(38,166,154,0.45)"; ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(W - padR, y); ctx.stroke();
+          ctx.fillStyle = "rgba(38,166,154,0.75)"; ctx.fillText(`L${{i+1}} ${{p.price.toFixed(2)}}`, W - padR - 4, y + 10);
+        }}
+      }});
+      ctx.setLineDash([]);
+    }}
+    if (tr) {{
+      const yHi = yOf(tr.vrz_high), yLo = yOf(tr.vrz_low);
+      ctx.fillStyle = "rgba(41,98,255,0.08)"; ctx.fillRect(padL, yHi, pW, yLo - yHi);
+      ctx.setLineDash([5, 4]); ctx.lineWidth = 1.3;
+      ctx.strokeStyle = "#ef5350"; ctx.beginPath(); ctx.moveTo(padL, yHi); ctx.lineTo(W - padR, yHi); ctx.stroke();
+      ctx.strokeStyle = "#26a69a"; ctx.beginPath(); ctx.moveTo(padL, yLo); ctx.lineTo(W - padR, yLo); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.font = "10px sans-serif"; ctx.textAlign = "left";
+      ctx.fillStyle = "#ef5350"; ctx.fillText(`VRZ H ${{tr.vrz_high.toFixed(2)}}`, padL + 4, yHi - 3);
+      ctx.fillStyle = "#26a69a"; ctx.fillText(`VRZ L ${{tr.vrz_low.toFixed(2)}}`, padL + 4, yLo + 11);
+    }}
   }}
 
   // Yellow user horizontal lines
@@ -677,6 +720,12 @@ window.addEventListener("mousemove", (e) => {{
   }}
   scheduleDraw();
 }});
+document.getElementById("poolVrzBtn").onclick = (e) => {{
+  showVrzPool = !showVrzPool;
+  e.target.classList.toggle("active", showVrzPool);
+  e.target.textContent = showVrzPool ? "VRZ Pool (3)" : "Trade VRZ Only";
+  scheduleDraw();
+}};
 window.addEventListener("mouseup", (e) => {{
   if (isDragging && !dragMoved) {{
     const rect = cv.getBoundingClientRect();

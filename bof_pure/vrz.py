@@ -168,6 +168,21 @@ class CausalVRZDetector:
         self._zone_counter += 1
         return f"{prefix}_{self._zone_counter}"
 
+    def _select_recent_pivots(self, pivots: list[VRZPivot], n: int) -> list[VRZPivot]:
+        """Select up to n most recent pivots, cancelling older ones that are too close."""
+        min_sp = self._config.vrz_min_pivot_spacing_pct
+        if min_sp is None or min_sp <= 0:
+            return pivots[-n:]
+        chosen: list[VRZPivot] = []
+        for p in reversed(pivots):
+            if any(abs(p.price - c.price) / c.price < min_sp for c in chosen if c.price > 0):
+                continue
+            chosen.append(p)
+            if len(chosen) >= n:
+                break
+        chosen.reverse()
+        return chosen
+
     def _rebuild_active_zones(self, new_pivot: VRZPivot) -> None:
         mode = self._config.vrz_zone_mode
 
@@ -259,8 +274,8 @@ class CausalVRZDetector:
             n = max(1, self._config.vrz_pool_size)
             all_highs = self._uncrossed_highs()
             all_lows = self._uncrossed_lows()
-            recent_highs = all_highs[-n:]
-            recent_lows = all_lows[-n:]
+            recent_highs = self._select_recent_pivots(all_highs, n)
+            recent_lows = self._select_recent_pivots(all_lows, n)
             zones = []
             # Each recent VRZ High paired with nearest confirmed VRZ Low below it
             for hp in recent_highs:
@@ -325,12 +340,12 @@ class CausalVRZDetector:
         n = max(1, self._config.vrz_pool_size) if self._config.vrz_zone_mode == "multi_pivot" else None
         if direction == "LONG":
             all_h = self._uncrossed_highs()
-            pool = all_h[-n:] if n is not None else all_h
+            pool = self._select_recent_pivots(all_h, n) if n is not None else all_h
             min_price = entry_price * (1.0 + min_target_pct)
             cands = [hp.price for hp in pool if hp.price >= min_price]
             return min(cands) if cands else None
         all_l = self._uncrossed_lows()
-        pool = all_l[-n:] if n is not None else all_l
+        pool = self._select_recent_pivots(all_l, n) if n is not None else all_l
         max_price = entry_price * (1.0 - min_target_pct)
         cands = [lp.price for lp in pool if lp.price <= max_price]
         return max(cands) if cands else None

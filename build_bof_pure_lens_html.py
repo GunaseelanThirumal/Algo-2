@@ -20,7 +20,9 @@ from build_bof_pure_ledger_html import build_html
 DIAG_COLS_JS = """
   { key: "bo_wick_ratio", label: "BO Wick%", type: "num", visible: true, dec: 1 },
   { key: "open_gap_pct", label: "Open Gap%", type: "num", visible: true, dec: 2 },
+  { key: "open_gap_dir", label: "09:15 Gap", type: "str", visible: true },
   { key: "open_bar_range_pct", label: "09:15 Rng%", type: "num", visible: true, dec: 2 },
+  { key: "open_bar_move_pct", label: "09:15 Move%", type: "num", visible: true, dec: 2 },
   { key: "vrz_width_pct", label: "VRZ W%", type: "num", visible: true, dec: 2 },
   { key: "bars_inside_before_bo", label: "Bars In", type: "num", visible: true, dec: 0 },
   { key: "fail_beyond_bo_str", label: "Fail>BO", type: "str", visible: true },
@@ -136,7 +138,9 @@ def _load_diag_trades_by_month(csv_path: Path) -> tuple[dict[str, list[dict]], l
                     "trend_state": r["trend_state"],
                     # Diagnostic filter columns
                     "open_gap_pct": float(r.get("open_gap_pct") or 0.0),
+                    "open_gap_dir": r.get("open_gap_dir") or "Flat",
                     "open_bar_range_pct": float(r.get("open_bar_range_pct") or 0.0),
+                    "open_bar_move_pct": float(r.get("open_bar_move_pct") or 0.0),
                     "vrz_width_pct": float(r.get("vrz_width_pct") or 0.0),
                     "bars_inside_before_bo": int(float(r.get("bars_inside_before_bo") or 0)),
                     "fail_beyond_bo_str": _parse_bool(r.get("fail_beyond_bo", "false")),

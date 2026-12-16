@@ -734,3 +734,11 @@ Reused `run_bof_10y` and core engines across `752` symbols (`2016–2026`, `erro
   - **Period Lens HTML:** `output/BOF_Pure/bof_pure_period_lens_2025_2026.html` (`node --check` passed; defaults to `2026-03-01..2026-03-31` and dynamically loads any `From..To` range from `23` monthly `.js` shards in `output/BOF_Pure/lens_data_2025_2026/`).
   - **Charts:** `728` symbol chart HTML files in `output/BOF_Pure/charts_unfiltered_2025_2026/`.
 - Updated `docs/BOF_PURE_STRATEGY_SPEC.md` Section 11.
+
+
+### Switchable 3-VRZ Pool Charts, Close-Pivot Cancellation & 1st-Candle Gap/Move Columns (`BOF_Pure`)
+
+- Added `vrz_min_pivot_spacing_pct: float | None = None` (`--vrz-min-pivot-spacing-pct`) to `bof_pure/models.py`, `bof_pure/vrz.py` (`_select_recent_pivots`), and `run_bof_pure.py` to cancel older VRZ pivots that are too close to a fresher pivot.
+- Added `open_gap_dir` (`09:15 Gap`: `"Gap Up"` / `"Gap Down"` / `"Flat"`) and `open_bar_move_pct` (`09:15 Move%`: signed `(Close - Open) / Open * 100`) to `bof_pure/engine.py`, `run_bof_pure.py`, and `build_bof_pure_lens_html.py`.
+- Updated `build_bof_pure_charts.py` with a switchable **`VRZ Pool (3)` / `Trade VRZ Only`** toggle showing all 3 active causal Highs and 3 Lows (cancelling older lines within `0.3%` of a fresher one) in both the chart canvas and the sidebar `Active 30m VRZ` card.
+- Updated `tests/test_bof_pure_causal.py` (**23/23 passing** in `0.035s`), rebuilt `output/BOF_Pure/bof_pure_period_lens_2025_2026.html` + `23` shards, and updated `728` charts in `output/BOF_Pure/charts_unfiltered_2025_2026/` in-place (`node --check` passed).

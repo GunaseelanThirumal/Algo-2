@@ -549,6 +549,23 @@ class TestBOFPureCausal(unittest.TestCase):
         self.assertGreater(d["vrz_width_pct"], 0.0)
         self.assertIn("wait_bars", d)
         self.assertIn("prior_excursion_tgt_pct", d)
+        self.assertEqual(d["open_gap_dir"], "Gap Up")
+        self.assertAlmostEqual(d["open_bar_move_pct"], (102.0 - 105.0) / 105.0 * 100.0, places=2)
+
+    def test_vrz_min_pivot_spacing_cancels_close_pivots(self) -> None:
+        from bof_pure.vrz import CausalVRZDetector, VRZPivot
+
+        cfg = BOFPureConfig(vrz_zone_mode="multi_pivot", vrz_pool_size=3, vrz_min_pivot_spacing_pct=0.005)
+        det = CausalVRZDetector(cfg)
+        t0 = datetime(2026, 1, 2, 9, 15, tzinfo=IST)
+        pivs = [
+            VRZPivot("high", 100.0, 99.0, 100.0, t0, t0, t0, 1),
+            VRZPivot("high", 105.0, 104.0, 105.0, t0, t0, t0, 2),
+            VRZPivot("high", 105.2, 104.0, 105.2, t0, t0, t0, 3),  # within 0.5% of 105.0 -> 105.0 cancelled
+            VRZPivot("high", 110.0, 109.0, 110.0, t0, t0, t0, 4),
+        ]
+        selected = det._select_recent_pivots(pivs, 3)
+        self.assertEqual([p.price for p in selected], [100.0, 105.2, 110.0])
 
 
 if __name__ == "__main__":

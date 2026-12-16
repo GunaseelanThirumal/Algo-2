@@ -56,6 +56,7 @@ def _parse_args() -> argparse.Namespace:
     p.add_argument("--vrz-non-strict", action="store_true", help="Allow <= / >= instead of strict < / >")
     p.add_argument("--vrz-zone-mode", choices=["pivot_pair", "middle_candle", "pct_band", "multi_pivot"], default="pivot_pair")
     p.add_argument("--vrz-pool-size", type=int, default=3)
+    p.add_argument("--vrz-min-pivot-spacing-pct", type=float, default=None)
     p.add_argument("--uncrossed-vrz-mode", choices=["none", "close", "wick"], default="none")
     p.add_argument("--vrz-band-pct", type=float, default=0.001)
     p.add_argument("--no-partial-eod-bar", action="store_true")
@@ -134,6 +135,7 @@ def _build_config(args: argparse.Namespace) -> BOFPureConfig:
         vrz_strict_inequality=not args.vrz_non_strict,
         vrz_zone_mode=args.vrz_zone_mode,
         vrz_pool_size=args.vrz_pool_size,
+        vrz_min_pivot_spacing_pct=args.vrz_min_pivot_spacing_pct,
         uncrossed_vrz_mode=args.uncrossed_vrz_mode,
         vrz_band_pct=args.vrz_band_pct,
         include_partial_eod_bar=not args.no_partial_eod_bar,
@@ -226,7 +228,9 @@ def _write_csv(trades: list[BOFPureTrade], out_path: Path) -> None:
     ]
     diag_cols = [
         "open_gap_pct",
+        "open_gap_dir",
         "open_bar_range_pct",
+        "open_bar_move_pct",
         "vrz_width_pct",
         "bars_inside_before_bo",
         "fail_beyond_bo",
