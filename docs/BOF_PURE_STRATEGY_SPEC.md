@@ -348,10 +348,6 @@ python build_bof_pure_charts.py --csv output/BOF_Pure/<exp>.csv --out-dir output
 
 ## 11. Next Immediate Action Task List
 
-### Task 1: March 2026 Unfiltered Filter-Audit Ledger (`Filter Reason` Diagnostic)
-- **Goal:** Verify whether our active filters are blocking noisy/losing trades or accidentally killing genuine winners, and enable human visual review across ~1,000+ trades.
-- **Scope:** March 2026 (`2026-03-01` to `2026-03-31`, warmup from `2025-12-01`).
-- **Planned Output:** Interactive HTML ledger + clickable charts containing all unfiltered candidates with a **`Filter Reason`** column (`ACCEPTED` vs. exact blocking rule(s): `not_fresh`, `fail_beyond_bo`, `no_3rd_confirm`, `3rd_touched_vrz`, `min_vrz_width<1.5%`, `fill_timeout>2`, `miss50`, `excursion>=75%`, etc.) and simulated What-If Entry / SL / Target / P&L.
-- **Open Confirmations Before Implementation:**
-  1. **Candidate scope:** List all **2-bar Breakout → Next-Bar Failure (BOF)** candidates (~1,000–2,000 rows, tagging `not_fresh` / `no_structure_break` etc.) rather than all ~90,000 raw breakouts that never failed.
-  2. **What-If P&L simulation rules:** Use `vrz_offset` (`0.1% / 0.1%`) + `swing_5m_zigzag` (`2.0× ATR`, min `0.5%`) target (and optionally simulate limit fills up to EOD when `wait > 2` bars so missed-wait trades also show What-If outcomes).
+### Task 1: March 2026 Unfiltered Filter-Audit Ledger (`Filter Reason` Diagnostic) — **COMPLETED AS 2025–2026 PERIOD LENS**
+- Built dynamic offline **Period Lens** (`output/BOF_Pure/bof_pure_period_lens_2025_2026.html`) backed by `23` monthly `.js` shards (`output/BOF_Pure/lens_data_2025_2026/`, `58,866` unfiltered trades across `2025-01-01` to `2026-11-13`).
+- Every row exposes all filter metrics as live filterable columns (`BO Wick%`, `Open Gap%`, `09:15 Rng%`, `VRZ W%`, `Bars In`, `Fail>BO`, `3rd Conf`, `3rd NoTch`, `Wait Bars`, `Pre-Prog%`, `Prior Out`, `Crosses`, `Prior Exc%`), plus clickable charts (`charts_unfiltered_2025_2026/`).

@@ -530,6 +530,26 @@ class TestBOFPureCausal(unittest.TestCase):
         self.assertEqual(len(BOFPureEngine("TEST").run(seed + seq)), 1)
         self.assertEqual(BOFPureEngine("TEST", BOFPureConfig(max_opening_gap_pct=0.01)).run(seed + seq), [])
 
+    def test_record_diagnostics_populates_filter_metrics(self) -> None:
+        seed, t = _seed_vrz_pair_candles()
+        next_day = t + timedelta(days=1)
+        seq = [
+            Candle(next_day, 105.0, 105.5, 101.0, 102.0),
+            Candle(next_day + timedelta(minutes=5), 102.0, 108.0, 101.5, 107.0),
+            Candle(next_day + timedelta(minutes=10), 107.0, 113.0, 109.0, 112.0),
+            Candle(next_day + timedelta(minutes=15), 112.0, 113.0, 106.0, 107.0),
+            Candle(next_day + timedelta(minutes=20), 107.0, 108.0, 102.0, 103.0),
+        ]
+        trs = BOFPureEngine("TEST", BOFPureConfig(record_diagnostics=True)).run(seed + seq)
+        self.assertEqual(len(trs), 1)
+        d = trs[0].diagnostics
+        self.assertIsNotNone(d)
+        assert d is not None
+        self.assertGreater(d["open_gap_pct"], 2.0)
+        self.assertGreater(d["vrz_width_pct"], 0.0)
+        self.assertIn("wait_bars", d)
+        self.assertIn("prior_excursion_tgt_pct", d)
+
 
 if __name__ == "__main__":
     unittest.main()

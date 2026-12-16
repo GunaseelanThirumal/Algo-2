@@ -123,6 +123,7 @@ def _parse_args() -> argparse.Namespace:
     p.add_argument("--allow-multiple-open-positions", action="store_true")
     p.add_argument("--eod-time", default="15:10", help="IST cutoff HH:MM (default: 15:10)")
     p.add_argument("--min-entry-price", type=float, default=0.0)
+    p.add_argument("--record-diagnostics", action="store_true")
     p.add_argument("--workers", type=int, default=1, help="Parallel worker processes (default: 1)")
     return p.parse_args()
 
@@ -188,6 +189,7 @@ def _build_config(args: argparse.Namespace) -> BOFPureConfig:
         allow_multiple_open_positions=args.allow_multiple_open_positions,
         eod_time=args.eod_time,
         min_entry_price=args.min_entry_price,
+        record_diagnostics=args.record_diagnostics,
     )
 
 
@@ -222,6 +224,23 @@ def _write_csv(trades: list[BOFPureTrade], out_path: Path) -> None:
         "failure_wick_ratio",
         "trend_state",
     ]
+    diag_cols = [
+        "open_gap_pct",
+        "open_bar_range_pct",
+        "vrz_width_pct",
+        "bars_inside_before_bo",
+        "fail_beyond_bo",
+        "third_confirm_ok",
+        "third_no_vrz_touch",
+        "wait_bars",
+        "pre_entry_progress_pct",
+        "prior_bars_outside",
+        "line_crosses_today",
+        "prior_excursion_tgt_pct",
+    ]
+    has_diag = any(t.diagnostics is not None for t in trades)
+    if has_diag:
+        fieldnames.extend(diag_cols)
     with out_path.open("w", newline="", encoding="utf-8") as fh:
         writer = csv.DictWriter(fh, fieldnames=fieldnames)
         writer.writeheader()
@@ -255,6 +274,7 @@ def _write_csv(trades: list[BOFPureTrade], out_path: Path) -> None:
                     "failure_body_ratio": f"{t.failure_body_ratio:.4f}",
                     "failure_wick_ratio": f"{t.failure_wick_ratio:.4f}",
                     "trend_state": t.trend_state,
+                    **({c: t.diagnostics.get(c, "") for c in diag_cols} if (has_diag and t.diagnostics) else ({c: "" for c in diag_cols} if has_diag else {})),
                 }
             )
 

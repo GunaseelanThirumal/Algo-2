@@ -49,6 +49,7 @@ class _PendingBreakout:
     bem_vrz_ratio: float
     bo_body_ratio: float
     bo_wick_ratio: float
+    bars_inside: int = 0
 
 
 @dataclass(slots=True)
@@ -84,6 +85,7 @@ class BOFPureEngine:
         self._today_open: float | None = None
         self._prev_day_close: float | None = None
         self._today_gap_pct: float = 0.0
+        self._today_open_bar_range_pct: float = 0.0
         self._pending_breakouts: list[_PendingBreakout] = []
         self._pending_third_confirms: list[_PendingThirdBarConfirm] = []
         self._pending_entry_signal: BOFPureSignal | None = None
@@ -152,6 +154,7 @@ class BOFPureEngine:
             self._prev_day_close = self._prev_candle.close
             self._today_open = None
             self._today_gap_pct = 0.0
+            self._today_open_bar_range_pct = 0.0
             if not cfg.cross_day_inside_lookback:
                 self._day_closes.clear()
 
@@ -161,6 +164,8 @@ class BOFPureEngine:
                 self._today_gap_pct = abs(self._today_open - self._prev_day_close) / self._prev_day_close
             else:
                 self._today_gap_pct = 0.0
+            if candle.close > 0:
+                self._today_open_bar_range_pct = (candle.high - candle.low) / candle.close
 
         # 2. Fill pending next-bar-open entry signal at this bar's open
         if self._pending_entry_signal is not None:
@@ -184,6 +189,20 @@ class BOFPureEngine:
                     if lsig.failure_bar_time.date() != candle.timestamp.date():
                         continue
                     lorder.bars_waited += 1
+                    if cfg.record_diagnostics and lsig.diagnostics is not None:
+                        if lorder.bars_waited == 1:
+                            c_ok = (
+                                candle.close > lsig.failure_close
+                                if lsig.direction == "LONG"
+                                else candle.close < lsig.failure_close
+                            )
+                            nt_ok = (
+                                candle.low > lsig.zone.low
+                                if lsig.direction == "LONG"
+                                else candle.high < lsig.zone.high
+                            )
+                            lsig.diagnostics["third_confirm_ok"] = c_ok
+                            lsig.diagnostics["third_no_vrz_touch"] = nt_ok
                     touched = (
                         candle.low <= lsig.planned_entry
                         if lsig.direction == "LONG"
@@ -192,6 +211,16 @@ class BOFPureEngine:
                     if touched:
                         self._open_trade(lsig, entry_time=candle.timestamp, entry_price=lsig.planned_entry)
                     else:
+                        if cfg.record_diagnostics and lsig.diagnostics is not None:
+                            tdist = abs(lsig.planned_target - lsig.planned_entry)
+                            if tdist > 0:
+                                prog = (
+                                    (candle.high - lsig.planned_entry) / tdist
+                                    if lsig.direction == "LONG"
+                                    else (lsig.planned_entry - candle.low) / tdist
+                                )
+                                prev_p = float(lsig.diagnostics.get("pre_entry_progress_pct", 0.0))
+                                lsig.diagnostics["pre_entry_progress_pct"] = round(max(prev_p, prog * 100.0), 1)
                         missed_takeoff = False
                         if cfg.max_pre_entry_target_progress is not None:
                             frac = cfg.max_pre_entry_target_progress
@@ -345,6 +374,13 @@ class BOFPureEngine:
                 bem_vrz = bem / zone.width if zone.width > 0 else 0.0
                 if self._passes_bem_and_regime(bem_pct, bem_vrz, "SHORT"):
                     self.total_breakouts += 1
+                    b_in = 0
+                    if cfg.record_diagnostics:
+                        for c_val in reversed(self._day_closes):
+                            if c_val <= zone.high:
+                                b_in += 1
+                            else:
+                                break
                     self._pending_breakouts.append(
                         _PendingBreakout(
                             direction="SHORT",
@@ -355,6 +391,7 @@ class BOFPureEngine:
                             bem_vrz_ratio=bem_vrz,
                             bo_body_ratio=bo_body_ratio,
                             bo_wick_ratio=bo_wick_ratio,
+                            bars_inside=b_in,
                         )
                     )
 
@@ -376,6 +413,13 @@ class BOFPureEngine:
                 bem_vrz = bem / zone.width if zone.width > 0 else 0.0
                 if self._passes_bem_and_regime(bem_pct, bem_vrz, "LONG"):
                     self.total_breakouts += 1
+                    b_in = 0
+                    if cfg.record_diagnostics:
+                        for c_val in reversed(self._day_closes):
+                            if c_val >= zone.low:
+                                b_in += 1
+                            else:
+                                break
                     self._pending_breakouts.append(
                         _PendingBreakout(
                             direction="LONG",
@@ -386,6 +430,7 @@ class BOFPureEngine:
                             bem_vrz_ratio=bem_vrz,
                             bo_body_ratio=bo_body_ratio,
                             bo_wick_ratio=bo_wick_ratio,
+                            bars_inside=b_in,
                         )
                     )
 
@@ -550,6 +595,42 @@ class BOFPureEngine:
                     if excursion >= cfg.max_prior_excursion_target_ratio * target_dist:
                         return None
 
+        diag: dict[str, object] | None = None
+        if cfg.record_diagnostics:
+            broken_line = zone.high if pb.direction == "SHORT" else zone.low
+            vrz_w_pct = (zone.width / broken_line * 100.0) if broken_line > 0 else 0.0
+            fail_beyond_bo = (fail.high > bo.high) if pb.direction == "SHORT" else (fail.low < bo.low)
+            prior_bars = [b for b in self._today_bars if b.timestamp < bo.timestamp]
+            prior_out = sum(
+                1 for b in prior_bars
+                if (b.close > broken_line if pb.direction == "SHORT" else b.close < broken_line)
+            )
+            crosses = 0
+            for i in range(1, len(prior_bars)):
+                if (prior_bars[i - 1].close > broken_line) != (prior_bars[i].close > broken_line):
+                    crosses += 1
+            exc_pct = 0.0
+            tdist = abs(planned_target - planned_entry)
+            if prior_bars and tdist > 0:
+                if pb.direction == "SHORT":
+                    exc = max(0.0, max(b.high for b in prior_bars) - zone.high)
+                else:
+                    exc = max(0.0, zone.low - min(b.low for b in prior_bars))
+                exc_pct = exc / tdist * 100.0
+            diag = {
+                "open_gap_pct": round(self._today_gap_pct * 100.0, 3),
+                "open_bar_range_pct": round(self._today_open_bar_range_pct * 100.0, 3),
+                "vrz_width_pct": round(vrz_w_pct, 3),
+                "bars_inside_before_bo": pb.bars_inside,
+                "fail_beyond_bo": fail_beyond_bo,
+                "third_confirm_ok": False,
+                "third_no_vrz_touch": False,
+                "pre_entry_progress_pct": 0.0,
+                "prior_bars_outside": prior_out,
+                "line_crosses_today": crosses,
+                "prior_excursion_tgt_pct": round(exc_pct, 1),
+            }
+
         return BOFPureSignal(
             symbol=self.symbol,
             direction=pb.direction,
@@ -577,6 +658,7 @@ class BOFPureEngine:
             planned_sl=planned_sl,
             planned_risk_per_share=risk,
             planned_target=planned_target,
+            diagnostics=diag,
         )
 
     def _compute_target(self, direction: Direction, entry_price: float, risk: float) -> float | None:
@@ -644,6 +726,11 @@ class BOFPureEngine:
         if qty <= 0:
             return
 
+        trade_diag: dict[str, object] | None = None
+        if cfg.record_diagnostics and signal.diagnostics is not None:
+            trade_diag = dict(signal.diagnostics)
+            trade_diag["wait_bars"] = int((entry_time - signal.failure_bar_time).total_seconds() // 300)
+
         trade = BOFPureTrade(
             symbol=self.symbol,
             direction=signal.direction,
@@ -666,6 +753,7 @@ class BOFPureEngine:
             failure_body_ratio=signal.failure_body_ratio,
             failure_wick_ratio=signal.failure_wick_ratio,
             trend_state=signal.trend_state,
+            diagnostics=trade_diag,
         )
         self.open_trades.append(trade)
         self.trades.append(trade)

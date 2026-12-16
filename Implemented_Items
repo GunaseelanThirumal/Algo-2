@@ -723,3 +723,14 @@ Reused `run_bof_10y` and core engines across `752` symbols (`2016–2026`, `erro
   - **`zz_2atr_05pct + open_gap <= 1.0%`**: **`328` trades (`63:265`, EOD=42)**, **WR=`19.21%`**, **AvgR=`+0.3097R`**, **Gross=`+₹101,297.68`**, **PF=`1.391`** *(clears `~0.22R` friction hurdle across the 2-year sample!)*
     - Ledger: `output/BOF_Pure/bof_pure_zz2_p05_exc75_gap1_2025_2026.html` (`287,580` bytes) + `260` charts (`output/BOF_Pure/charts_zz2_p05_exc75_gap1_2025_2026/`)
 - Updated `docs/BOF_PURE_STRATEGY_SPEC.md` Section 10.
+
+
+### Unfiltered `2025–2026` Period Lens & Live Filter Columns (`BOF_Pure`)
+
+- Added `record_diagnostics: bool = False` (`--record-diagnostics`) to `bof_pure/models.py`, `bof_pure/engine.py`, and `run_bof_pure.py`, plus `test_record_diagnostics_populates_filter_metrics` in `tests/test_bof_pure_causal.py` (**22/22 passing** in `0.026s`).
+- Ran unfiltered `2025–2026` (`2024-12-01` warmup, `2025-01-01` to `2026-11-13`, `multi_pivot(3) + vrz_offset + swing_5m_zigzag 2×ATR`, all noise filters OFF):
+  - `58,866` trades (`12,073:46,793`, EOD=6,920), WR=`20.51%`, AvgR=`-0.0965R`, Gross=`-₹5,667,130.71`, PF=`0.877` → `output/BOF_Pure/bof_pure_unfiltered_2025_2026.csv`.
+- Built `build_bof_pure_lens_html.py` and generated:
+  - **Period Lens HTML:** `output/BOF_Pure/bof_pure_period_lens_2025_2026.html` (`node --check` passed; defaults to `2026-03-01..2026-03-31` and dynamically loads any `From..To` range from `23` monthly `.js` shards in `output/BOF_Pure/lens_data_2025_2026/`).
+  - **Charts:** `728` symbol chart HTML files in `output/BOF_Pure/charts_unfiltered_2025_2026/`.
+- Updated `docs/BOF_PURE_STRATEGY_SPEC.md` Section 11.

@@ -94,6 +94,7 @@ class BOFPureConfig:
     # --- Session timing (workspace Rule 3) ---
     eod_time: str = "15:10"  # IST cutoff for new entries and intraday square-off
     min_entry_price: float = 0.0  # Optional minimum share price filter
+    record_diagnostics: bool = False  # Record per-trade filter metrics for Period Lens audit
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,6 +157,7 @@ class BOFPureSignal:
     planned_sl: float
     planned_risk_per_share: float
     planned_target: float
+    diagnostics: dict[str, object] | None = None
 
 
 @dataclass(slots=True)
@@ -189,6 +191,7 @@ class BOFPureTrade:
     pnl: float = 0.0
     r_multiple: float = 0.0
     same_bar_conflict: bool = False
+    diagnostics: dict[str, object] | None = None
 
 
 @dataclass(frozen=True, slots=True)
