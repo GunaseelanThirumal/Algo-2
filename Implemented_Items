@@ -775,3 +775,15 @@ Reused `run_bof_10y` and core engines across `752` symbols (`2016–2026`, `erro
   - `ratio>=2.0, max_opp<=0.75%`: `N=42` (`8:34`, EOD=3), WR=`19.05%`, AvgR=`-0.1257R`, Gross=`-₹5,236`, PF=`0.844`
   - `ratio>=1.5, max_opp<=1.00%`: `N=50` (`10:40`, EOD=5), WR=`20.00%`, AvgR=`-0.1541R`, Gross=`-₹7,663`, PF=`0.806`
 - **Takeaway:** Cut `13–15` of the `23` winners because many genuine BOF traps happen at zones where price had visited the other side `> 0.5–1.0%` earlier in the prior 1–2 days. Keep defaults `None` (Rule 9).
+
+
+### Updated Approach-Ratio & Opposite-Spike Scan (`CASTROLIND` Fix, `BOF_Pure`)
+
+- Updated `bof_pure/engine.py` to capture immediate Phase-0 opposite-side wick pokes (e.g. `CASTROLIND` `10:15` `0.10%` wick vs `1.52%` approach = `15×`) before scanning the inside approach and prior opposite excursion (**25/25 unit tests passing** in `0.037s`).
+- **Updated Q1 2026 Side-by-Side (`752` symbols, ₹1,000 risk/trade):**
+  - Champion (`none`): `N=87` (`23:64`, EOD=14), WR=`26.44%`, AvgR=`+0.5331R`, Gross=`+₹46,357`, PF=`1.740`
+  - `r15_o050`: `N=63` (`14:49`, EOD=8), WR=`22.22%`, AvgR=`-0.0273R`, Gross=`-₹1,673`, PF=`0.965`
+  - `r15_o075`: `N=65` (`14:51`, EOD=8), WR=`21.54%`, AvgR=`-0.0572R`, Gross=`-₹3,669`, PF=`0.926`
+  - `r20_o075`: `N=58` (`12:46`, EOD=7), WR=`20.69%`, AvgR=`-0.0779R`, Gross=`-₹4,469`, PF=`0.900`
+  - `r15_o100`: `N=66` (`15:51`, EOD=9), WR=`22.73%`, AvgR=`-0.0323R`, Gross=`-₹2,091`, PF=`0.958`
+- Rebuilt 5-version comparison ledger: `output/BOF_Pure/bof_pure_approach_comparison_2026_Jan_Mar.html` (`87` trades, `118,745` bytes).

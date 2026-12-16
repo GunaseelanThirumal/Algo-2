@@ -481,23 +481,42 @@ class BOFPureEngine:
         if cfg.approach_min_ratio is not None or cfg.max_opposite_spike_pct is not None:
             d_approach = 0.0
             d_opposite = 0.0
-            in_opposite = False
+            # Phase 0 (Step A): any immediate opposite-side wick/poke right before BO (e.g. t-1)
+            # Phase 1 (Step B): contiguous inside/approach excursion (farthest point inside)
+            # Phase 2 (Step C): if no Phase-0 poke, immediate prior opposite-side excursion (Option A)
+            phase = 0
             for b in reversed(self._recent_bars):
-                is_opp = (b.close > line) if direction == "SHORT" else (b.close < line)
-                if not in_opposite:
-                    if is_opp:
-                        in_opposite = True
-                        opp_d = (b.high - line) if direction == "SHORT" else (line - b.low)
+                is_opp_close = (b.close > line) if direction == "SHORT" else (b.close < line)
+                is_opp_wick = (b.high > line) if direction == "SHORT" else (b.low < line)
+                app_d = (line - b.low) if direction == "SHORT" else (b.high - line)
+                opp_d = (b.high - line) if direction == "SHORT" else (line - b.low)
+
+                if phase == 0:
+                    if is_opp_wick:
+                        if opp_d > d_opposite:
+                            d_opposite = opp_d
+                        if not is_opp_close and app_d > d_approach:
+                            d_approach = app_d
+                        if is_opp_close:
+                            continue
+                        phase = 1
+                    else:
+                        phase = 1
+                        if app_d > d_approach:
+                            d_approach = app_d
+                elif phase == 1:
+                    if is_opp_close:
+                        if d_opposite > 0:
+                            break  # Already found immediate opposite poke in Phase 0
+                        phase = 2
                         if opp_d > d_opposite:
                             d_opposite = opp_d
                     else:
-                        app_d = (line - b.low) if direction == "SHORT" else (b.high - line)
                         if app_d > d_approach:
                             d_approach = app_d
                 else:
-                    if not is_opp:
-                        break  # Option A: stop once we exit the immediate opposite-side excursion
-                    opp_d = (b.high - line) if direction == "SHORT" else (line - b.low)
+                    if not is_opp_close:
+                        break
                     if opp_d > d_opposite:
                         d_opposite = opp_d
             if d_opposite > 0:
