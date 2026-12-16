@@ -580,6 +580,23 @@ class TestBOFPureCausal(unittest.TestCase):
         det._record_pivot(VRZPivot("low", 102.0, 102.0, 103.0, t0, t0, t0, 5))   # lower low replaces 104
         self.assertEqual([(p.kind, p.price) for p in det.pivots], [("high", 112.0), ("low", 102.0)])
 
+    def test_approach_ratio_and_max_opposite_spike_filter(self) -> None:
+        seed, t = _seed_vrz_pair_candles()
+        # VRZ High = 110, VRZ Low = 100.
+        # Prior opposite excursion above 110 up to 113 (+3 pts = 2.73% > 1.0% cap)
+        # followed by dip to 105 (5 pts below 110 -> ratio 5/3 = 1.67x)
+        seq = [
+            Candle(t, 109.0, 113.0, 108.5, 112.0),                         # above 110 (+3.0 = 2.73%)
+            Candle(t + timedelta(minutes=5), 112.0, 112.5, 110.5, 111.0),  # stays above 110 (no BOF)
+            Candle(t + timedelta(minutes=10), 111.0, 111.2, 105.0, 106.0), # inside (-5.0)
+            Candle(t + timedelta(minutes=15), 108.5, 112.0, 108.0, 111.5), # BO above 110
+            Candle(t + timedelta(minutes=20), 111.5, 112.0, 105.0, 107.0), # FAIL
+            Candle(t + timedelta(minutes=25), 107.0, 107.5, 103.0, 104.0), # Exit/fill
+        ]
+        # Ratio=1.5 alone passes (5.0 >= 1.5*3.0), but max_opposite_spike_pct=0.01 (1%) blocks the 2.73% spike
+        self.assertEqual(len(BOFPureEngine("TEST", BOFPureConfig(approach_min_ratio=1.5)).run(seed + seq)), 1)
+        self.assertEqual(BOFPureEngine("TEST", BOFPureConfig(approach_min_ratio=1.5, max_opposite_spike_pct=0.01)).run(seed + seq), [])
+
 
 if __name__ == "__main__":
     unittest.main()

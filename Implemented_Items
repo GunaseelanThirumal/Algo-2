@@ -763,3 +763,15 @@ Reused `run_bof_10y` and core engines across `752` symbols (`2016–2026`, `erro
   - `pool_only + alternate + intraday_add`: `N=275` (`56:219`), WR=`20.36%`, AvgR=`+0.0310R`, Gross=`+₹8,541`, PF=`1.040`
   - `pool_only + alternate + intraday_add + sp03`: `N=259` (`54:205`), WR=`20.85%`, AvgR=`+0.0626R`, Gross=`+₹16,300`, PF=`1.081` *(0.3% spacing helped)*
   - `+ min_inside=3`: `N=168` (`29:139`), WR=`17.26%`, AvgR=`-0.2188R`, Gross=`-₹36,618`, PF=`0.732` *(too strict)*
+
+
+### Approach-Ratio & Opposite-Spike Filter (`--approach-min-ratio`, `--max-opposite-spike-pct`) — Rejected (`BOF_Pure`)
+
+- Added configurable `approach_min_ratio: float | None = None` (`--approach-min-ratio`) and `max_opposite_spike_pct: float | None = None` (`--max-opposite-spike-pct`) to `bof_pure/models.py`, `bof_pure/engine.py`, `run_bof_pure.py`, and `test_approach_ratio_and_max_opposite_spike_filter` in `tests/test_bof_pure_causal.py` (**25/25 passing** in `0.041s`).
+- **Q1 2026 Side-by-Side (on top of `zz_2atr_05pct + exc75 + gap<=1%`, `752` symbols, ₹1,000 risk/trade):**
+  - Champion (`none`): `N=87` (`23:64`, EOD=14), WR=`26.44%`, AvgR=`+0.5331R`, Gross=`+₹46,357`, PF=`1.740`
+  - `ratio>=1.5, max_opp<=0.50%`: `N=44` (`9:35`, EOD=4), WR=`20.45%`, AvgR=`-0.0974R`, Gross=`-₹4,248`, PF=`0.877`
+  - `ratio>=1.5, max_opp<=0.75%`: `N=47` (`9:38`, EOD=4), WR=`19.15%`, AvgR=`-0.1550R`, Gross=`-₹7,243`, PF=`0.807`
+  - `ratio>=2.0, max_opp<=0.75%`: `N=42` (`8:34`, EOD=3), WR=`19.05%`, AvgR=`-0.1257R`, Gross=`-₹5,236`, PF=`0.844`
+  - `ratio>=1.5, max_opp<=1.00%`: `N=50` (`10:40`, EOD=5), WR=`20.00%`, AvgR=`-0.1541R`, Gross=`-₹7,663`, PF=`0.806`
+- **Takeaway:** Cut `13–15` of the `23` winners because many genuine BOF traps happen at zones where price had visited the other side `> 0.5–1.0%` earlier in the prior 1–2 days. Keep defaults `None` (Rule 9).

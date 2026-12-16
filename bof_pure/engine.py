@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass
 from datetime import date, datetime, time
 from math import floor
@@ -81,6 +82,7 @@ class BOFPureEngine:
         # State tracking
         self._prev_candle: Candle | None = None
         self._day_closes: list[float] = []
+        self._recent_bars: deque[Candle] = deque(maxlen=150)
         self._today_bars: list[Candle] = []
         self._today_open: float | None = None
         self._prev_day_close: float | None = None
@@ -329,6 +331,7 @@ class BOFPureEngine:
         if self.swings is not None:
             self.swings.update(candle)
         self._day_closes.append(candle.close)
+        self._recent_bars.append(candle)
         self._today_bars.append(candle)
         if len(self._day_closes) > 200:
             del self._day_closes[:-100]
@@ -474,6 +477,36 @@ class BOFPureEngine:
                     crosses += 1
             if crosses >= cfg.max_line_crosses_today:
                 return False
+
+        if cfg.approach_min_ratio is not None or cfg.max_opposite_spike_pct is not None:
+            d_approach = 0.0
+            d_opposite = 0.0
+            in_opposite = False
+            for b in reversed(self._recent_bars):
+                is_opp = (b.close > line) if direction == "SHORT" else (b.close < line)
+                if not in_opposite:
+                    if is_opp:
+                        in_opposite = True
+                        opp_d = (b.high - line) if direction == "SHORT" else (line - b.low)
+                        if opp_d > d_opposite:
+                            d_opposite = opp_d
+                    else:
+                        app_d = (line - b.low) if direction == "SHORT" else (b.high - line)
+                        if app_d > d_approach:
+                            d_approach = app_d
+                else:
+                    if not is_opp:
+                        break  # Option A: stop once we exit the immediate opposite-side excursion
+                    opp_d = (b.high - line) if direction == "SHORT" else (line - b.low)
+                    if opp_d > d_opposite:
+                        d_opposite = opp_d
+            if d_opposite > 0:
+                if cfg.max_opposite_spike_pct is not None and line > 0:
+                    if (d_opposite / line) > cfg.max_opposite_spike_pct:
+                        return False
+                if cfg.approach_min_ratio is not None:
+                    if d_approach < cfg.approach_min_ratio * d_opposite:
+                        return False
 
         return True
 

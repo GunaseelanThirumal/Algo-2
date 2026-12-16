@@ -95,6 +95,8 @@ def _parse_args() -> argparse.Namespace:
     p.add_argument("--max-prior-excursion-target-ratio", type=float, default=None)
     p.add_argument("--max-opening-gap-outside-vrz-pct", type=float, default=None)
     p.add_argument("--max-opening-gap-pct", type=float, default=None)
+    p.add_argument("--approach-min-ratio", type=float, default=None)
+    p.add_argument("--max-opposite-spike-pct", type=float, default=None)
     p.add_argument("--regime-filter", choices=["none", "swing_structure"], default="none")
 
     # Execution, Risk, Reward & Session rules
@@ -171,6 +173,8 @@ def _build_config(args: argparse.Namespace) -> BOFPureConfig:
         max_prior_excursion_target_ratio=args.max_prior_excursion_target_ratio,
         max_opening_gap_outside_vrz_pct=args.max_opening_gap_outside_vrz_pct,
         max_opening_gap_pct=args.max_opening_gap_pct,
+        approach_min_ratio=args.approach_min_ratio,
+        max_opposite_spike_pct=args.max_opposite_spike_pct,
         regime_filter=args.regime_filter,
         execution_mode=args.execution_mode,
         entry_offset_pct=args.entry_offset_pct,

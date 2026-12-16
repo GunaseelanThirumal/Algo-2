@@ -68,6 +68,8 @@ class BOFPureConfig:
     max_prior_excursion_target_ratio: float | None = None  # Skip if prior excursion outside VRZ today >= R * |Target - Entry|
     max_opening_gap_outside_vrz_pct: float | None = None  # Skip if day open gapped > X fraction outside VRZ line
     max_opening_gap_pct: float | None = None  # Skip whole day if |today_open - prev_day_close| / prev_day_close > X
+    approach_min_ratio: float | None = None  # Require D_approach >= ratio * D_opposite (Option A)
+    max_opposite_spike_pct: float | None = None  # Skip if D_opposite / line > X (not a tiny spike)
     regime_filter: RegimeFilter = "none"  # Default "none" (pure indicator-free)
 
     # --- Execution, Risk & Reward rules (Sec. 12.5-12.6, 13.4-13.6, 14.1-14.3) ---
