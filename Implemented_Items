@@ -631,3 +631,15 @@ Reused `run_bof_10y` and core engines across `752` symbols (`2016–2026`, `erro
   - `max_entry_wait_bars = 3` *(3 fill bars after 3rd-candle confirm)*: Trades=`153` (`32:121`, `EOD=26`), WR=`20.92%`, **AvgR=`+0.2047R`**, **Gross=`+₹31,312.77`**, **PF=`1.263`**
   - **`max_entry_wait_bars = 2`** *(exact 3 candles after failure candle, incl. 3rd-candle confirm)*: Trades=`126` (`28:98`, `EOD=23`), **WR=`22.22%`**, **AvgR=`+0.2549R`**, **Gross=`+₹32,113.56`**, **PF=`1.335`**
 - **Takeaway:** Monotonic improvement — tightening the limit fill window directly eliminates the stale adverse-pullback trap, cutting trades by `39%` while raising gross profit by **`+71%`** (`+₹18,779 → +₹32,114`, `PF 1.116 → 1.335`).
+
+
+### Missed-Takeoff Rule (`--max-pre-entry-target-progress 0.50`) — New Best `PF 1.391` (`BOF_Pure`)
+
+- Added configurable `max_pre_entry_target_progress: float | None = None` (`--max-pre-entry-target-progress`) to `bof_pure/models.py`, `bof_pure/engine.py`, `run_bof_pure.py`, and unit test in `tests/test_bof_pure_causal.py` (**18/18 passing**).
+  - Cancels pending `vrz_offset` limit order if price reaches `>= 50%` of the distance from Entry to Target before filling Entry (checked on both the 3rd-candle confirmation bar and every waiting bar).
+- **Q1 2026 Full-Universe Side-by-Side (`730` active symbols, `multi_pivot(3)` + `prev_pivot(≥0.5%)` + `clean_combo` + `vrz_offset 0.1%/0.1%` + `minW≥1.5%`, ₹1,000 fixed risk/trade):**
+  - `w=2`, no cancel: Trades=`126` (`28:98`, `EOD=23`), WR=`22.22%`, AvgR=`+0.2549R`, Gross=`+₹32,113.56`, PF=`1.335`
+  - **`w=2` + `miss50`**: Trades=`119` (`27:92`, `EOD=23`), **WR=`22.69%`**, **AvgR=`+0.2951R`**, **Gross=`+₹35,117.57`**, **PF=`1.391`**
+  - `w=3`, no cancel: Trades=`153` (`32:121`, `EOD=26`), WR=`20.92%`, AvgR=`+0.2047R`, Gross=`+₹31,312.77`, PF=`1.263`
+  - **`w=3` + `miss50`**: Trades=`139` (`30:109`, `EOD=25`), WR=`21.58%`, **AvgR=`+0.2854R`**, **Gross=`+₹39,666.75`**, **PF=`1.371`**
+- **Takeaway:** Cancelling missed-takeoff orders boosted **every single metric** on both `w=2` (`PF 1.335 → 1.391`) and `w=3` (`PF 1.263 → 1.371`). Default remains `None` pending user decision (Rule 9).

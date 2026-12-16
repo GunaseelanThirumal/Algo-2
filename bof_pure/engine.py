@@ -170,11 +170,21 @@ class BOFPureEngine:
                     )
                     if touched:
                         self._open_trade(lsig, entry_time=candle.timestamp, entry_price=lsig.planned_entry)
-                    elif (
-                        cfg.max_entry_wait_bars is None
-                        or lorder.bars_waited < cfg.max_entry_wait_bars
-                    ):
-                        still_pending.append(lorder)
+                    else:
+                        missed_takeoff = False
+                        if cfg.max_pre_entry_target_progress is not None:
+                            frac = cfg.max_pre_entry_target_progress
+                            if lsig.direction == "LONG":
+                                cutoff_px = lsig.planned_entry + frac * (lsig.planned_target - lsig.planned_entry)
+                                missed_takeoff = candle.high >= cutoff_px
+                            else:
+                                cutoff_px = lsig.planned_entry - frac * (lsig.planned_entry - lsig.planned_target)
+                                missed_takeoff = candle.low <= cutoff_px
+                        if not missed_takeoff and (
+                            cfg.max_entry_wait_bars is None
+                            or lorder.bars_waited < cfg.max_entry_wait_bars
+                        ):
+                            still_pending.append(lorder)
                 self._pending_limit_signals = still_pending
             else:
                 self._pending_limit_signals.clear()
@@ -204,6 +214,17 @@ class BOFPureEngine:
                             ok = candle.high < pending.signal.zone.high
                         else:
                             ok = candle.low > pending.signal.zone.low
+                    if ok and cfg.max_pre_entry_target_progress is not None and cfg.execution_mode == "vrz_offset":
+                        frac = cfg.max_pre_entry_target_progress
+                        sig0 = pending.signal
+                        if sig0.direction == "LONG":
+                            cutoff_px = sig0.planned_entry + frac * (sig0.planned_target - sig0.planned_entry)
+                            if candle.high >= cutoff_px:
+                                ok = False
+                        else:
+                            cutoff_px = sig0.planned_entry - frac * (sig0.planned_entry - sig0.planned_target)
+                            if candle.low <= cutoff_px:
+                                ok = False
                     if ok:
                         updated_sig = BOFPureSignal(
                             **{

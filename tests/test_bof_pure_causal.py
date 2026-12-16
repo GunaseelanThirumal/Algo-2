@@ -414,6 +414,23 @@ class TestBOFPureCausal(unittest.TestCase):
         self.assertEqual(BOFPureEngine("TEST", BOFPureConfig(uncrossed_vrz_mode="close")).run(seed + seq), [])
         self.assertEqual(BOFPureEngine("TEST", BOFPureConfig(uncrossed_vrz_mode="wick")).run(seed + seq), [])
 
+    def test_max_pre_entry_target_progress_cancels_missed_takeoff(self) -> None:
+        seed, t = _seed_vrz_pair_candles()  # VRZ Low=90, High=110
+        # Entry = 90 * 1.001 = 90.09, Target = 90.09 * 1.01 = 90.9909, 50% mark = 90.54045
+        seq = [
+            Candle(t, 95, 96, 91, 92),
+            Candle(t + timedelta(minutes=5), 92, 91, 87, 88),   # downside BO
+            Candle(t + timedelta(minutes=10), 88, 93, 86, 92),  # FAIL back inside
+            # Next bar stays above Entry (low=90.20 > 90.09) AND crosses 50% mark (high=90.80 >= 90.54)
+            Candle(t + timedelta(minutes=15), 90.30, 90.80, 90.20, 90.70),
+            # Following bar pulls back to Entry (90.05) -> MUST be cancelled when progress=0.50!
+            Candle(t + timedelta(minutes=20), 90.70, 90.70, 90.05, 90.10),
+        ]
+        cfg_open = BOFPureConfig(execution_mode="vrz_offset", entry_offset_pct=0.001, sl_offset_pct=0.001, target_pct=0.01, max_entry_wait_bars=3, max_pre_entry_target_progress=None)
+        self.assertEqual(len(BOFPureEngine("TEST", cfg_open).run(seed + seq)), 1)
+        cfg_cancel = BOFPureConfig(execution_mode="vrz_offset", entry_offset_pct=0.001, sl_offset_pct=0.001, target_pct=0.01, max_entry_wait_bars=3, max_pre_entry_target_progress=0.50)
+        self.assertEqual(BOFPureEngine("TEST", cfg_cancel).run(seed + seq), [])
+
     def test_prefix_invariance_zero_lookahead(self) -> None:
         seed, t = _seed_vrz_pair_candles()
         prefix = seed + [

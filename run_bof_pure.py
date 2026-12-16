@@ -97,6 +97,7 @@ def _parse_args() -> argparse.Namespace:
     p.add_argument("--min-target-pct", type=float, default=0.005)
     p.add_argument("--min-vrz-width-pct", type=float, default=None)
     p.add_argument("--max-entry-wait-bars", type=int, default=None)
+    p.add_argument("--max-pre-entry-target-progress", type=float, default=None)
     p.add_argument("--entry-fill-mode", choices=["next_open", "failure_close"], default="next_open")
     p.add_argument("--sl-anchor", choices=["failure_candle", "two_bar_extreme"], default="failure_candle")
     p.add_argument("--sl-buffer-pct", type=float, default=0.0)
@@ -150,6 +151,7 @@ def _build_config(args: argparse.Namespace) -> BOFPureConfig:
         min_target_pct=args.min_target_pct,
         min_vrz_width_pct=args.min_vrz_width_pct,
         max_entry_wait_bars=args.max_entry_wait_bars,
+        max_pre_entry_target_progress=args.max_pre_entry_target_progress,
         entry_fill_mode=args.entry_fill_mode,
         sl_anchor=args.sl_anchor,
         sl_buffer_pct=args.sl_buffer_pct,

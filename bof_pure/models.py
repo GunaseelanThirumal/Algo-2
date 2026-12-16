@@ -70,6 +70,7 @@ class BOFPureConfig:
     min_target_pct: float = 0.005  # Used when target_mode == "prev_pivot" (>= 0.5% from Entry)
     min_vrz_width_pct: float | None = None  # Optional min (VRZ_high - VRZ_low) / broken_line (e.g. 0.015 = 1.5%)
     max_entry_wait_bars: int | None = None  # Max 5m bars to wait for vrz_offset limit fill (None = EOD)
+    max_pre_entry_target_progress: float | None = None  # Cancel limit order if price hits X fraction (e.g. 0.5) of target before fill
     entry_fill_mode: EntryFillMode = "next_open"  # Zero-lookahead default: open of t+2
     sl_anchor: SLAnchorMode = "failure_candle"  # Sec. 12.5 & 14.8 summary
     sl_buffer_pct: float = 0.0  # Optional buffer outside extreme candle
