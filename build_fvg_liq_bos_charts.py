@@ -1,11 +1,14 @@
-"""Generate offline TradingView-style HTML5 Canvas charts for FVG + Liquidity + BOS trades.
+"""Generate TradingView-style offline interactive HTML charts for FVG + Liquidity + BOS trades.
 
-Each symbol gets `charts/fvg_liq_bos_q1_2026/<SYMBOL>.html`, supporting:
-  - Deep-linking via ?date=YYYY-MM-DD&entry=HH:MM
-  - 5m / 15m timeframe toggle
-  - Shaded FVG Zone box, Liquidity level, BOS level, Entry / SL / 1:1.5 BE / 3R Target lines
-  - Trade selector, zoom/pan, Fit View, crosshair OHLC tooltip
-  - Zero external CDN dependencies (works offline from file:///)
+Matches the full feature set of output/BOF_Pure/charts_w2_miss50_exc75/*.html:
+  - Top bar: 5m / 15m toggle, Fit View, Auto Y, Jump to Latest, Draw Y Line, trade selector
+  - Causal Bar Replay sidebar: slider, -1/+1 Bar (Arrow keys), Play/Pause, step size (1/2/3/5/10),
+    Hide Future Candles, Focus Trade Candle (till Trade End), Click-to-jump Replay, -1/+1 Day, Prev/Next Trade
+  - Yellow User Lines card: draw click-to-place horizontal reference lines, Show/Hide, Snap OHLC, Clear, List
+  - Active FVG / LIQ / BOS card & Trade Decision Audit card
+  - Manual Review card (localStorage): Decision dropdown, reason notes with word counter, Save, Export CSV
+  - Cursor-anchored X zoom, Y-axis drag/wheel zoom, smooth XY pan, crosshair price/time pills
+  - Zero external CDN dependencies (pure HTML5 Canvas, works offline from file:///)
 """
 
 from __future__ import annotations
@@ -16,7 +19,6 @@ import html
 import json
 from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor, as_completed
-from datetime import datetime
 from pathlib import Path
 
 from data_loader.csv_loader import load_symbol_5m_candles
@@ -41,41 +43,44 @@ def _load_all_trades() -> dict[str, list[dict]]:
                 grouped[r["Symbol"]].append(
                     {
                         "var": var_label,
-                        "side": r["Side"],
-                        "fvg_time": r["FVG_Time"],
-                        "bos_time": r["BOS_Time"],
-                        "confirm_time": r["Confirm_Time"],
-                        "entry_time": r["Entry_Time"],
-                        "exit_time": r["Exit_Time"],
+                        "direction": r["Side"],
+                        "fvg_ts": r["FVG_Time"],
+                        "bos_ts": r["BOS_Time"],
+                        "confirm_ts": r["Confirm_Time"],
+                        "entry_ts": r["Entry_Time"],
+                        "exit_ts": r["Exit_Time"],
                         "date": r["Entry_Time"][:10],
                         "entry_hhmm": r["Entry_Time"][11:16],
+                        "exit_hhmm": r["Exit_Time"][11:16] if r["Exit_Time"] else "",
                         "fvg_low": float(r["FVG_Low"]),
                         "fvg_high": float(r["FVG_High"]),
                         "liq_level": float(r["Liq_Level"]),
                         "bos_level": float(r["BOS_Level"]),
                         "entry_price": float(r["Entry_Price"]),
-                        "initial_sl": float(r["Initial_SL"]),
+                        "sl_price": float(r["Initial_SL"]),
                         "target_price": float(r["Target_Price"]),
                         "exit_price": float(r["Exit_Price"]),
+                        "sl_pct": float(r["SL_Pct"]),
                         "be": r["BE_Triggered"].strip().lower() == "true",
                         "exit_reason": r["Exit_Reason"],
+                        "qty": int(r["Qty"]),
                         "pnl_pct": float(r["PnL_Pct"]),
-                        "r_mult": float(r["R_Multiple"]),
-                        "pnl_rs": float(r["PnL_Rs"]),
+                        "r_multiple": float(r["R_Multiple"]),
+                        "pnl": float(r["PnL_Rs"]),
                     }
                 )
     for sym in grouped:
-        grouped[sym].sort(key=lambda x: (x["entry_time"], x["var"]))
+        grouped[sym].sort(key=lambda x: (x["entry_ts"], x["var"]))
     return dict(grouped)
 
 
 def _resample_15m(bars_5m: list[list]) -> list[list]:
-    """Aggregate [ts_sec, o, h, l, c, v, label] into 15m buckets."""
+    """Aggregate [ts_str, o, h, l, c] into 15m buckets."""
     out: list[list] = []
     cur_key = None
     cur = None
     for b in bars_5m:
-        dt_str = b[6]  # "YYYY-MM-DD HH:MM"
+        dt_str = b[0]  # "YYYY-MM-DD HH:MM"
         minute = int(dt_str[14:16])
         bmin = (minute // 15) * 15
         key = f"{dt_str[:14]}{bmin:02d}"
@@ -83,282 +88,699 @@ def _resample_15m(bars_5m: list[list]) -> list[list]:
             if cur is not None:
                 out.append(cur)
             cur_key = key
-            cur = [b[0], b[1], b[2], b[3], b[4], b[5], key]
+            cur = [key, b[1], b[2], b[3], b[4]]
         else:
             if b[2] > cur[2]:
                 cur[2] = b[2]
             if b[3] < cur[3]:
                 cur[3] = b[3]
             cur[4] = b[4]
-            cur[5] += b[5]
     if cur is not None:
         out.append(cur)
     return out
 
 
-def _render_chart_html(symbol: str, bars_5m: list[list], bars_15m: list[list], trades: list[dict]) -> str:
+def _render_symbol_html(symbol: str, bars_5m: list[list], bars_15m: list[list], trades: list[dict]) -> str:
     safe_sym = html.escape(symbol)
     payload = json.dumps({"s": symbol, "b5": bars_5m, "b15": bars_15m, "t": trades}, separators=(",", ":"))
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
-<title>{safe_sym} — FVG + LIQ + BOS Chart</title>
+<title>{safe_sym} — FVG + LIQ + BOS</title>
 <style>
+  :root {{ --bg:#131722; --panel:#1e222d; --border:#2a2e39; --txt:#d1d4dc; --muted:#787b86; --up:#26a69a; --dn:#ef5350; --acc:#2962ff; }}
   * {{ box-sizing:border-box; }}
-  body {{ margin:0; background:#131722; color:#d1d4dc; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; height:100vh; display:flex; flex-direction:column; overflow:hidden; }}
-  .topbar {{ display:flex; align-items:center; gap:10px; padding:8px 14px; background:#1e222d; border-bottom:1px solid #2a2e39; flex-wrap:wrap; }}
-  .sym {{ font-size:16px; font-weight:700; color:#fff; }}
-  button, select {{ background:#262b38; color:#d1d4dc; border:1px solid #363a45; border-radius:5px; padding:4px 10px; font-size:12px; cursor:pointer; }}
-  button:hover {{ border-color:#4ea1ff; color:#fff; }}
-  button.active {{ background:#2962ff; border-color:#4ea1ff; color:#fff; font-weight:600; }}
-  .main {{ flex:1; display:flex; min-height:0; }}
-  .chart-wrap {{ flex:1; position:relative; min-width:0; }}
+  body {{ margin:0; background:var(--bg); color:var(--txt); font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; height:100vh; display:flex; flex-direction:column; overflow:hidden; }}
+  .topbar {{ display:flex; align-items:center; gap:7px; padding:7px 12px; background:var(--panel); border-bottom:1px solid var(--border); flex-wrap:wrap; }}
+  .symbol-badge {{ font-size:15px; font-weight:700; color:#fff; margin-right:4px; }}
+  .btn {{ background:#131722; color:var(--txt); border:1px solid #363a45; border-radius:5px; padding:4px 9px; font-size:11.5px; cursor:pointer; }}
+  .btn:hover {{ border-color:#4ea1ff; color:#fff; }}
+  .btn.active, .btn-primary {{ background:var(--acc); border-color:#4ea1ff; color:#fff; font-weight:600; }}
+  .btn-group {{ display:flex; gap:3px; }}
+  .meta-pill {{ font-size:11px; color:#9aa0ad; background:#131722; border:1px solid var(--border); border-radius:4px; padding:3px 7px; font-variant-numeric:tabular-nums; }}
+  .workspace {{ flex:1; min-height:0; display:flex; overflow:hidden; }}
+  .chart-wrap {{ position:relative; flex:1; min-width:0; min-height:0; }}
   canvas {{ width:100%; height:100%; display:block; cursor:crosshair; }}
-  .side {{ width:290px; background:#1e222d; border-left:1px solid #2a2e39; padding:12px; overflow:auto; font-size:12px; }}
-  .card {{ background:#131722; border:1px solid #2a2e39; border-radius:6px; padding:10px; margin-bottom:10px; }}
-  .card h3 {{ margin:0 0 8px 0; font-size:12px; text-transform:uppercase; color:#787b86; }}
-  .kv {{ display:flex; justify-content:space-between; margin:4px 0; font-variant-numeric:tabular-nums; }}
-  .k {{ color:#787b86; }}
-  .v {{ color:#fff; font-weight:600; }}
-  .pos {{ color:#26a69a; }}
-  .neg {{ color:#ef5350; }}
-  #hud {{ position:absolute; left:12px; top:10px; background:rgba(19,23,34,0.82); padding:5px 9px; border-radius:5px; font-size:11.5px; pointer-events:none; font-variant-numeric:tabular-nums; }}
+  .ohlc-hud {{ position:absolute; top:8px; left:10px; font-size:11.5px; font-variant-numeric:tabular-nums; background:rgba(19,23,34,0.86); padding:3px 8px; border-radius:4px; pointer-events:none; border:1px solid rgba(42,46,57,0.7); }}
+  .sidebar {{ width:300px; min-width:270px; max-width:340px; background:#181c27; border-left:1px solid var(--border); overflow-y:auto; padding:8px; display:flex; flex-direction:column; gap:8px; }}
+  .card {{ background:var(--panel); border:1px solid var(--border); border-radius:6px; padding:8px 10px; }}
+  .card-title {{ display:flex; align-items:center; justify-content:space-between; font-size:11px; font-weight:700; text-transform:uppercase; color:#d1d4dc; margin-bottom:6px; letter-spacing:0.3px; }}
+  .replay-row {{ display:flex; gap:4px; align-items:center; margin-top:5px; flex-wrap:wrap; }}
+  .replay-row .btn {{ flex:1; text-align:center; padding:4px 5px; font-size:11px; }}
+  .step-btn {{ min-width:26px; padding:2px 4px !important; }}
+  .chk-row {{ display:flex; align-items:center; gap:6px; font-size:11.5px; color:var(--txt); margin-top:5px; cursor:pointer; user-select:none; }}
+  .chk-row input {{ margin:0; cursor:pointer; }}
+  input[type="range"] {{ width:100%; accent-color:var(--acc); }}
+  .pos {{ color:var(--up); }} .neg {{ color:var(--dn); }} .warn {{ color:#f5c542; }} .muted {{ color:var(--muted); }}
+  .kv {{ display:flex; justify-content:space-between; font-size:11.5px; padding:2px 0; border-bottom:1px solid rgba(42,46,57,0.45); font-variant-numeric:tabular-nums; }}
+  .kv:last-child {{ border-bottom:none; }}
+  .line-item {{ display:flex; align-items:center; justify-content:space-between; font-size:11px; background:#131722; padding:3px 6px; border-radius:4px; font-variant-numeric:tabular-nums; }}
+  .line-del {{ color:#ef5350; cursor:pointer; font-weight:700; padding:0 4px; }}
+  textarea, select {{ background:#131722; color:var(--txt); border:1px solid #363a45; border-radius:4px; padding:4px 6px; font-size:11.5px; }}
+  .badge {{ display:inline-block; padding:1px 6px; border-radius:4px; font-size:10px; font-weight:700; }}
+  .b-long {{ background:#1b4d3e; color:#26a69a; }} .b-short {{ background:#4a2026; color:#ef5350; }}
 </style>
 </head>
 <body>
-<div class="topbar">
-  <span class="sym">{safe_sym} · NSE</span>
-  <button id="btn5m" onclick="setTf('5m')">5m</button>
-  <button id="btn15m" class="active" onclick="setTf('15m')">15m</button>
-  <select id="tradeSel" onchange="selectTrade(this.value)"></select>
-  <button onclick="focusSelectedTrade()">Focus Trade</button>
-  <button onclick="zoom(0.75)">Zoom +</button>
-  <button onclick="zoom(1.33)">Zoom -</button>
-</div>
-<div class="main">
-  <div class="chart-wrap">
-    <canvas id="cv"></canvas>
-    <div id="hud">Move cursor over candles</div>
-  </div>
-  <div class="side">
-    <div class="card" id="auditCard"><h3>Trade Audit</h3></div>
-    <div class="card">
-      <h3>Overlay Legend</h3>
-      <div class="kv"><span class="k">Purple Box</span><span class="v" style="color:#ab47bc;">FVG Zone</span></div>
-      <div class="kv"><span class="k">Amber Dashed</span><span class="v" style="color:#ffb74d;">Liquidity Level</span></div>
-      <div class="kv"><span class="k">Cyan Dashed</span><span class="v" style="color:#26c6da;">BOS Level</span></div>
-      <div class="kv"><span class="k">Blue Line</span><span class="v" style="color:#4ea1ff;">Entry</span></div>
-      <div class="kv"><span class="k">Red Line</span><span class="v" style="color:#ef5350;">Initial SL</span></div>
-      <div class="kv"><span class="k">Green Line</span><span class="v" style="color:#26a69a;">3R Target</span></div>
+  <div class="topbar">
+    <span class="symbol-badge" id="symLabel">{safe_sym}</span>
+    <div class="btn-group">
+      <button class="btn active" id="btn5m" data-tf="5m">5m</button>
+      <button class="btn" id="btn15m" data-tf="15m">15m</button>
     </div>
+    <button class="btn" id="fitBtn">Fit View</button>
+    <button class="btn active" id="autoYBtn" title="Auto-scale Y axis to visible candles">Auto Y</button>
+    <button class="btn" id="latestBtn">Jump to Latest</button>
+    <button class="btn" id="drawYLineBtn" title="Click chart to add yellow horizontal reference line">Draw Y Line</button>
+    <select id="tradeSel" style="max-width:290px;"></select>
+    <span class="meta-pill" id="cfgPill">FVG+LIQ+BOS</span>
+    <span class="meta-pill" id="asOfPill">As of: —</span>
   </div>
-</div>
+
+  <div class="workspace">
+    <div class="chart-wrap">
+      <canvas id="cv"></canvas>
+      <div class="ohlc-hud" id="hud">Hover candles to inspect OHLC</div>
+    </div>
+
+    <aside class="sidebar">
+      <div class="card">
+        <div class="card-title">
+          <span>Causal Replay</span>
+          <span id="replayPct" class="muted">100%</span>
+        </div>
+        <input type="range" id="replaySlider" min="0" max="0" value="0" />
+        <div class="replay-row">
+          <button class="btn" id="prevBarBtn" title="Left Arrow">&larr; -1 Bar</button>
+          <button class="btn" id="nextBarBtn" title="Right Arrow">+1 Bar &rarr;</button>
+          <button class="btn" id="playBtn">Play</button>
+        </div>
+        <div class="replay-row" id="stepSizeRow">
+          <span class="muted" style="font-size:10.5px;">Step:</span>
+          <button class="btn step-btn active" data-step="1">1</button>
+          <button class="btn step-btn" data-step="2">2</button>
+          <button class="btn step-btn" data-step="3">3</button>
+          <button class="btn step-btn" data-step="5">5</button>
+          <button class="btn step-btn" data-step="10">10</button>
+        </div>
+        <label class="chk-row"><input type="checkbox" id="hideFutureChk" checked /><span>Hide future candles</span></label>
+        <label class="chk-row"><input type="checkbox" id="focusTradeChk" /><span>Focus Trade Candle (till Trade End)</span></label>
+        <label class="chk-row"><input type="checkbox" id="clickAuditChk" checked /><span>Click candle to jump Replay</span></label>
+        <div class="replay-row">
+          <button class="btn" id="prevDayBtn">&larr; -1 Day</button>
+          <button class="btn" id="nextDayBtn">+1 Day &rarr;</button>
+        </div>
+        <div class="replay-row">
+          <button class="btn" id="prevTradeBtn">&larr; Prev Trade</button>
+          <button class="btn" id="nextTradeBtn">Next Trade &rarr;</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span style="color:#f5c542;">User Y Lines</span>
+          <span id="userLinesCount" class="muted">0</span>
+        </div>
+        <div class="replay-row" style="margin-top:0;margin-bottom:5px;">
+          <label class="chk-row" style="margin-top:0;"><input type="checkbox" id="showUserLinesChk" checked /><span>Show</span></label>
+          <label class="chk-row" style="margin-top:0;"><input type="checkbox" id="snapUserLineChk" checked /><span>Snap OHLC</span></label>
+          <button class="btn" id="clearUserLinesBtn" style="flex:0;padding:2px 7px;margin-left:auto;">Clear</button>
+        </div>
+        <div id="userLinesList" style="display:flex;flex-direction:column;gap:4px;max-height:110px;overflow-y:auto;"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span style="color:#ce93d8;">FVG + LIQ + BOS Levels</span>
+          <span id="fvgVarBadge" class="muted">—</span>
+        </div>
+        <div id="fvgLevelsBody"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span style="color:#4ea1ff;">Trade Decision Audit</span>
+          <span id="tradeAuditBadge"></span>
+        </div>
+        <div id="tradeAuditBody"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span>Manual Review</span>
+          <span id="manualSaveStatus" class="pos"></span>
+        </div>
+        <div class="replay-row" style="margin-top:0;">
+          <select id="manualDecisionSel" style="width:100%;">
+            <option value="Pending">Pending</option>
+            <option value="Valid">Valid (Follows Rules)</option>
+            <option value="Invalid">Invalid (Rule Deviation)</option>
+            <option value="Skip">Skip / Ambiguous</option>
+          </select>
+        </div>
+        <div style="display:flex;justify-content:space-between;margin-top:6px;font-size:10.5px;">
+          <span class="muted">Notes</span>
+          <span id="manualWordCount" class="muted">0 / 50 words</span>
+        </div>
+        <textarea id="manualReasonTxt" rows="3" style="width:100%;margin-top:3px;" placeholder="Enter audit note (e.g. clean LIQ sweep into FVG)..."></textarea>
+        <div class="replay-row">
+          <button class="btn btn-primary" id="saveManualBtn">Save Review</button>
+          <button class="btn" id="exportManualCsvBtn">Export CSV</button>
+        </div>
+      </div>
+    </aside>
+  </div>
+
 <script>
 const D = {payload};
-let tf = '15m';
-let bars = D.b15;
-let curIdx = 0;
-let viewStart = 0, viewEnd = 0;
-let mouseX = -1, mouseY = -1;
-let dragging = false, dragX = 0, dragStart = 0;
-const cv = document.getElementById('cv');
-const ctx = cv.getContext('2d');
+const REVIEW_PREFIX = "fvg_liq_bos_review::";
+const LINES_KEY = "fvg_liq_bos_lines::" + D.s;
 
-function init() {{
-  const sel = document.getElementById('tradeSel');
-  D.t.forEach((t, i) => {{
-    const opt = document.createElement('option');
-    opt.value = i;
-    opt.textContent = `[${{t.var}}] ${{t.entry_time}} ${{t.side}} (${{t.exit_reason}} ${{t.r_mult>=0?'+':''}}${{t.r_mult.toFixed(2)}}R)`;
-    sel.appendChild(opt);
-  }});
-  const q = new URLSearchParams(location.search);
-  const qDate = q.get('date'), qEntry = q.get('entry');
-  let startIdx = 0;
-  if (qDate) {{
-    const found = D.t.findIndex(t => t.date === qDate && (!qEntry || t.entry_hhmm === qEntry));
-    if (found >= 0) startIdx = found;
+const cv = document.getElementById("cv");
+const ctx = cv.getContext("2d");
+const hud = document.getElementById("hud");
+const sel = document.getElementById("tradeSel");
+const slider = document.getElementById("replaySlider");
+
+let tf = "5m";
+let tradeIdx = 0;
+let replayIdx = 0;
+let stepSize = 1;
+let startIdx = 0.0;
+let viewCount = 80.0;
+let autoY = true;
+let manualYMin = 0, manualYMax = 100;
+let lastAutoMin = 0, lastAutoMax = 100;
+let hoverX = null, hoverY = null;
+let isDragging = false, isYDragging = false, dragMoved = false;
+let dragX = 0, dragY = 0, dragStartIdx = 0, dragYMin = 0, dragYMax = 0;
+let drawMode = false;
+let playTimer = null;
+let rafPending = false;
+let lastCW = 0, lastCH = 0, lastDPR = 0;
+const PAD = {{ left: 8, right: 68, top: 28, bottom: 24 }};
+let userLines = [];
+try {{ userLines = JSON.parse(localStorage.getItem(LINES_KEY) || "[]"); }} catch {{ userLines = []; }}
+
+function scheduleDraw() {{
+  if (rafPending) return;
+  rafPending = true;
+  requestAnimationFrame(() => {{ rafPending = false; draw(); }});
+}}
+
+function bars() {{ return tf === "5m" ? D.b5 : D.b15; }}
+function findBarIdx(tsStr, arr) {{
+  let lo = 0, hi = arr.length - 1, best = 0;
+  while (lo <= hi) {{
+    const mid = (lo + hi) >> 1;
+    if (arr[mid][0] <= tsStr) {{ best = mid; lo = mid + 1; }}
+    else hi = mid - 1;
   }}
-  window.addEventListener('resize', draw);
-  cv.addEventListener('wheel', e => {{
-    e.preventDefault();
-    zoom(e.deltaY > 0 ? 1.15 : 0.87);
-  }}, {{passive:false}});
-  cv.addEventListener('mousedown', e => {{ dragging = true; dragX = e.clientX; dragStart = viewStart; }});
-  window.addEventListener('mouseup', () => dragging = false);
-  window.addEventListener('mousemove', e => {{
-    const r = cv.getBoundingClientRect();
-    mouseX = e.clientX - r.left;
-    mouseY = e.clientY - r.top;
-    if (dragging) {{
-      const span = viewEnd - viewStart;
-      const shift = Math.round((dragX - e.clientX) / cv.width * span);
-      viewStart = Math.max(0, Math.min(bars.length - span, dragStart + shift));
-      viewEnd = viewStart + span;
-    }}
-    draw();
+  return best;
+}}
+
+D.t.forEach((tr, i) => {{
+  const opt = document.createElement("option");
+  opt.value = i;
+  opt.textContent = `[${{tr.var}}] ${{tr.date}} ${{tr.entry_hhmm}} · ${{tr.direction}} · ${{tr.exit_reason}} (${{tr.r_multiple>=0?'+':''}}${{tr.r_multiple.toFixed(2)}}R)`;
+  sel.appendChild(opt);
+}});
+
+const qs = new URLSearchParams(location.search);
+const qDate = qs.get("date"), qEntry = qs.get("entry");
+if (qDate) {{
+  const m = D.t.findIndex(tr => tr.date === qDate && (!qEntry || tr.entry_hhmm === qEntry));
+  if (m >= 0) tradeIdx = m;
+}}
+sel.value = tradeIdx;
+
+function syncSliderBounds() {{
+  const arr = bars();
+  slider.max = Math.max(0, arr.length - 1);
+  replayIdx = Math.max(0, Math.min(arr.length - 1, replayIdx));
+  slider.value = replayIdx;
+  const pct = arr.length > 1 ? Math.round((replayIdx / (arr.length - 1)) * 100) : 100;
+  document.getElementById("replayPct").textContent = pct + "%";
+  document.getElementById("asOfPill").textContent = arr[replayIdx] ? `As of: ${{arr[replayIdx][0]}}` : "As of: —";
+}}
+
+function updateSidebarPanels() {{
+  const tr = D.t[tradeIdx];
+  if (!tr) {{ document.getElementById("tradeAuditBody").innerHTML = "No trades"; return; }}
+  document.getElementById("cfgPill").textContent = tr.var;
+  document.getElementById("fvgVarBadge").textContent = tr.var;
+  document.getElementById("fvgLevelsBody").innerHTML =
+    `<div class="kv"><span class="muted">FVG Zone</span><span style="color:#ce93d8;"><b>[${{tr.fvg_low.toFixed(2)}} – ${{tr.fvg_high.toFixed(2)}}]</b></span></div>` +
+    `<div class="kv"><span class="muted">Liquidity</span><span class="warn"><b>${{tr.liq_level ? tr.liq_level.toFixed(2) : '—'}}</b></span></div>` +
+    `<div class="kv"><span class="muted">BOS Level</span><span style="color:#26c6da;"><b>${{tr.bos_level ? tr.bos_level.toFixed(2) : '—'}}</b></span></div>`;
+
+  document.getElementById("tradeAuditBadge").innerHTML = `<span class="badge ${{tr.direction==='LONG'?'b-long':'b-short'}}">${{tr.direction}}</span>`;
+  document.getElementById("tradeAuditBody").innerHTML =
+    `<div class="kv"><span class="muted">FVG Created</span><span>${{tr.fvg_ts.slice(5)}}</span></div>` +
+    `<div class="kv"><span class="muted">BOS Confirmed</span><span>${{tr.bos_ts ? tr.bos_ts.slice(5) : '—'}}</span></div>` +
+    `<div class="kv"><span class="muted">Confirm Close</span><span>${{tr.confirm_ts.slice(5)}}</span></div>` +
+    `<div class="kv"><span class="muted">Entry (Next Open)</span><span>${{tr.entry_ts.slice(5)}} @ <b>${{tr.entry_price.toFixed(2)}}</b></span></div>` +
+    `<div class="kv"><span class="muted">Initial SL (${{tr.sl_pct.toFixed(2)}}%)</span><span class="neg">${{tr.sl_price.toFixed(2)}}</span></div>` +
+    `<div class="kv"><span class="muted">1:1.5 Break-Even</span><span>${{tr.be ? '<span class="pos">Triggered</span>' : 'No'}}</span></div>` +
+    `<div class="kv"><span class="muted">3R Target</span><span class="pos">${{tr.target_price.toFixed(2)}}</span></div>` +
+    `<div class="kv"><span class="muted">Exit (${{tr.exit_reason}})</span><span>${{tr.exit_hhmm}} @ ${{tr.exit_price.toFixed(2)}}</span></div>` +
+    `<div class="kv"><span class="muted">Result</span><span class="${{tr.r_multiple>=0?'pos':'neg'}}"><b>${{tr.r_multiple>=0?'+':''}}${{tr.r_multiple.toFixed(2)}}R</b> (${{tr.pnl>=0?'+':''}}₹${{tr.pnl.toFixed(0)}})</span></div>`;
+}}
+
+function renderUserLinesList() {{
+  document.getElementById("userLinesCount").textContent = userLines.length;
+  document.getElementById("userLinesList").innerHTML = userLines.map((p, idx) =>
+    `<div class="line-item"><span style="color:#f5c542;">Y = ${{Number(p).toFixed(2)}}</span><span class="line-del" data-i="${{idx}}">&times;</span></div>`
+  ).join("");
+  document.querySelectorAll(".line-del").forEach(el => {{
+    el.onclick = () => {{
+      userLines.splice(parseInt(el.dataset.i, 10), 1);
+      localStorage.setItem(LINES_KEY, JSON.stringify(userLines));
+      renderUserLinesList(); draw();
+    }};
   }});
-  selectTrade(startIdx);
 }}
 
-function setTf(newTf) {{
-  tf = newTf;
-  bars = tf === '15m' ? D.b15 : D.b5;
-  document.getElementById('btn5m').classList.toggle('active', tf === '5m');
-  document.getElementById('btn15m').classList.toggle('active', tf === '15m');
-  focusSelectedTrade();
-}}
-
-function selectTrade(idx) {{
-  curIdx = Number(idx) || 0;
-  document.getElementById('tradeSel').value = curIdx;
-  renderAudit();
-  focusSelectedTrade();
-}}
-
-function focusSelectedTrade() {{
-  const t = D.t[curIdx];
-  if (!t || !bars.length) return;
-  const fvgDt = t.fvg_time;
-  const exitDt = t.exit_time || t.entry_time;
-  let i0 = bars.findIndex(b => b[6] >= fvgDt);
-  let i1 = bars.findIndex(b => b[6] >= exitDt);
-  if (i0 < 0) i0 = 0;
-  if (i1 < 0) i1 = bars.length - 1;
-  const pad = tf === '15m' ? 14 : 30;
-  viewStart = Math.max(0, i0 - pad);
-  viewEnd = Math.min(bars.length, i1 + pad);
-  if (viewEnd - viewStart < 25) viewEnd = Math.min(bars.length, viewStart + 25);
+function focusTrade() {{
+  const tr = D.t[tradeIdx];
+  const arr = bars();
+  if (!tr || !arr.length) return;
+  const focusOnly = document.getElementById("focusTradeChk").checked;
+  const bi = findBarIdx(tr.fvg_ts, arr);
+  const ei = findBarIdx(tr.exit_ts || tr.entry_ts, arr);
+  if (focusOnly) {{
+    viewCount = Math.max(18, Math.min(arr.length, ei - bi + 10));
+    startIdx = Math.max(0, Math.min(arr.length - viewCount, bi - 4));
+  }} else {{
+    const span = Math.max(48, ei - bi + 36);
+    viewCount = Math.min(arr.length, Math.max(60, span));
+    startIdx = Math.max(0, Math.min(arr.length - viewCount, bi - 16));
+  }}
+  replayIdx = Math.max(ei, Math.min(arr.length - 1, ei + (focusOnly ? 0 : 12)));
+  syncSliderBounds();
+  updateSidebarPanels();
+  loadManualReview();
   draw();
 }}
 
-function zoom(factor) {{
-  const span = Math.max(15, Math.min(bars.length, Math.round((viewEnd - viewStart) * factor)));
-  const mid = Math.round((viewStart + viewEnd) / 2);
-  viewStart = Math.max(0, mid - Math.floor(span / 2));
-  viewEnd = Math.min(bars.length, viewStart + span);
-  draw();
-}}
-
-function renderAudit() {{
-  const t = D.t[curIdx];
-  if (!t) return;
-  const cls = t.pnl_rs >= 0 ? 'pos' : 'neg';
-  document.getElementById('auditCard').innerHTML = `
-    <h3>Trade Audit (${{t.var}})</h3>
-    <div class="kv"><span class="k">Side</span><span class="v">${{t.side}}</span></div>
-    <div class="kv"><span class="k">FVG Time</span><span class="v">${{t.fvg_time}}</span></div>
-    <div class="kv"><span class="k">FVG Zone</span><span class="v">${{t.fvg_low.toFixed(2)}} – ${{t.fvg_high.toFixed(2)}}</span></div>
-    <div class="kv"><span class="k">Liquidity</span><span class="v">${{t.liq_level.toFixed(2)}}</span></div>
-    <div class="kv"><span class="k">BOS Level</span><span class="v">${{t.bos_level.toFixed(2)}}</span></div>
-    <div class="kv"><span class="k">Entry Time</span><span class="v">${{t.entry_time}}</span></div>
-    <div class="kv"><span class="k">Entry Price</span><span class="v">${{t.entry_price.toFixed(2)}}</span></div>
-    <div class="kv"><span class="k">Initial SL</span><span class="v">${{t.initial_sl.toFixed(2)}}</span></div>
-    <div class="kv"><span class="k">3R Target</span><span class="v">${{t.target_price.toFixed(2)}}</span></div>
-    <div class="kv"><span class="k">Exit</span><span class="v">${{t.exit_reason}} @ ${{t.exit_price.toFixed(2)}}</span></div>
-    <div class="kv"><span class="k">PnL / R</span><span class="v ${{cls}}">${{t.r_mult>=0?'+':''}}${{t.r_mult.toFixed(2)}}R (₹${{Math.round(t.pnl_rs).toLocaleString('en-IN')}})</span></div>
-  `;
+function getBounds(slice) {{
+  let minP = Infinity, maxP = -Infinity;
+  for (const b of slice) {{ if (b[3] < minP) minP = b[3]; if (b[2] > maxP) maxP = b[2]; }}
+  const tr = D.t[tradeIdx];
+  if (tr && slice.length) {{
+    if (tr.entry_ts >= slice[0][0] && tr.fvg_ts <= slice[slice.length - 1][0]) {{
+      minP = Math.min(minP, tr.fvg_low, tr.sl_price, tr.target_price);
+      maxP = Math.max(maxP, tr.fvg_high, tr.sl_price, tr.target_price);
+    }}
+  }}
+  const pad = (maxP - minP) * 0.08 || 1;
+  return [minP - pad, maxP + pad];
 }}
 
 function draw() {{
   const rect = cv.parentElement.getBoundingClientRect();
-  cv.width = rect.width;
-  cv.height = rect.height;
-  const W = cv.width, H = cv.height;
-  ctx.fillStyle = '#131722';
-  ctx.fillRect(0, 0, W, H);
-  const vis = bars.slice(viewStart, viewEnd);
-  if (!vis.length) return;
-
-  const t = D.t[curIdx];
-  let lo = Infinity, hi = -Infinity;
-  for (const b of vis) {{ if (b[3] < lo) lo = b[3]; if (b[2] > hi) hi = b[2]; }}
-  if (t) {{
-    lo = Math.min(lo, t.fvg_low, t.initial_sl);
-    hi = Math.max(hi, t.fvg_high, t.target_price);
+  const dpr = window.devicePixelRatio || 1;
+  const W = rect.width, H = rect.height;
+  if (W !== lastCW || H !== lastCH || dpr !== lastDPR) {{
+    cv.width = Math.max(1, Math.round(W * dpr));
+    cv.height = Math.max(1, Math.round(H * dpr));
+    lastCW = W; lastCH = H; lastDPR = dpr;
   }}
-  const padY = (hi - lo) * 0.08 || 1;
-  lo -= padY; hi += padY;
-  const padL = 12, padR = 66, padT = 24, padB = 26;
-  const cw = W - padL - padR, ch = H - padT - padB;
-  const yOf = p => padT + (hi - p) / (hi - lo) * ch;
-  const stepX = cw / vis.length;
-  const bw = Math.max(2, stepX * 0.65);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const padL = PAD.left, padR = PAD.right, padT = PAD.top, padB = PAD.bottom;
+  const pW = Math.max(10, W - padL - padR), pH = Math.max(10, H - padT - padB);
 
-  // Price grid
-  ctx.strokeStyle = '#1e222d'; ctx.fillStyle = '#787b86'; ctx.font = '11px sans-serif';
-  for (let g = 0; g <= 5; g++) {{
-    const p = lo + (hi - lo) * g / 5;
-    const y = yOf(p);
+  ctx.fillStyle = "#131722"; ctx.fillRect(0, 0, W, H);
+  const full = bars();
+  if (!full.length) return;
+  const hideFut = document.getElementById("hideFutureChk").checked;
+  const limitLen = hideFut ? Math.min(full.length, replayIdx + 1) : full.length;
+  const arr = full.slice(0, limitLen);
+  if (!arr.length) return;
+
+  viewCount = Math.max(10, Math.min(Math.max(15, arr.length + 10), viewCount));
+  startIdx = Math.max(-5, Math.min(Math.max(0, arr.length - 5), startIdx));
+  const visFirst = Math.max(0, Math.floor(startIdx));
+  const visLast = Math.min(arr.length - 1, Math.ceil(startIdx + viewCount));
+  const visSlice = arr.slice(visFirst, visLast + 1);
+
+  let minP, maxP;
+  [lastAutoMin, lastAutoMax] = getBounds(visSlice.length ? visSlice : arr.slice(-1));
+  if (autoY) {{ minP = lastAutoMin; maxP = lastAutoMax; manualYMin = minP; manualYMax = maxP; }}
+  else {{ minP = manualYMin; maxP = manualYMax; }}
+
+  const yOf = (p) => padT + (maxP - p) / Math.max(1e-6, maxP - minP) * pH;
+  const stepX = pW / Math.max(1, viewCount);
+  const xOfGlobal = (gi) => padL + (gi - startIdx + 0.5) * stepX;
+
+  ctx.save();
+  ctx.beginPath(); ctx.rect(padL, padT, pW, pH); ctx.clip();
+
+  ctx.strokeStyle = "#1e222d"; ctx.lineWidth = 1;
+  for (let i = 0; i <= 7; i++) {{
+    const p = minP + (maxP - minP) * (i / 7), y = yOf(p);
     ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(W - padR, y); ctx.stroke();
-    ctx.fillText(p.toFixed(2), W - padR + 6, y + 4);
   }}
 
-  // FVG Box & Trade Levels
-  if (t) {{
-    const xStartIdx = vis.findIndex(b => b[6] >= t.fvg_time);
-    const x0 = xStartIdx >= 0 ? padL + xStartIdx * stepX : padL;
-    const yTop = yOf(t.fvg_high), yBot = yOf(t.fvg_low);
-    ctx.fillStyle = 'rgba(171, 71, 188, 0.22)';
-    ctx.fillRect(x0, yTop, (W - padR) - x0, Math.max(2, yBot - yTop));
-    ctx.strokeStyle = '#ab47bc'; ctx.lineWidth = 1;
-    ctx.strokeRect(x0, yTop, (W - padR) - x0, Math.max(2, yBot - yTop));
+  let lastDay = "";
+  for (let gi = visFirst; gi <= visLast; gi++) {{
+    const d = arr[gi][0].slice(0, 10), x = xOfGlobal(gi);
+    if (d !== lastDay) {{ lastDay = d; ctx.strokeStyle = "#262b38"; ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, H - padB); ctx.stroke(); }}
+  }}
 
-    const hLine = (p, color, dash, label) => {{
-      if (!p) return;
+  // FVG box + LIQ + BOS overlays
+  const tr = D.t[tradeIdx];
+  const tsStartX = (ts) => {{
+    if (!ts || !arr.length || ts < arr[0][0]) return padL;
+    return Math.max(padL, xOfGlobal(findBarIdx(ts, arr)));
+  }};
+  if (tr) {{
+    const xFvg = tsStartX(tr.fvg_ts);
+    const yTop = yOf(tr.fvg_high), yBot = yOf(tr.fvg_low);
+    if (xFvg < W - padR) {{
+      ctx.fillStyle = "rgba(171, 71, 188, 0.18)";
+      ctx.fillRect(xFvg, yTop, (W - padR) - xFvg, Math.max(2, yBot - yTop));
+      ctx.strokeStyle = "#ab47bc"; ctx.lineWidth = 1.2;
+      ctx.strokeRect(xFvg, yTop, (W - padR) - xFvg, Math.max(2, yBot - yTop));
+      ctx.fillStyle = "#ce93d8"; ctx.font = "bold 10px sans-serif"; ctx.textAlign = "left";
+      ctx.fillText(`FVG [${{tr.fvg_low.toFixed(2)}}-${{tr.fvg_high.toFixed(2)}}]`, Math.min(W - padR - 130, xFvg + 4), yTop + 11);
+    }}
+    ctx.setLineDash([5, 4]); ctx.lineWidth = 1.2; ctx.font = "10px sans-serif"; ctx.textAlign = "left";
+    if (tr.liq_level) {{
+      const yL = yOf(tr.liq_level);
+      ctx.strokeStyle = "#ffb74d"; ctx.beginPath(); ctx.moveTo(xFvg, yL); ctx.lineTo(W - padR, yL); ctx.stroke();
+      ctx.fillStyle = "#ffb74d"; ctx.fillText(`LIQ ${{tr.liq_level.toFixed(2)}}`, Math.min(W - padR - 80, xFvg + 4), yL - 3);
+    }}
+    if (tr.bos_level) {{
+      const yB = yOf(tr.bos_level);
+      ctx.strokeStyle = "#26c6da"; ctx.beginPath(); ctx.moveTo(xFvg, yB); ctx.lineTo(W - padR, yB); ctx.stroke();
+      ctx.fillStyle = "#26c6da"; ctx.fillText(`BOS ${{tr.bos_level.toFixed(2)}}`, Math.min(W - padR - 80, xFvg + 4), yB - 3);
+    }}
+    ctx.setLineDash([]);
+  }}
+
+  // Yellow user horizontal lines
+  if (document.getElementById("showUserLinesChk").checked) {{
+    ctx.strokeStyle = "#f5c542"; ctx.lineWidth = 1.4; ctx.setLineDash([4, 3]);
+    ctx.font = "bold 10px sans-serif"; ctx.fillStyle = "#f5c542"; ctx.textAlign = "left";
+    for (const p of userLines) {{
       const y = yOf(p);
-      ctx.save(); ctx.strokeStyle = color; ctx.setLineDash(dash);
-      ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(W - padR, y); ctx.stroke();
-      ctx.fillStyle = color; ctx.font = '10px sans-serif';
-      ctx.fillText(`${{label}} ${{p.toFixed(2)}}`, x0 + 4, y - 3);
-      ctx.restore();
-    }};
-    ctx.fillStyle = '#ce93d8'; ctx.font = '10px sans-serif';
-    ctx.fillText('FVG', x0 + 4, yTop + 11);
-    hLine(t.liq_level, '#ffb74d', [5,4], 'LIQ');
-    hLine(t.bos_level, '#26c6da', [5,4], 'BOS');
-    hLine(t.entry_price, '#4ea1ff', [], 'ENTRY');
-    hLine(t.initial_sl, '#ef5350', [], 'SL');
-    hLine(t.target_price, '#26a69a', [], '3R');
+      if (y < padT || y > H - padB) continue;
+      ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(W - padR, y); ctx.stroke();
+      ctx.fillText(Number(p).toFixed(2), padL + 6, y - 3);
+    }}
+    ctx.setLineDash([]);
   }}
 
   // Candles
-  vis.forEach((b, i) => {{
-    const x = padL + i * stepX + stepX / 2;
-    const up = b[4] >= b[1];
-    ctx.strokeStyle = up ? '#26a69a' : '#ef5350';
-    ctx.fillStyle = up ? '#26a69a' : '#ef5350';
-    ctx.beginPath(); ctx.moveTo(x, yOf(b[2])); ctx.lineTo(x, yOf(b[3])); ctx.stroke();
-    const yO = yOf(b[1]), yC = yOf(b[4]);
-    ctx.fillRect(x - bw / 2, Math.min(yO, yC), bw, Math.max(1.5, Math.abs(yC - yO)));
-  }});
-
-  // Entry & Exit vertical markers
-  if (t) {{
-    const mark = (dt, label, color) => {{
-      const idx = vis.findIndex(b => b[6] >= dt);
-      if (idx < 0) return;
-      const x = padL + idx * stepX + stepX / 2;
-      ctx.save(); ctx.strokeStyle = color; ctx.setLineDash([3,3]);
-      ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, H - padB); ctx.stroke();
-      ctx.fillStyle = color; ctx.fillText(label, x + 3, padT + 12);
-      ctx.restore();
-    }};
-    mark(t.entry_time, 'ENTRY', '#4ea1ff');
-    mark(t.exit_time, t.exit_reason, t.pnl_rs >= 0 ? '#26a69a' : '#ef5350');
+  const bodyW = Math.max(1.5, Math.min(14, stepX * 0.68));
+  for (let gi = visFirst; gi <= visLast; gi++) {{
+    const [, o, h, l, c] = arr[gi];
+    const col = c >= o ? "#26a69a" : "#ef5350";
+    const x = xOfGlobal(gi);
+    ctx.strokeStyle = col; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(x, yOf(h)); ctx.lineTo(x, yOf(l)); ctx.stroke();
+    const yt = yOf(Math.max(o, c)), yb = yOf(Math.min(o, c));
+    ctx.fillStyle = col; ctx.fillRect(x - bodyW / 2, yt, bodyW, Math.max(1, yb - yt));
   }}
 
-  // Crosshair HUD
-  if (mouseX >= padL && mouseX <= W - padR) {{
-    const bi = Math.floor((mouseX - padL) / stepX);
-    if (bi >= 0 && bi < vis.length) {{
-      const b = vis[bi];
-      document.getElementById('hud').textContent = `${{b[6]}} | O:${{b[1]}} H:${{b[2]}} L:${{b[3]}} C:${{b[4]}}`;
+  // Trade markers & Entry/SL/Target lines
+  if (tr) {{
+    const drawTag = (ts, price, text, bg, above) => {{
+      const gi = findBarIdx(ts, arr);
+      if (gi < visFirst - 2 || gi > visLast + 2 || arr[gi]?.[0] < ts.slice(0,10)) return;
+      const x = xOfGlobal(gi), y = yOf(price) + (above ? -16 : 16);
+      ctx.font = "bold 10px sans-serif";
+      const tw = ctx.measureText(text).width + 8;
+      ctx.fillStyle = bg; ctx.fillRect(x - tw / 2, y - 7, tw, 14);
+      ctx.fillStyle = "#fff"; ctx.textAlign = "center"; ctx.fillText(text, x, y + 3.5);
+    }};
+    const enGi = findBarIdx(tr.entry_ts, arr), exGi = tr.exit_ts ? findBarIdx(tr.exit_ts, arr) : enGi;
+    if (tr.bos_ts) drawTag(tr.bos_ts, tr.bos_level, "BOS", "#00838f", tr.direction==="LONG");
+    drawTag(tr.entry_ts, tr.entry_price, tr.direction==="LONG" ? "BUY" : "SELL", tr.direction==="LONG" ? "#26a69a" : "#ef5350", tr.direction==="SHORT");
+    if (tr.exit_ts) drawTag(tr.exit_ts, tr.exit_price, tr.exit_reason, tr.r_multiple>=0 ? "#1b5e20" : "#b71c1c", tr.direction==="LONG");
+
+    if (arr[enGi]?.[0] >= tr.entry_ts.slice(0, 10)) {{
+      const x1 = Math.max(padL, xOfGlobal(enGi));
+      const x2 = Math.min(W - padR, xOfGlobal(Math.max(enGi, exGi) + 2));
+      if (x2 > padL && x1 < W - padR) {{
+        const drawLvl = (p, col, lbl) => {{
+          const y = yOf(p);
+          ctx.strokeStyle = col; ctx.lineWidth = 1.6;
+          ctx.beginPath(); ctx.moveTo(x1, y); ctx.lineTo(x2, y); ctx.stroke();
+          ctx.fillStyle = col; ctx.font = "bold 10px sans-serif"; ctx.textAlign = "left";
+          ctx.fillText(lbl, x2 + 3, y + 3.5);
+        }};
+        drawLvl(tr.entry_price, "#4ea1ff", `E ${{tr.entry_price.toFixed(2)}}`);
+        drawLvl(tr.sl_price, "#ef5350", `SL ${{tr.sl_price.toFixed(2)}}`);
+        drawLvl(tr.target_price, "#26a69a", `3R ${{tr.target_price.toFixed(2)}}`);
+      }}
+    }}
+  }}
+  ctx.restore();
+
+  ctx.fillStyle = "#787b86"; ctx.font = "11px sans-serif"; ctx.textAlign = "left";
+  for (let i = 0; i <= 7; i++) {{
+    const p = minP + (maxP - minP) * (i / 7), y = yOf(p);
+    ctx.fillText(p.toFixed(2), W - padR + 6, y + 4);
+  }}
+  ctx.textAlign = "center";
+  const lblEvery = Math.max(1, Math.floor(viewCount / 8));
+  for (let gi = visFirst; gi <= visLast; gi++) {{
+    if (gi % lblEvery === 0) ctx.fillText(arr[gi][0].slice(5, 16), xOfGlobal(gi), H - 7);
+  }}
+
+  if (hoverX !== null && hoverY !== null && hoverX >= padL && hoverX <= padL + pW && hoverY >= padT && hoverY <= padT + pH) {{
+    const gi = Math.max(0, Math.min(arr.length - 1, Math.round((hoverX - padL) / stepX + startIdx - 0.5)));
+    const cx = xOfGlobal(gi);
+    ctx.strokeStyle = "rgba(209,212,220,0.35)"; ctx.setLineDash([3, 3]); ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(cx, padT); ctx.lineTo(cx, padT + pH); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(padL, hoverY); ctx.lineTo(padL + pW, hoverY); ctx.stroke();
+    ctx.setLineDash([]);
+
+    const hoverP = maxP - ((hoverY - padT) / pH) * (maxP - minP);
+    ctx.fillStyle = "#2962ff"; ctx.fillRect(W - padR + 1, hoverY - 9, padR - 2, 18);
+    ctx.fillStyle = "#fff"; ctx.font = "10.5px sans-serif"; ctx.textAlign = "left";
+    ctx.fillText(hoverP.toFixed(2), W - padR + 5, hoverY + 4);
+
+    const b = arr[gi];
+    if (b) {{
+      const tLbl = b[0].slice(5, 16);
+      const tw = ctx.measureText(tLbl).width + 10;
+      ctx.fillStyle = "#2962ff"; ctx.fillRect(cx - tw / 2, H - padB + 2, tw, 17);
+      ctx.fillStyle = "#fff"; ctx.textAlign = "center"; ctx.fillText(tLbl, cx, H - padB + 14);
+      hud.innerHTML = `<span class="muted">${{b[0]}}</span> &nbsp;O:<b>${{b[1].toFixed(2)}}</b> &nbsp;H:<b class="pos">${{b[2].toFixed(2)}}</b> &nbsp;L:<b class="neg">${{b[3].toFixed(2)}}</b> &nbsp;C:<b>${{b[4].toFixed(2)}}</b>`;
     }}
   }}
 }}
-init();
+
+function reviewKey() {{
+  const tr = D.t[tradeIdx];
+  return tr ? `${{REVIEW_PREFIX}}${{D.s}}::${{tr.date}}::${{tr.entry_hhmm}}` : "";
+}}
+function updateWordCount() {{
+  const txt = document.getElementById("manualReasonTxt").value.trim();
+  const n = txt ? txt.split(/\\s+/).length : 0;
+  document.getElementById("manualWordCount").textContent = `${{n}} / 50 words`;
+}}
+function loadManualReview() {{
+  const k = reviewKey(); if (!k) return;
+  let obj = {{ decision: "Pending", reason: "" }};
+  try {{ const raw = localStorage.getItem(k); if (raw) obj = JSON.parse(raw); }} catch {{}}
+  document.getElementById("manualDecisionSel").value = obj.decision || "Pending";
+  document.getElementById("manualReasonTxt").value = obj.reason || "";
+  document.getElementById("manualSaveStatus").textContent = "";
+  updateWordCount();
+}}
+document.getElementById("manualReasonTxt").oninput = updateWordCount;
+document.getElementById("saveManualBtn").onclick = () => {{
+  const k = reviewKey(); if (!k) return;
+  const tr = D.t[tradeIdx];
+  const obj = {{
+    symbol: D.s, date: tr.date, entry: tr.entry_hhmm, direction: tr.direction,
+    decision: document.getElementById("manualDecisionSel").value,
+    reason: document.getElementById("manualReasonTxt").value.trim(),
+    saved_at: new Date().toISOString(),
+  }};
+  localStorage.setItem(k, JSON.stringify(obj));
+  document.getElementById("manualSaveStatus").textContent = "Saved!";
+}};
+document.getElementById("exportManualCsvBtn").onclick = () => {{
+  const lines = ["symbol,date,entry,direction,decision,reason,saved_at"];
+  for (let i = 0; i < localStorage.length; i++) {{
+    const k = localStorage.key(i);
+    if (!k || !k.startsWith(REVIEW_PREFIX)) continue;
+    try {{
+      const o = JSON.parse(localStorage.getItem(k));
+      lines.push([o.symbol, o.date, o.entry, o.direction, o.decision, JSON.stringify(o.reason || ""), o.saved_at].join(","));
+    }} catch {{}}
+  }}
+  const blob = new Blob([lines.join("\\n")], {{ type: "text/csv;charset=utf-8;" }});
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "fvg_liq_bos_manual_reviews.csv"; a.click();
+}};
+
+cv.addEventListener("mousedown", (e) => {{
+  const rect = cv.getBoundingClientRect();
+  const cx = e.clientX - rect.left;
+  const plotW = Math.max(10, rect.width - PAD.left - PAD.right);
+  dragMoved = false; dragX = e.clientX; dragY = e.clientY;
+  if (autoY) {{ manualYMin = lastAutoMin; manualYMax = lastAutoMax; }}
+  dragYMin = manualYMin; dragYMax = manualYMax;
+  if (cx > PAD.left + plotW) {{ isYDragging = true; autoY = false; document.getElementById("autoYBtn").classList.remove("active"); }}
+  else {{ isDragging = true; dragStartIdx = startIdx; }}
+}});
+window.addEventListener("mousemove", (e) => {{
+  const rect = cv.getBoundingClientRect();
+  hoverX = e.clientX - rect.left;
+  hoverY = e.clientY - rect.top;
+  const plotW = Math.max(10, rect.width - PAD.left - PAD.right);
+  const plotH = Math.max(10, rect.height - PAD.top - PAD.bottom);
+  cv.style.cursor = drawMode ? "cell" : (hoverX > PAD.left + plotW ? "ns-resize" : (isDragging ? "grabbing" : "crosshair"));
+  if (isYDragging) {{
+    const dy = e.clientY - dragY;
+    if (Math.abs(dy) > 2) dragMoved = true;
+    const mid = (dragYMin + dragYMax) / 2;
+    const half = Math.max(1e-4, (dragYMax - dragYMin) / 2);
+    const scale = Math.exp(dy * 0.011);
+    manualYMin = mid - half * scale; manualYMax = mid + half * scale;
+    scheduleDraw(); return;
+  }}
+  if (isDragging && !drawMode) {{
+    const dx = e.clientX - dragX, dy = e.clientY - dragY;
+    if (Math.abs(dx) > 3 || Math.abs(dy) > 3) dragMoved = true;
+    const barStep = plotW / Math.max(1, viewCount);
+    startIdx = Math.max(-5, Math.min(Math.max(0, bars().length - 5), dragStartIdx - dx / barStep));
+    if (!autoY) {{
+      const pricePerPx = (dragYMax - dragYMin) / plotH;
+      manualYMin = dragYMin + dy * pricePerPx; manualYMax = dragYMax + dy * pricePerPx;
+    }}
+  }}
+  scheduleDraw();
+}});
+window.addEventListener("mouseup", (e) => {{
+  if (isDragging && !dragMoved) {{
+    const rect = cv.getBoundingClientRect();
+    const cx = e.clientX - rect.left, cy = e.clientY - rect.top;
+    const plotW = Math.max(10, rect.width - PAD.left - PAD.right);
+    const plotH = Math.max(10, rect.height - PAD.top - PAD.bottom);
+    if (cx >= PAD.left && cx <= PAD.left + plotW && cy >= PAD.top && cy <= PAD.top + plotH) {{
+      const full = bars();
+      const hideFut = document.getElementById("hideFutureChk").checked;
+      const arr = full.slice(0, hideFut ? Math.min(full.length, replayIdx + 1) : full.length);
+      const barStep = plotW / Math.max(1, viewCount);
+      const clickedGi = Math.max(0, Math.min(arr.length - 1, Math.round((cx - PAD.left) / barStep + startIdx - 0.5)));
+      if (drawMode) {{
+        const effMin = autoY ? lastAutoMin : manualYMin, effMax = autoY ? lastAutoMax : manualYMax;
+        let price = effMax - ((cy - PAD.top) / plotH) * (effMax - effMin);
+        if (document.getElementById("snapUserLineChk").checked && arr[clickedGi]) {{
+          const [, o, h, l, c] = arr[clickedGi];
+          price = [o, h, l, c].reduce((best, v) => Math.abs(v - price) < Math.abs(best - price) ? v : best, c);
+        }}
+        userLines.push(Number(price.toFixed(2)));
+        localStorage.setItem(LINES_KEY, JSON.stringify(userLines));
+        renderUserLinesList(); scheduleDraw();
+      }} else if (document.getElementById("clickAuditChk").checked) {{
+        replayIdx = clickedGi;
+        syncSliderBounds(); updateSidebarPanels(); scheduleDraw();
+      }}
+    }}
+  }}
+  isDragging = false; isYDragging = false;
+}});
+cv.addEventListener("dblclick", (e) => {{
+  const rect = cv.getBoundingClientRect();
+  if ((e.clientX - rect.left) > rect.width - PAD.right) {{
+    autoY = true; document.getElementById("autoYBtn").classList.add("active"); scheduleDraw();
+  }}
+}});
+cv.addEventListener("mouseleave", () => {{ hoverX = null; hoverY = null; scheduleDraw(); }});
+cv.addEventListener("wheel", (e) => {{
+  e.preventDefault();
+  const rect = cv.getBoundingClientRect();
+  const cx = e.clientX - rect.left, cy = e.clientY - rect.top;
+  const plotW = Math.max(10, rect.width - PAD.left - PAD.right);
+  const plotH = Math.max(10, rect.height - PAD.top - PAD.bottom);
+  const normDelta = Math.max(-120, Math.min(120, e.deltaY));
+  if (cx > PAD.left + plotW || e.shiftKey || e.altKey) {{
+    if (autoY) {{ manualYMin = lastAutoMin; manualYMax = lastAutoMax; autoY = false; document.getElementById("autoYBtn").classList.remove("active"); }}
+    const yRatio = Math.max(0, Math.min(1, (cy - PAD.top) / plotH));
+    const anchorP = manualYMax - yRatio * (manualYMax - manualYMin);
+    const factor = Math.exp(normDelta * 0.0012);
+    const newSpan = Math.max(1e-4, (manualYMax - manualYMin) * factor);
+    manualYMax = anchorP + yRatio * newSpan; manualYMin = manualYMax - newSpan;
+    scheduleDraw(); return;
+  }}
+  const mouseRatio = Math.max(0, Math.min(1, (cx - PAD.left) / plotW));
+  const anchorBar = startIdx + mouseRatio * viewCount;
+  const factor = Math.exp(normDelta * 0.0014);
+  viewCount = Math.max(10, Math.min(Math.max(20, bars().length + 10), viewCount * factor));
+  startIdx = anchorBar - mouseRatio * viewCount;
+  scheduleDraw();
+}}, {{ passive: false }});
+
+function stepReplay(delta) {{
+  const arr = bars();
+  replayIdx = Math.max(0, Math.min(arr.length - 1, replayIdx + delta));
+  if (replayIdx >= startIdx + viewCount) startIdx = replayIdx - viewCount + 2;
+  if (replayIdx < startIdx) startIdx = replayIdx;
+  syncSliderBounds(); updateSidebarPanels(); draw();
+}}
+slider.oninput = () => {{ replayIdx = parseInt(slider.value, 10) || 0; syncSliderBounds(); updateSidebarPanels(); draw(); }};
+document.getElementById("prevBarBtn").onclick = () => stepReplay(-stepSize);
+document.getElementById("nextBarBtn").onclick = () => stepReplay(stepSize);
+document.getElementById("playBtn").onclick = (e) => {{
+  if (playTimer) {{ clearInterval(playTimer); playTimer = null; e.target.textContent = "Play"; }}
+  else {{
+    e.target.textContent = "Pause";
+    playTimer = setInterval(() => {{
+      if (replayIdx >= bars().length - 1) {{ clearInterval(playTimer); playTimer = null; e.target.textContent = "Play"; return; }}
+      stepReplay(stepSize);
+    }}, 350);
+  }}
+}};
+document.querySelectorAll(".step-btn").forEach(btn => {{
+  btn.onclick = () => {{
+    document.querySelectorAll(".step-btn").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    stepSize = parseInt(btn.dataset.step, 10) || 1;
+  }};
+}});
+function jumpDay(dir) {{
+  const arr = bars();
+  const curDay = arr[replayIdx]?.[0].slice(0, 10);
+  if (!curDay) return;
+  let i = replayIdx;
+  while (i >= 0 && i < arr.length && arr[i][0].slice(0, 10) === curDay) i += dir;
+  if (i >= 0 && i < arr.length) {{
+    replayIdx = i; startIdx = Math.max(0, i - 5);
+    syncSliderBounds(); updateSidebarPanels(); draw();
+  }}
+}}
+document.getElementById("prevDayBtn").onclick = () => jumpDay(-1);
+document.getElementById("nextDayBtn").onclick = () => jumpDay(1);
+document.getElementById("prevTradeBtn").onclick = () => {{ if (tradeIdx > 0) {{ tradeIdx--; sel.value = tradeIdx; focusTrade(); }} }};
+document.getElementById("nextTradeBtn").onclick = () => {{ if (tradeIdx < D.t.length - 1) {{ tradeIdx++; sel.value = tradeIdx; focusTrade(); }} }};
+document.getElementById("hideFutureChk").onchange = draw;
+document.getElementById("focusTradeChk").onchange = focusTrade;
+document.getElementById("showUserLinesChk").onchange = draw;
+document.getElementById("clearUserLinesBtn").onclick = () => {{ userLines = []; localStorage.setItem(LINES_KEY, "[]"); renderUserLinesList(); draw(); }};
+document.getElementById("drawYLineBtn").onclick = (e) => {{ drawMode = !drawMode; e.target.classList.toggle("active", drawMode); cv.style.cursor = drawMode ? "cell" : "crosshair"; }};
+document.getElementById("fitBtn").onclick = focusTrade;
+document.getElementById("autoYBtn").onclick = (e) => {{ autoY = !autoY; e.target.classList.toggle("active", autoY); draw(); }};
+document.getElementById("latestBtn").onclick = () => {{ const arr = bars(); replayIdx = arr.length - 1; startIdx = Math.max(0, arr.length - viewCount); syncSliderBounds(); updateSidebarPanels(); draw(); }};
+document.getElementById("btn5m").onclick = () => {{ tf = "5m"; btn5m.classList.add("active"); btn15m.classList.remove("active"); focusTrade(); }};
+document.getElementById("btn15m").onclick = () => {{ tf = "15m"; btn15m.classList.add("active"); btn5m.classList.remove("active"); focusTrade(); }};
+sel.onchange = () => {{ tradeIdx = parseInt(sel.value, 10) || 0; focusTrade(); }};
+window.addEventListener("keydown", (e) => {{
+  if (e.target.tagName === "TEXTAREA" || e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
+  if (e.key === "ArrowLeft") stepReplay(-stepSize);
+  if (e.key === "ArrowRight") stepReplay(stepSize);
+}});
+window.onresize = draw;
+
+renderUserLinesList();
+focusTrade();
 </script>
 </body>
 </html>"""
@@ -373,26 +795,26 @@ def _build_symbol_task(sym: str, trades: list[dict], data_root: str, out_dir: st
         end="2026-04-01 23:59:59",
     )
     bars_5m = [
-        [int(c.timestamp.timestamp()), c.open, c.high, c.low, c.close, c.volume, c.timestamp.strftime("%Y-%m-%d %H:%M")]
+        [c.timestamp.strftime("%Y-%m-%d %H:%M"), round(c.open, 2), round(c.high, 2), round(c.low, 2), round(c.close, 2)]
         for c in candles
     ]
     bars_15m = _resample_15m(bars_5m)
     out_path = Path(out_dir) / f"{sym}.html"
-    out_path.write_text(_render_chart_html(sym, bars_5m, bars_15m, trades), encoding="utf-8")
+    out_path.write_text(_render_symbol_html(sym, bars_5m, bars_15m, trades), encoding="utf-8")
     return sym
 
 
 def main() -> None:
-    p = argparse.ArgumentParser(description="Build interactive FVG + LIQ + BOS symbol charts.")
+    p = argparse.ArgumentParser(description="Build TradingView-style FVG + LIQ + BOS symbol charts.")
     p.add_argument("--data-root", default="Data")
     p.add_argument("--out-dir", default="charts/fvg_liq_bos_q1_2026")
-    p.add_argument("--workers", type=int, default=4)
+    p.add_argument("--workers", type=int, default=6)
     args = p.parse_args()
 
     grouped = _load_all_trades()
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    print(f"Generating charts for {len(grouped)} symbols -> {out_dir}")
+    print(f"Generating full-featured charts for {len(grouped)} symbols -> {out_dir}")
 
     done = 0
     with ProcessPoolExecutor(max_workers=max(1, args.workers)) as pool:
