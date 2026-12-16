@@ -18,8 +18,18 @@ from pathlib import Path
 
 VARIANTS = [
     {
+        "id": "v15_15_p2",
+        "label": "15m FVG + 15m Confirm + 2-Bar LIQ + BOS (Strict)",
+        "csv": "output/fvg_liq_bos_15m_p2_q1_2026.csv",
+        "summary": (
+            "Strict 2-bar fractal swing Liquidity (liq_pivot_left=2, liq_pivot_right=2) so 1-bar micro-wicks "
+            "during a straight trend (like VESUVIUS 2026-01-01) are filtered out. Only genuine 5-bar swing "
+            "pullbacks + BOS qualify. 90 trades in Q1 2026, PF 1.21."
+        ),
+    },
+    {
         "id": "v15_15",
-        "label": "15m FVG + 15m Confirm + LIQ + BOS (Video Model)",
+        "label": "15m FVG + 15m Confirm + 1-Bar LIQ + BOS (Video Model)",
         "csv": "output/fvg_liq_bos_15m_q1_2026.csv",
         "summary": (
             "Exact Instagram Reel model (@tristrading_): requires a 15-minute 3-candle Fair Value Gap (FVG), "

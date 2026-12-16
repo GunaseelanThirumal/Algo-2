@@ -22,6 +22,7 @@ from pathlib import Path
 from data_loader.csv_loader import load_symbol_5m_candles
 
 CSV_SOURCES = [
+    ("15m/15m (2-Bar)", "output/fvg_liq_bos_15m_p2_q1_2026.csv"),
     ("15m/15m", "output/fvg_liq_bos_15m_q1_2026.csv"),
     ("15m/5m", "output/fvg_liq_bos_15m5m_q1_2026.csv"),
     ("5m/5m", "output/fvg_liq_bos_5m_q1_2026.csv"),
@@ -304,18 +305,22 @@ function draw() {{
     ctx.strokeStyle = '#ab47bc'; ctx.lineWidth = 1;
     ctx.strokeRect(x0, yTop, (W - padR) - x0, Math.max(2, yBot - yTop));
 
-    const hLine = (p, color, dash) => {{
+    const hLine = (p, color, dash, label) => {{
       if (!p) return;
       const y = yOf(p);
       ctx.save(); ctx.strokeStyle = color; ctx.setLineDash(dash);
       ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(W - padR, y); ctx.stroke();
+      ctx.fillStyle = color; ctx.font = '10px sans-serif';
+      ctx.fillText(`${{label}} ${{p.toFixed(2)}}`, x0 + 4, y - 3);
       ctx.restore();
     }};
-    hLine(t.liq_level, '#ffb74d', [5,4]);
-    hLine(t.bos_level, '#26c6da', [5,4]);
-    hLine(t.entry_price, '#4ea1ff', []);
-    hLine(t.initial_sl, '#ef5350', []);
-    hLine(t.target_price, '#26a69a', []);
+    ctx.fillStyle = '#ce93d8'; ctx.font = '10px sans-serif';
+    ctx.fillText('FVG', x0 + 4, yTop + 11);
+    hLine(t.liq_level, '#ffb74d', [5,4], 'LIQ');
+    hLine(t.bos_level, '#26c6da', [5,4], 'BOS');
+    hLine(t.entry_price, '#4ea1ff', [], 'ENTRY');
+    hLine(t.initial_sl, '#ef5350', [], 'SL');
+    hLine(t.target_price, '#26a69a', [], '3R');
   }}
 
   // Candles
