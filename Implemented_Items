@@ -804,3 +804,19 @@ Reused `run_bof_10y` and core engines across `752` symbols (`2016–2026`, `erro
   - `2024`: `136` (`24:112`) | `17.65%` | `-0.0166R` | `-₹2,298` | `₹30,811` | `-₹33,109` | `0.979`
   - `2025`: `110` (`25:85`) | `22.73%` | `+0.6385R` | `+₹70,248` | `₹24,928` | **`+₹45,319`** | **`1.848`**
   - `2026`: `69` (`18:51`) | `26.09%` | `+0.4022R` | `+₹27,754` | `₹15,623` | **`+₹12,130`** | **`1.545`**
+
+
+---
+
+## FVG + Liquidity + Break of Structure (`fvg_liq_bos/` & `run_fvg_liq_bos.py`)
+- **Source:** Instagram Reel `https://www.instagram.com/p/DexnznCChJ_/` (`@tristrading_`).
+- **Implemented Rules (`fvg_liq_bos/models.py`, `fvg_liq_bos/engine.py`, `run_fvg_liq_bos.py`):**
+  - 3-candle FVG (`c2.low > c0.high` for Long; `c2.high < c0.low` for Short) on configurable `--fvg-tf` (`15m`/`5m`), followed chronologically by **Liquidity** (causal swing pivot formed beyond the FVG) and **BOS** (close breaking the pre-liquidity extreme).
+  - Entry on `--confirm-tf` (`15m`/`5m`) candle close reacting from the FVG, filled at **next 5m bar open** (zero lookahead).
+  - SL just beyond far edge of FVG (`--sl-buffer-pct`), **1:1.5 R:R** break-even (`--be-trigger-rr 1.5`), **1:3 R:R** target (`--target-rr 3.0`), conservative SL-first same-bar ordering, and `15:10 IST` EOD square-off (`--eod-time 15:10`).
+- **Causal Tests (`tests/test_fvg_liq_bos_causal.py`):** `3/3` passed (`python -m unittest tests/test_fvg_liq_bos_causal.py -v`) verifying prefix invariance (zero lookahead), SL-first same-bar ordering, and `15:10 IST` EOD cutoff.
+- **Q1 2026 Backtest Results (`2026-01-01` → `2026-03-30`, warmup `2025-12-01`, `₹1,00,000` capital, `4.5x` leverage, `5-slot`):**
+  - **`15m` FVG + `15m` Confirm + LIQ + BOS:** `437` trades (`17 W : 154 L : 15 BE : 251 EOD`), Sum PnL `+14.95%` (`+5.41R`), PF `1.15` | 5-Slot: `322` trades, **`+₹14,202.27` (`+14.20% ROI`)**, Max DD `8.28%`.
+  - **`15m` FVG + `5m` Confirm + LIQ + BOS:** `628` trades (`45 W : 234 L : 41 BE : 308 EOD`), Sum PnL `+24.47%` (`+51.68R`), PF `1.19` | 5-Slot: `439` trades, **`+₹12,025.95` (`+12.03% ROI`)**, Max DD `9.52%`.
+  - **`5m` FVG + `5m` Confirm + LIQ + BOS:** `9,526` trades (`953 W : 4,554 L : 872 BE : 3,147 EOD`), Sum PnL `+30.87%` (`+106.71R`), PF `1.01` | 5-Slot: `1,009` trades, `+₹6,543.49` (`+6.54% ROI`), Max DD `22.79%`.
+  - **Ablation (`15m` Raw FVG without LIQ+BOS):** `26,500` trades (`2,583 W : 11,800 L : 2,156 BE : 9,961 EOD`), Sum PnL `+394.71%`, PF `1.05` | 5-Slot: `781` trades, **`-₹8,750.80` (`-8.75% ROI`)**, Max DD `26.40%`.
