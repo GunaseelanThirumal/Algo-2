@@ -712,3 +712,14 @@ Reused `run_bof_10y` and core engines across `752` symbols (`2016–2026`, `erro
   - **`zz_2atr_05pct + open_gap<=1.0%`**: **`N=87` (`23:64`, EOD=14)**, **WR=`26.44%`**, **AvgR=`+0.5331R`**, **Gross=`+₹46,357`**, **PF=`1.740`** *(skips `ELLEN` `2026-01-07` and `17` losses vs `4` wins)*
 - Built HTML ledger `output/BOF_Pure/bof_pure_zz2_p05_exc75_gap1_2026_Jan_Mar.html` (`110,364` bytes) and `83` offline symbol charts in `output/BOF_Pure/charts_zz2_p05_exc75_gap1/`.
 - Updated `docs/BOF_PURE_STRATEGY_SPEC.md` Section 10. Default remains `None` pending user approval (Rule 9).
+
+
+### 2025–2026 Out-of-Sample Runs & Ledgers (`2025-01-01` to `2026-11-13`, Warmup `2024-12-01`)
+
+- Fixed `build_bof_pure_charts.py` 5m bar filter to use `--warmup-start` dynamically (instead of hardcoded `"2025-12-26"`) so multi-year charts render full candle history.
+- **2025–2026 Full-Universe (`752` symbols, ₹1,000 fixed risk/trade):**
+  - `zz_2atr_05pct` (`exc<75%`): `417` trades (`77:340`, EOD=52), WR=`18.47%`, AvgR=`+0.1840R`, Gross=`+₹76,479.42`, PF=`1.229`
+    - Ledger: `output/BOF_Pure/bof_pure_zz2_p05_exc75_2025_2026.html` (`352,668` bytes) + `310` charts (`output/BOF_Pure/charts_zz2_p05_exc75_2025_2026/`)
+  - **`zz_2atr_05pct + open_gap <= 1.0%`**: **`328` trades (`63:265`, EOD=42)**, **WR=`19.21%`**, **AvgR=`+0.3097R`**, **Gross=`+₹101,297.68`**, **PF=`1.391`** *(clears `~0.22R` friction hurdle across the 2-year sample!)*
+    - Ledger: `output/BOF_Pure/bof_pure_zz2_p05_exc75_gap1_2025_2026.html` (`287,580` bytes) + `260` charts (`output/BOF_Pure/charts_zz2_p05_exc75_gap1_2025_2026/`)
+- Updated `docs/BOF_PURE_STRATEGY_SPEC.md` Section 10.

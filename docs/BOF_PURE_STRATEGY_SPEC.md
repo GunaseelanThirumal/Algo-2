@@ -337,6 +337,12 @@ python build_bof_pure_charts.py --csv output/BOF_Pure/<exp>.csv --out-dir output
 - `1,905` trades (`327 W : 1,578 L`, `241 EOD`), WR=`17.17%`, AvgR=`+0.0374R`, **PF=`1.046`**, **Gross=`+₹71,006`**, Zerodha MIS Friction=`₹425,231` (`~0.22R/trade`), Post-Tax=`-₹354,225`.
 - Strongest recent stretch: **2023–2025** (`+₹58k`, `+₹76k`, `+₹37k` gross; **`PF 1.24–1.31`**).
 
+### 2-Year Out-of-Sample Benchmark (`2025-01-01` to `2026-11-13`, `warmup=2024-12-01`, `752` symbols)
+| Variant | Trades (`W:L`, EOD) | WR | Avg R | Gross PnL (₹) | PF |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| `zz_2atr_05pct` (`exc<75%`) | 417 (`77:340`, 52) | 18.47% | +0.1840R | +₹76,479 | 1.229 |
+| **`zz_2atr_05pct + open_gap <= 1.0%`** | **328 (`63:265`, 42)** | **19.21%** | **+0.3097R** | **+₹101,298** | **1.391** |
+
 
 ---
 

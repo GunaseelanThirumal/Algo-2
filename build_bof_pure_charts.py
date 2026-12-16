@@ -838,7 +838,7 @@ def _build_one_symbol(
     bars_5m = [
         [c.timestamp.strftime("%Y-%m-%d %H:%M"), round(c.open, 2), round(c.high, 2), round(c.low, 2), round(c.close, 2)]
         for c in candles
-        if c.timestamp.strftime("%Y-%m-%d") >= "2025-12-26"
+        if c.timestamp.strftime("%Y-%m-%d") >= warmup_start
     ]
     bars_30m = [
         [b.timestamp.strftime("%Y-%m-%d %H:%M"), round(b.open, 2), round(b.high, 2), round(b.low, 2), round(b.close, 2)]
