@@ -567,6 +567,19 @@ class TestBOFPureCausal(unittest.TestCase):
         selected = det._select_recent_pivots(pivs, 3)
         self.assertEqual([p.price for p in selected], [100.0, 105.2, 110.0])
 
+    def test_vrz_alternate_pivots_enforces_high_low_alternation(self) -> None:
+        from bof_pure.vrz import CausalVRZDetector, VRZPivot
+
+        cfg = BOFPureConfig(vrz_zone_mode="multi_pivot", vrz_pool_size=3, vrz_alternate_pivots=True)
+        det = CausalVRZDetector(cfg)
+        t0 = datetime(2026, 1, 2, 9, 15, tzinfo=IST)
+        det._record_pivot(VRZPivot("high", 110.0, 109.0, 110.0, t0, t0, t0, 1))
+        det._record_pivot(VRZPivot("high", 112.0, 111.0, 112.0, t0, t0, t0, 2))  # higher high replaces 110
+        det._record_pivot(VRZPivot("high", 111.0, 110.0, 111.0, t0, t0, t0, 3))  # lower high ignored
+        det._record_pivot(VRZPivot("low", 104.0, 104.0, 105.0, t0, t0, t0, 4))
+        det._record_pivot(VRZPivot("low", 102.0, 102.0, 103.0, t0, t0, t0, 5))   # lower low replaces 104
+        self.assertEqual([(p.kind, p.price) for p in det.pivots], [("high", 112.0), ("low", 102.0)])
+
 
 if __name__ == "__main__":
     unittest.main()

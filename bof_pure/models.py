@@ -28,6 +28,9 @@ class BOFPureConfig:
     vrz_zone_mode: VRZZoneMode = "pivot_pair"  # [VRZ_Low, VRZ_High] band or "multi_pivot"
     vrz_pool_size: int = 3  # Used when vrz_zone_mode == "multi_pivot" (latest N highs & N lows)
     vrz_min_pivot_spacing_pct: float | None = None  # Cancel older pivot if within X fraction of a fresher one
+    vrz_alternate_pivots: bool = False  # Enforce strict High<->Low alternation (no High between two Lows)
+    vrz_keep_intraday_additions: bool = False  # Reset pool to vrz_pool_size at EOD, add intraday 30m pivots live
+    vrz_pair_within_pool_only: bool = False  # Pair recent_highs/lows only within pool (avoid stale pivots)
     uncrossed_vrz_mode: UncrossedVRZMode = "none"  # "none" | "close" | "wick" (drop crossed pivots)
     vrz_band_pct: float = 0.001  # Used only when vrz_zone_mode == "pct_band" (0.10%)
     session_start_hour: int = 9

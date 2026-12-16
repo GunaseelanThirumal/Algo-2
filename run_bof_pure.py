@@ -57,6 +57,9 @@ def _parse_args() -> argparse.Namespace:
     p.add_argument("--vrz-zone-mode", choices=["pivot_pair", "middle_candle", "pct_band", "multi_pivot"], default="pivot_pair")
     p.add_argument("--vrz-pool-size", type=int, default=3)
     p.add_argument("--vrz-min-pivot-spacing-pct", type=float, default=None)
+    p.add_argument("--vrz-alternate-pivots", action="store_true")
+    p.add_argument("--vrz-keep-intraday-additions", action="store_true")
+    p.add_argument("--vrz-pair-within-pool", action="store_true")
     p.add_argument("--uncrossed-vrz-mode", choices=["none", "close", "wick"], default="none")
     p.add_argument("--vrz-band-pct", type=float, default=0.001)
     p.add_argument("--no-partial-eod-bar", action="store_true")
@@ -136,6 +139,9 @@ def _build_config(args: argparse.Namespace) -> BOFPureConfig:
         vrz_zone_mode=args.vrz_zone_mode,
         vrz_pool_size=args.vrz_pool_size,
         vrz_min_pivot_spacing_pct=args.vrz_min_pivot_spacing_pct,
+        vrz_alternate_pivots=args.vrz_alternate_pivots,
+        vrz_keep_intraday_additions=args.vrz_keep_intraday_additions,
+        vrz_pair_within_pool_only=args.vrz_pair_within_pool,
         uncrossed_vrz_mode=args.uncrossed_vrz_mode,
         vrz_band_pct=args.vrz_band_pct,
         include_partial_eod_bar=not args.no_partial_eod_bar,

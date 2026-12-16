@@ -40,6 +40,9 @@ class CausalVRZDetector:
         self.latest_low_pivot: VRZPivot | None = None
         self.active_zones: list[VRZZone] = []
         self._zone_counter = 0
+        self._current_day: object = None
+        self._intraday_highs_today: int = 0
+        self._intraday_lows_today: int = 0
 
     def _is_crossed(self, pivot: VRZPivot) -> bool:
         return (pivot.kind, pivot.bar_index_30m) in self._crossed_pivot_keys
@@ -82,6 +85,14 @@ class CausalVRZDetector:
 
     def update(self, candle_5m: Candle) -> list[VRZPivot]:
         """Feed one closed 5m candle and return any newly confirmed 30m VRZ pivots."""
+        cur_day = candle_5m.timestamp.date()
+        if self._current_day is not None and cur_day != self._current_day:
+            self._intraday_highs_today = 0
+            self._intraday_lows_today = 0
+            if self._config.vrz_keep_intraday_additions:
+                self._rebuild_active_zones_from_latest()
+        self._current_day = cur_day
+
         # First mark existing confirmed pivots that this closed candle just crossed.
         crossed_any = self._mark_crossed_by_candle(candle_5m)
         self._resampler.update(candle_5m)
@@ -155,13 +166,31 @@ class CausalVRZDetector:
         return all(center.high >= nb.high for nb in neighbors)
 
     def _record_pivot(self, pivot: VRZPivot) -> None:
+        if self._config.vrz_alternate_pivots and self.pivots and self.pivots[-1].kind == pivot.kind:
+            prev = self.pivots[-1]
+            if pivot.kind == "high":
+                if pivot.price > prev.price:
+                    self.pivots[-1] = pivot
+                    self.high_pivots[-1] = pivot
+                    self.latest_high_pivot = pivot
+                    self._rebuild_active_zones(pivot)
+                return
+            if pivot.price < prev.price:
+                self.pivots[-1] = pivot
+                self.low_pivots[-1] = pivot
+                self.latest_low_pivot = pivot
+                self._rebuild_active_zones(pivot)
+            return
+
         self.pivots.append(pivot)
         if pivot.kind == "high":
             self.high_pivots.append(pivot)
             self.latest_high_pivot = pivot
+            self._intraday_highs_today += 1
         else:
             self.low_pivots.append(pivot)
             self.latest_low_pivot = pivot
+            self._intraday_lows_today += 1
         self._rebuild_active_zones(pivot)
 
     def _next_zone_id(self, prefix: Literal["VRZ", "VRZH", "VRZL"]) -> str:
@@ -271,15 +300,19 @@ class CausalVRZDetector:
             return
 
         if mode == "multi_pivot":
-            n = max(1, self._config.vrz_pool_size)
+            base_n = max(1, self._config.vrz_pool_size)
+            n_hi = base_n + (self._intraday_highs_today if self._config.vrz_keep_intraday_additions else 0)
+            n_lo = base_n + (self._intraday_lows_today if self._config.vrz_keep_intraday_additions else 0)
             all_highs = self._uncrossed_highs()
             all_lows = self._uncrossed_lows()
-            recent_highs = self._select_recent_pivots(all_highs, n)
-            recent_lows = self._select_recent_pivots(all_lows, n)
+            recent_highs = self._select_recent_pivots(all_highs, n_hi)
+            recent_lows = self._select_recent_pivots(all_lows, n_lo)
             zones = []
-            # Each recent VRZ High paired with nearest confirmed VRZ Low below it
+            src_lows = recent_lows if self._config.vrz_pair_within_pool_only else all_lows
+            src_highs = recent_highs if self._config.vrz_pair_within_pool_only else all_highs
+            # Each recent VRZ High paired with nearest VRZ Low below it
             for hp in recent_highs:
-                below = [lp for lp in all_lows if lp.price < hp.price]
+                below = [lp for lp in src_lows if lp.price < hp.price]
                 if not below:
                     continue
                 nearest_lo = max(below, key=lambda lp: lp.price)
@@ -293,9 +326,9 @@ class CausalVRZDetector:
                         low_pivot_time=nearest_lo.pivot_open_time,
                     )
                 )
-            # Each recent VRZ Low paired with nearest confirmed VRZ High above it
+            # Each recent VRZ Low paired with nearest VRZ High above it
             for lp in recent_lows:
-                above = [hp for hp in all_highs if hp.price > lp.price]
+                above = [hp for hp in src_highs if hp.price > lp.price]
                 if not above:
                     continue
                 nearest_hi = min(above, key=lambda hp: hp.price)

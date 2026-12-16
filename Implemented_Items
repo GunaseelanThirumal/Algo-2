@@ -747,3 +747,19 @@ Reused `run_bof_10y` and core engines across `752` symbols (`2016–2026`, `erro
 ### Pivot-Origin VRZ Lines in Chart Viewer (`BOF_Pure`)
 - Updated `build_bof_pure_charts.py` (`pivotStartX` & `findTradePivotTs`) so every VRZ High and Low line (both the 3-Pool lines and the active trade's `VRZ H` / `VRZ L`) starts at the exact pivot candle timestamp where it was marked rather than spanning the full chart width.
 - Rebuilt all `728` chart HTML files in `output/BOF_Pure/charts_unfiltered_2025_2026/` (`node --check` passed).
+
+
+### VRZ Pool Pairing, Alternating Pivots & Intraday Additions (`BOF_Pure`)
+
+- Added configurable options (all default `False`/`None`, Rule 9) to `bof_pure/models.py`, `bof_pure/vrz.py`, `run_bof_pure.py`:
+  - `vrz_pair_within_pool_only` (`--vrz-pair-within-pool`): pair `recent_highs` / `recent_lows` only within the active pool (avoids stale historical pivots like `VEDL 315.80`).
+  - `vrz_alternate_pivots` (`--vrz-alternate-pivots`): enforces strict `High ↔ Low` alternation (no High between two Lows, or vice versa).
+  - `vrz_keep_intraday_additions` (`--vrz-keep-intraday-additions`): resets pool freshly to `vrz_pool_size` at EOD while keeping intraday 30m pivots as additional live levels during `TD`.
+- Added `test_vrz_alternate_pivots_enforces_high_low_alternation` (**24/24 passing** in `0.051s`).
+- **Q1 2026 Side-by-Side (on top of `zz_2atr_05pct + exc75 + gap<=1%`, `752` symbols):**
+  - Champion (before pool-only pairing): `N=87` (`23:64`, EOD=14), WR=`26.44%`, AvgR=`+0.5331R`, Gross=`+₹46,357`, PF=`1.740`
+  - `pool_only`: `N=288` (`60:228`), WR=`20.83%`, AvgR=`-0.0303R`, Gross=`-₹8,611`, PF=`0.962` *(widened zones, let in 201 extra trades)*
+  - `pool_only + alternate`: `N=268` (`54:214`), WR=`20.15%`, AvgR=`+0.0380R`, Gross=`+₹10,169`, PF=`1.048` *(alternation helped `+₹18.8k`)*
+  - `pool_only + alternate + intraday_add`: `N=275` (`56:219`), WR=`20.36%`, AvgR=`+0.0310R`, Gross=`+₹8,541`, PF=`1.040`
+  - `pool_only + alternate + intraday_add + sp03`: `N=259` (`54:205`), WR=`20.85%`, AvgR=`+0.0626R`, Gross=`+₹16,300`, PF=`1.081` *(0.3% spacing helped)*
+  - `+ min_inside=3`: `N=168` (`29:139`), WR=`17.26%`, AvgR=`-0.2188R`, Gross=`-₹36,618`, PF=`0.732` *(too strict)*
