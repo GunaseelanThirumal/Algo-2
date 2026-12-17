@@ -39,7 +39,7 @@ def _extract_features_for_year(
     pit_path = PARQUET_ROOT / "daily_context_pit.parquet"
 
     con.register("trades_tbl", sub[[
-        "trade_id", "symbol", "trade_dt", "entry_minute_idx", "acted_vrz_line", "direction_long"
+        "trade_id", "symbol", "trade_dt", "entry_minute_idx", "bo_minute_idx", "fail_minute_idx", "acted_vrz_line", "direction_long"
     ]])
 
     sql = f"""
@@ -47,6 +47,8 @@ def _extract_features_for_year(
         SELECT
             t.trade_id,
             t.entry_minute_idx,
+            t.bo_minute_idx,
+            t.fail_minute_idx,
             t.acted_vrz_line,
             t.direction_long,
             m.minute_idx,
@@ -92,7 +94,19 @@ def _extract_features_for_year(
             ARG_MIN(open, minute_idx) FILTER (WHERE minute_idx >= entry_minute_idx - 5) AS m1_5_first_open,
             SUM(CASE WHEN minute_idx >= entry_minute_idx - 5 AND close > open THEN 1 ELSE 0 END) AS m1_5_green_bars,
             SUM(volume * (high + low + close) / 3.0) AS day_vwap_num,
-            SUM(volume * close) AS day_turnover
+            SUM(volume * close) AS day_turnover,
+            -- BO 5m bar OHLCV
+            ARG_MIN(open, minute_idx) FILTER (WHERE minute_idx >= bo_minute_idx AND minute_idx < bo_minute_idx + 5) AS bo_o,
+            MAX(high) FILTER (WHERE minute_idx >= bo_minute_idx AND minute_idx < bo_minute_idx + 5) AS bo_h,
+            MIN(low) FILTER (WHERE minute_idx >= bo_minute_idx AND minute_idx < bo_minute_idx + 5) AS bo_l,
+            ARG_MAX(close, minute_idx) FILTER (WHERE minute_idx >= bo_minute_idx AND minute_idx < bo_minute_idx + 5) AS bo_c,
+            SUM(volume) FILTER (WHERE minute_idx >= bo_minute_idx AND minute_idx < bo_minute_idx + 5) AS bo_vol,
+            -- FAIL 5m bar OHLCV
+            ARG_MIN(open, minute_idx) FILTER (WHERE minute_idx >= fail_minute_idx AND minute_idx < fail_minute_idx + 5) AS fail_o,
+            MAX(high) FILTER (WHERE minute_idx >= fail_minute_idx AND minute_idx < fail_minute_idx + 5) AS fail_h,
+            MIN(low) FILTER (WHERE minute_idx >= fail_minute_idx AND minute_idx < fail_minute_idx + 5) AS fail_l,
+            ARG_MAX(close, minute_idx) FILTER (WHERE minute_idx >= fail_minute_idx AND minute_idx < fail_minute_idx + 5) AS fail_c,
+            SUM(volume) FILTER (WHERE minute_idx >= fail_minute_idx AND minute_idx < fail_minute_idx + 5) AS fail_vol
         FROM m1
         GROUP BY trade_id
     ),
@@ -212,6 +226,18 @@ def _build_model_matrix(df: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
         "prev_rsi14": df["prev_rsi14"].astype(float),
         "is_nr7": df["is_nr7_int"].astype(float),
         "is_corp_jump": df["is_corp_jump_int"].astype(float),
+        # Normalized BO & FAIL 5m OHLCV relative to acted_vrz_line
+        "bo_o_rel": ((df["bo_o"] - line) / line) * 100.0,
+        "bo_h_rel": ((df["bo_h"] - line) / line) * 100.0,
+        "bo_l_rel": ((df["bo_l"] - line) / line) * 100.0,
+        "bo_c_rel": ((df["bo_c"] - line) / line) * 100.0,
+        "fail_o_rel": ((df["fail_o"] - line) / line) * 100.0,
+        "fail_h_rel": ((df["fail_h"] - line) / line) * 100.0,
+        "fail_l_rel": ((df["fail_l"] - line) / line) * 100.0,
+        "fail_c_rel": ((df["fail_c"] - line) / line) * 100.0,
+        "bo_vol_rvol": ((df["bo_vol"] * ep) / (prev_to20 / 75.0)).astype(float),
+        "fail_vol_rvol": ((df["fail_vol"] * ep) / (prev_to20 / 75.0)).astype(float),
+        "fail_to_bo_vol_ratio": (df["fail_vol"] / df["bo_vol"].replace(0, np.nan)).astype(float),
     })
     return X, list(X.columns)
 
@@ -231,9 +257,13 @@ def main() -> None:
     df = pd.concat([df_a, df_b], ignore_index=True)
     df["trade_id"] = np.arange(len(df))
     et = pd.to_datetime(df["entry_time"])
+    bt = pd.to_datetime(df["breakout_bar_time"])
+    ft = pd.to_datetime(df["failure_bar_time"])
     df["year"] = et.dt.year
     df["trade_dt"] = et.dt.date
     df["entry_minute_idx"] = (et.dt.hour - 9) * 60 + (et.dt.minute - 15)
+    df["bo_minute_idx"] = (bt.dt.hour - 9) * 60 + (bt.dt.minute - 15)
+    df["fail_minute_idx"] = (ft.dt.hour - 9) * 60 + (ft.dt.minute - 15)
     df["direction_long"] = (df["direction"] == "LONG").astype(int)
     df["acted_vrz_line"] = np.where(df["direction_long"] == 1, df["vrz_low"], df["vrz_high"])
 
@@ -245,7 +275,8 @@ def main() -> None:
     full_df = pd.concat(enriched_parts, ignore_index=True).sort_values("trade_id").reset_index(drop=True)
 
     X, feat_cols = _build_model_matrix(full_df)
-    y_win = (full_df["pnl"] > 0).astype(int)
+    move_pct = np.abs(full_df["exit_price"] - full_df["entry_price"]) / full_df["entry_price"].replace(0, np.nan)
+    y_win = ((full_df["pnl"] > 0) & (move_pct >= 0.005)).astype(int)
 
     train_mask = full_df["year"].isin([2022, 2023, 2024, 2025])
     test_mask = full_df["year"] == 2026

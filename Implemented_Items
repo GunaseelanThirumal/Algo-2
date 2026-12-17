@@ -835,3 +835,13 @@ Reused `run_bof_10y` and core engines across `752` symbols (`2016–2026`, `erro
   - `Score >= 35%`: `N=530`, WR=`39.62%`, AvgR=`-0.0164R`, Gross=`-₹8,520`, PF=`0.969`
   - **`Score >= 40%`**: **`N=142` (`67:75`)**, **WR=`47.18%`**, **AvgR=`+0.0763R`**, **Gross=`+₹10,815`**, **PF=`1.180`**
   - **`Score >= 45%`**: **`N=22` (`10:12`)**, **WR=`45.45%`**, **AvgR=`+0.1818R`**, **Gross=`+₹4,010`**, **PF=`1.474`**
+
+
+### `v2` LightGBM Scorer (`>= 0.5%` Good-Win Label + Normalized BO/FAIL OHLCV, `2026` OOS)
+- Updated `tools/bof_pure_ml_scorer.py` with `y_good_win = (pnl > 0) & (|exit - entry|/entry >= 0.5%)` and normalized `BO` & `FAIL` `O/H/L/C/Vol` relative to `acted_vrz_line`.
+- **Strict Out-of-Sample `2026` (`16,054` trades):**
+  - `Score >= 20%`: `N=2,420`, WR=`25.04%`, AvgR=`+0.0034R`, Gross=`+₹8,754`, PF=`1.005`
+  - `Score >= 30%`: `N=347` (`101:246`), WR=`29.11%`, AvgR=`+0.1094R`, Gross=`+₹38,033`, PF=`1.156`
+  - `Score >= 35%`: `N=59` (`18:41`), WR=`30.51%`, AvgR=`+0.1586R`, Gross=`+₹9,259`, PF=`1.226`
+  - `Score >= 40%`: `N=5` (`3:2`), WR=`60.00%`, AvgR=`+1.1647R`, Gross=`+₹5,820`, PF=`3.910`
+- Saved `output/BOF_Pure/bof_pure_ml_scored_v2_2026.csv`.
