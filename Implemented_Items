@@ -845,3 +845,13 @@ Reused `run_bof_10y` and core engines across `752` symbols (`2016–2026`, `erro
   - `Score >= 35%`: `N=59` (`18:41`), WR=`30.51%`, AvgR=`+0.1586R`, Gross=`+₹9,259`, PF=`1.226`
   - `Score >= 40%`: `N=5` (`3:2`), WR=`60.00%`, AvgR=`+1.1647R`, Gross=`+₹5,820`, PF=`3.910`
 - Saved `output/BOF_Pure/bof_pure_ml_scored_v2_2026.csv`.
+
+
+### Hybrid `1D-CNN/GRU + LightGBM` Scorer (`2022–2025` Train → `2026` OOS)
+
+- Built `tools/bof_pure_hybrid_scorer.py`: PyTorch `1D-CNN + GRU` reading up to `96` raw `5m` OHLCV bars strictly `< entry_time` (normalized to `acted_vrz_line`), combined with all `63` tabular `1m + 5m + PIT` features in `LightGBM` (`>= 0.5%` good-win label).
+- **Strict Out-of-Sample `2026` (`16,054` trades):**
+  - `Score >= 30%`: `N=313` (`96:217`), WR=`30.67%`, AvgR=`+0.1571R`, Gross=`+₹49,032`, PF=`1.227` *(vs `v2` LightGBM-only: `+₹38,033`, PF `1.156`)*
+  - **`Score >= 35%`**: **`N=59` (`21:38`)**, **WR=`35.59%`**, **AvgR=`+0.3363R`**, **Gross=`+₹19,633`**, **PF=`1.517`** *(vs `v2`: `+₹9,259`, PF `1.226` — >2× profit!)*
+  - `Score >= 40%`: `N=8` (`3:5`), WR=`37.50%`, AvgR=`+0.3695R`, Gross=`+₹2,958`, PF=`1.592`
+- Saved `output/BOF_Pure/bof_pure_ml_hybrid_2026.csv`.
