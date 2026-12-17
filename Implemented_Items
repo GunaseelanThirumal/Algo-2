@@ -823,3 +823,15 @@ Reused `run_bof_10y` and core engines across `752` symbols (`2016–2026`, `erro
 - **Interactive Ledger & Charts:** [build_fvg_liq_bos_ledger_html.py](build_fvg_liq_bos_ledger_html.py) → `output/fvg_liq_bos_ledger_2026_Jan_Mar.html` (`1,255,088` bytes); [build_fvg_liq_bos_charts.py](build_fvg_liq_bos_charts.py) → `507` per-symbol offline charts in `charts/fvg_liq_bos_q1_2026/<SYMBOL>.html` with FVG box, Liquidity, BOS, Entry/SL/Target overlays and `?date=...&entry=...` deep-links.
 - **Strict 2-Bar Fractal Liquidity (`--liq-pivot-left 2 --liq-pivot-right 2`):** Filters out 1-bar micro-wicks like `VESUVIUS 2026-01-01`; Q1 2026 `15m/15m`: `90` trades (`3 W : 29 L : 1 BE : 57 EOD`), `+3.89%` (`+3.35R`), PF **`1.21`**, 5-Slot `82` trades (`+₹778.96`, `5.65%` Max DD). Added on-chart line labels (`FVG`, `LIQ`, `BOS`, `ENTRY`, `SL`, `3R`) across `509` charts and added the Strict 2-Bar variant to `output/fvg_liq_bos_ledger_2026_Jan_Mar.html`.
 - **Full-Featured Chart Upgrade (`build_fvg_liq_bos_charts.py`):** Matched `APLAPOLLO.html` (`build_bof_pure_charts.py`) feature set across all `509` charts in `charts/fvg_liq_bos_q1_2026/`: `5m`/`15m` toggle, Causal Bar Replay (slider, `-1/+1 Bar`, Play/Pause, step sizes `1/2/3/5/10`, Hide Future Candles, Focus Trade Candle, `-1/+1 Day`, `Prev/Next Trade`), Yellow User Y Lines (`Snap OHLC` + `localStorage`), FVG + LIQ + BOS Levels card, Trade Decision Audit card, Manual Review (`localStorage` + CSV Export), and cursor-anchored zoom/pan.
+
+
+### Zero-Lookahead `1m + 5m + PIT-Daily` LightGBM Confidence Scorer (`2022–2025` Train → `2026` OOS Test)
+
+- Generated `2022–2024` unfiltered BOF trades (`output/BOF_Pure/bof_pure_unfiltered_2022_2024.csv`: `95,263` trades, WR=`19.72%`, PF=`0.875`).
+- Built `tools/bof_pure_ml_scorer.py` (with `pro`-model review fixes: DuckDB `FILTER (WHERE ...)`, `subsample_freq=1`, `m1_vwap_dist_pct`, `is_with_trend`, `mins_to_eod`, `target_beyond_opp_vrz`, `max_depth=5`, `num_leaves=23`, `min_child_samples=250`).
+- Trained `LightGBM` on **`2022–2025`** (`138,075` trades, WR=`19.86%`) and scored **`2026` strictly out-of-sample** (`16,054` trades, WR=`21.45%`) → `output/BOF_Pure/bof_pure_ml_scored_2026.csv`:
+  - `Score >= 0%`: `N=16,054`, WR=`21.45%`, AvgR=`-0.1017R`, Gross=`-₹1,627,765`, PF=`0.869`
+  - `Score >= 25%`: `N=4,322`, WR=`30.36%`, AvgR=`-0.0297R`, Gross=`-₹128,258`, PF=`0.955`
+  - `Score >= 35%`: `N=530`, WR=`39.62%`, AvgR=`-0.0164R`, Gross=`-₹8,520`, PF=`0.969`
+  - **`Score >= 40%`**: **`N=142` (`67:75`)**, **WR=`47.18%`**, **AvgR=`+0.0763R`**, **Gross=`+₹10,815`**, **PF=`1.180`**
+  - **`Score >= 45%`**: **`N=22` (`10:12`)**, **WR=`45.45%`**, **AvgR=`+0.1818R`**, **Gross=`+₹4,010`**, **PF=`1.474`**
