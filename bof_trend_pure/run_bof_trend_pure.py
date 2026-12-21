@@ -19,9 +19,20 @@ if str(ROOT_DIR) not in sys.path:
 
 from data_loader import list_available_symbols, load_symbol_5m_candles
 from htf_sr import HTFSRConfig, HTFSREngine
-from run_10y_simulation import calculate_order_friction
 from ttf_reversal.models import ReversalScenario, ReversalSignal, TTFState
 from visualizer import build_verification_html
+
+
+def calculate_order_friction(price: float, quantity: int, order_side: str) -> float:
+    """Zerodha MIS exact statutory taxes, exchange fees, and brokerage."""
+    turnover = price * quantity
+    brokerage = min(20.0, 0.0003 * turnover)
+    exchange_charges = 0.0000297 * turnover
+    sebi_charges = 0.000001 * turnover
+    gst = 0.18 * (brokerage + exchange_charges + sebi_charges)
+    stamp_duty = (0.00003 * turnover) if order_side == "BUY" else 0.0
+    stt = (0.00025 * turnover) if order_side == "SELL" else 0.0
+    return brokerage + exchange_charges + sebi_charges + gst + stamp_duty + stt
 
 
 @dataclass(frozen=True)
