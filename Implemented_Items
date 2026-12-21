@@ -855,3 +855,17 @@ Reused `run_bof_10y` and core engines across `752` symbols (`2016–2026`, `erro
   - **`Score >= 35%`**: **`N=59` (`21:38`)**, **WR=`35.59%`**, **AvgR=`+0.3363R`**, **Gross=`+₹19,633`**, **PF=`1.517`** *(vs `v2`: `+₹9,259`, PF `1.226` — >2× profit!)*
   - `Score >= 40%`: `N=8` (`3:5`), WR=`37.50%`, AvgR=`+0.3695R`, Gross=`+₹2,958`, PF=`1.592`
 - Saved `output/BOF_Pure/bof_pure_ml_hybrid_2026.csv`.
+
+
+### `bof_trend_pure`: 3-Candle BOF + Causal Swing-Structure Trend (`2026-12-21`)
+- Implemented `bof_trend_pure/run_bof_trend_pure.py` (`BOFTrendConfig`, CLI-configurable) and documented swing & trend rules in `docs/SWING_HIGH_LOW_RULES.md` and `docs/TREND_IDENTIFICATION_RULES.md`.
+- Updated `visualizer/chart_builder.py` to make `hideFutureChk` and `startDayOpenChk` optional (unchecked by default) and support direct trading-day deep-links via `?ts=<epoch>`.
+- **Nifty 100 Q1 2026 (`99` stocks, `2025-01-01` warmup, `0.1%` BO-candle SL):**
+  - `ALL`: `150` signals, `110` filled, `39.1%` WR, `+29.17R`, Net `+₹12,460.62`
+  - `Trend-Aligned (5-Bar)`: `31` signals, `20` filled, `50.0%` WR, `+12.32R`, Net `+₹9,360.46`
+  - `Trend-Aligned (2-Bar)`: `46` signals, `28` filled, `53.6%` WR, `+23.26R`, Net `+₹18,819.90`
+- **Nifty 100 `2016–2026` (`99` stocks, `0.1%` BO-candle SL, Period Lens ledger `output/bof_new_3bar_10y_nifty100_lens.html`):**
+  - `ALL`: `5,250` signals, `3,865` filled, `32.2%` WR, `-43.60R`, Net `-₹6,11,565.14`
+  - `Trend-Aligned (2-Bar)`: `1,352` signals, `972` filled, `31.8%` WR, `-44.85R`, Net `-₹1,90,151.23`
+  - `Trend-Aligned (5-Bar)`: `1,124` signals, `837` filled, `32.5%` WR, `-25.77R`, Net `-₹1,49,435.11`
+  - `Trend-Aligned (6-Bar)`: `1,046` signals, `785` filled, `33.0%` WR, `-22.72R`, Net `-₹1,38,801.88`

@@ -379,6 +379,17 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     gap: 6px;
     align-items: center;
   }
+  .step-btn {
+    padding: 3px 8px;
+    font-size: 11px;
+    min-width: 28px;
+  }
+  .step-btn.active {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #fff;
+    font-weight: 600;
+  }
   input[type="range"] {
     width: 100%;
     accent-color: var(--accent);
@@ -405,6 +416,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
       <input type="checkbox" id="tfLinesChk" />
       <span>Show TF 2L/2R Lines</span>
     </label>
+    <button class="btn btn-outline" id="drawYLineBtn" title="Toggle Draw Mode: click chart to add yellow horizontal lines">+ Yellow Line</button>
     <span class="meta-pill" id="cfgPill"></span>
     <div class="spacer"></div>
     <span class="meta-pill" id="asOfPill"></span>
@@ -430,6 +442,26 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
             <button class="btn btn-outline" id="nextBarBtn" title="Right Arrow">+1 Bar &rarr;</button>
             <button class="btn btn-outline" id="playBtn">Play</button>
           </div>
+          <div class="replay-row" id="stepSizeRow">
+            <span style="font-size:11px;color:var(--muted);">Step:</span>
+            <button class="btn btn-outline step-btn active" data-step="1">1</button>
+            <button class="btn btn-outline step-btn" data-step="2">2</button>
+            <button class="btn btn-outline step-btn" data-step="3">3</button>
+            <button class="btn btn-outline step-btn" data-step="5">5</button>
+            <button class="btn btn-outline step-btn" data-step="10">10</button>
+          </div>
+          <label class="replay-row" style="cursor:pointer;justify-content:flex-start;">
+            <input type="checkbox" id="hideFutureChk" />
+            <span>Hide candles after blue line</span>
+          </label>
+          <label class="replay-row" style="cursor:pointer;justify-content:flex-start;">
+            <input type="checkbox" id="startDayOpenChk" />
+            <span>Start at 09:15 (blind replay)</span>
+          </label>
+          <label class="replay-row" style="cursor:pointer;justify-content:flex-start;">
+            <input type="checkbox" id="hideResChartChk" />
+            <span>Hide trade outcome &amp; PnL</span>
+          </label>
           <label class="replay-row" style="cursor:pointer;justify-content:flex-start;">
             <input type="checkbox" id="focusTradeChk" />
             <span>Focus Trade Candle (till Trade End)</span>
@@ -452,12 +484,59 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
         </div>
       </div>
 
+      <div class="card" id="userLinesCard">
+        <div class="card-title">
+          <span style="color:#00e5ff;">H</span><span style="color:var(--muted);"> / </span><span style="color:#ffeb3b;">L Lines</span>
+          <span id="userLinesCount" style="font-size:10.5px;color:var(--muted);">0</span>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:11.5px;margin-bottom:6px;">
+          <label style="display:flex;align-items:center;gap:4px;cursor:pointer;">
+            <input type="checkbox" id="showUserLinesChk" checked />
+            <span>Show</span>
+          </label>
+          <label style="display:flex;align-items:center;gap:4px;cursor:pointer;" title="Snap to hovered candle High or Low">
+            <input type="checkbox" id="snapUserLineChk" checked />
+            <span>Snap H/L</span>
+          </label>
+          <button class="btn btn-outline" id="clearUserLinesBtn" style="margin-left:auto;padding:2px 7px;font-size:10.5px;border-color:#ef5350;color:#ff8a80;">Clear All</button>
+        </div>
+        <div id="userLinesList" style="display:flex;flex-direction:column;gap:4px;max-height:130px;overflow-y:auto;font-size:11px;"></div>
+      </div>
+
       <div class="card" id="tradeAuditCard" style="display:none;">
         <div class="card-title">
           <span style="color:#4ea1ff;">Trade Decision Audit</span>
           <span id="tradeAuditBadge"></span>
         </div>
         <div id="tradeAuditBody" style="font-size:11.5px;line-height:1.5;"></div>
+      </div>
+
+      <div class="card" id="manualReviewCard" style="display:none;">
+        <div class="card-title">
+          <span style="color:#f5c542;">Manual Analysis</span>
+          <span id="manualSaveStatus" style="font-size:10.5px;color:#26a69a;"></span>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:8px;font-size:11.5px;">
+          <label style="display:flex;flex-direction:column;gap:3px;">
+            <span style="color:var(--muted);font-size:11px;">Manual Analysis Decision</span>
+            <select id="manualDecisionSel" style="background:#131722;color:#d1d4dc;border:1px solid #363a45;border-radius:4px;padding:5px 7px;font-size:12px;">
+              <option value="">-- Select --</option>
+              <option value="Take">Take</option>
+              <option value="Skip">Skip</option>
+            </select>
+          </label>
+          <label style="display:flex;flex-direction:column;gap:3px;">
+            <div style="display:flex;justify-content:space-between;">
+              <span style="color:var(--muted);font-size:11px;">Reason for Decision</span>
+              <span id="manualWordCount" style="color:var(--muted);font-size:10.5px;">0 / 50 words</span>
+            </div>
+            <textarea id="manualReasonTxt" rows="3" placeholder="Enter reason (up to ~50 words)..." style="background:#131722;color:#d1d4dc;border:1px solid #363a45;border-radius:4px;padding:6px 7px;font-size:11.5px;resize:vertical;font-family:inherit;"></textarea>
+          </label>
+          <div style="display:flex;gap:6px;align-items:center;">
+            <button type="button" class="btn btn-primary" id="saveManualBtn" style="flex:1;padding:6px 10px;">Save</button>
+            <button type="button" class="btn btn-outline" id="exportManualCsvBtn" title="Export all saved manual reviews as CSV" style="padding:6px 8px;">Export CSV</button>
+          </div>
+        </div>
       </div>
 
       <div class="card">
@@ -507,6 +586,97 @@ const ttfCountBadge = document.getElementById("ttfCountBadge");
 const tradeAuditCard = document.getElementById("tradeAuditCard");
 const tradeAuditBadge = document.getElementById("tradeAuditBadge");
 const tradeAuditBody = document.getElementById("tradeAuditBody");
+const manualReviewCard = document.getElementById("manualReviewCard");
+const manualDecisionSel = document.getElementById("manualDecisionSel");
+const manualReasonTxt = document.getElementById("manualReasonTxt");
+const manualWordCount = document.getElementById("manualWordCount");
+const manualSaveStatus = document.getElementById("manualSaveStatus");
+const saveManualBtn = document.getElementById("saveManualBtn");
+const exportManualCsvBtn = document.getElementById("exportManualCsvBtn");
+const MANUAL_STORE_KEY = "bof_manual_analysis_v1";
+DATA.manualNotes = DATA.manualNotes || {};
+
+function _readManualStore() {
+  try {
+    return JSON.parse(localStorage.getItem(MANUAL_STORE_KEY) || "{}");
+  } catch (e) {
+    return {};
+  }
+}
+function _writeManualStore(obj) {
+  try {
+    localStorage.setItem(MANUAL_STORE_KEY, JSON.stringify(obj));
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+function _updateWordCount() {
+  if (!manualReasonTxt || !manualWordCount) return;
+  const words = manualReasonTxt.value.trim() ? manualReasonTxt.value.trim().split(/\s+/).length : 0;
+  manualWordCount.textContent = `${words} / 50 words`;
+  manualWordCount.style.color = words > 50 ? "#ff9800" : "#787b86";
+}
+function _loadManualNote(tradeKey) {
+  if (!manualReviewCard) return;
+  if (manualReviewCard.dataset.loadedKey === tradeKey) return;
+  manualReviewCard.dataset.loadedKey = tradeKey;
+  const store = _readManualStore();
+  const fullKey = `${DATA.symbol}::${tradeKey}`;
+  const rec = store[fullKey] || DATA.manualNotes[tradeKey] || {};
+  manualDecisionSel.value = rec.decision || "";
+  manualReasonTxt.value = rec.reason || "";
+  manualSaveStatus.textContent = rec.savedAt ? `Loaded (${rec.savedAt})` : "";
+  _updateWordCount();
+}
+function _saveCurrentManualNote() {
+  const tradeKey = manualReviewCard ? manualReviewCard.dataset.loadedKey : "";
+  if (!tradeKey) return;
+  const decision = manualDecisionSel.value || "";
+  const reason = manualReasonTxt.value.trim();
+  const savedAt = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const payload = { symbol: DATA.symbol, tradeKey, decision, reason, savedAt };
+  DATA.manualNotes[tradeKey] = payload;
+  const store = _readManualStore();
+  store[`${DATA.symbol}::${tradeKey}`] = payload;
+  const okLocal = _writeManualStore(store);
+  manualSaveStatus.textContent = okLocal ? `Saved (${savedAt})` : "Saved (mem)";
+  // Also attempt direct disk save if served by a local review server
+  if (window.location.protocol.startsWith("http")) {
+    fetch("/api/save_manual_note", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }).then((r) => { if (r.ok) manualSaveStatus.textContent = `Saved to file (${savedAt})`; }).catch(() => {});
+  }
+}
+if (manualReasonTxt) {
+  manualReasonTxt.addEventListener("input", () => {
+    _updateWordCount();
+    manualSaveStatus.textContent = "Unsaved edits";
+  });
+}
+if (manualDecisionSel) {
+  manualDecisionSel.addEventListener("change", () => {
+    manualSaveStatus.textContent = "Unsaved edits";
+  });
+}
+if (saveManualBtn) saveManualBtn.addEventListener("click", _saveCurrentManualNote);
+if (exportManualCsvBtn) {
+  exportManualCsvBtn.addEventListener("click", () => {
+    const store = _readManualStore();
+    const lines = ["Symbol,TradeKey,Manual Analysis Decision,Reason for Decision,SavedAt"];
+    Object.values(store).forEach((r) => {
+      const esc = (s) => `"${String(s || "").replace(/"/g, '""')}"`;
+      lines.push([esc(r.symbol), esc(r.tradeKey), esc(r.decision), esc(r.reason), esc(r.savedAt)].join(","));
+    });
+    const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "manual_analysis_decisions.csv";
+    a.click();
+  });
+}
 const noTtfBanner = document.getElementById("noTtfBanner");
 const clickAuditChk = document.getElementById("clickAuditChk");
 const tfLinesChk = document.getElementById("tfLinesChk");
@@ -519,6 +689,7 @@ let currentTF = "c5m";
 let asOf5mIdx = DATA.c5m.length - 1;
 let selectedSigRevTs = null;
 const _urlParams = new URLSearchParams(window.location.search);
+const _maxSrLines = Math.max(1, parseInt(_urlParams.get("max_sr") || "3", 10) || 3);
 const _deepTs = _urlParams.get("ts") ? parseInt(_urlParams.get("ts"), 10) : null;
 const _deepEntry = _urlParams.get("entry") ? parseFloat(_urlParams.get("entry")) : null;
 const _deepSl = _urlParams.get("sl") ? parseFloat(_urlParams.get("sl")) : null;
@@ -526,6 +697,7 @@ const _deepTgt = _urlParams.get("tgt") ? parseFloat(_urlParams.get("tgt")) : nul
 const _deepInTs = _urlParams.get("in_ts") ? parseInt(_urlParams.get("in_ts"), 10) : null;
 const _deepOutTs = _urlParams.get("out_ts") ? parseInt(_urlParams.get("out_ts"), 10) : null;
 const _deepOut = _urlParams.get("out") || null;
+const _deepHideRes = _urlParams.get("hide_res") === "1" || (_urlParams.get("hide_res") === null && (localStorage.getItem("bof_hide_results") === "1"));
 const _deepMeta = {
   dir: _urlParams.get("dir"),
   prevC: _urlParams.get("prev_c"),
@@ -652,6 +824,20 @@ function setAsOf(idx5m) {
   replaySlider.value = String(asOf5mIdx);
   const pct = Math.round((asOf5mIdx / Math.max(1, DATA.c5m.length - 1)) * 100);
   replayPct.textContent = `${pct}%`;
+  const bars = getActiveBars();
+  if (bars.length) {
+    const asOfTs = DATA.c5m[asOf5mIdx].t;
+    let bIdx = 0;
+    for (let i = 0; i < bars.length; i++) {
+      if (bars[i].t <= asOfTs) bIdx = i;
+      else break;
+    }
+    if (bIdx >= viewStart + viewCount - 3) {
+      viewStart = Math.max(0, Math.min(bars.length - 1, bIdx - Math.floor(viewCount * 0.72)));
+    } else if (bIdx < viewStart + 2) {
+      viewStart = Math.max(0, bIdx - Math.floor(viewCount * 0.25));
+    }
+  }
   updateSidebar();
   draw();
 }
@@ -688,13 +874,15 @@ function formatNum(v) {
 function updateSidebar() {
   const bar5 = DATA.c5m[asOf5mIdx];
   const st = getAsOfState();
+  const hiTop = st.hi.slice(0, _maxSrLines);
+  const loTop = st.lo.slice(0, _maxSrLines);
   const regBadge = st.reg ? ` · Regime: ${st.reg}` : "";
   asOfPill.textContent = `As-Of 5m: ${bar5.ts} IST${regBadge}`;
   winHiBadge.textContent = `Win: ${st.win_hi}d`;
   winLoBadge.textContent = `Win: ${st.win_lo}d`;
 
-  hiList.innerHTML = st.hi.length
-    ? st.hi.map((lv, i) => `
+  hiList.innerHTML = hiTop.length
+    ? hiTop.map((lv, i) => `
         <div class="level-row hi">
           <div class="level-price"><span>H${i + 1} (${lv.depth || 2}L/${lv.depth || 2}R)</span><span>${formatNum(lv.price)}</span></div>
           <div class="level-sub">30m: ${lv.ts30} · 2h: ${lv.ts2h}</div>
@@ -702,8 +890,8 @@ function updateSidebar() {
         </div>`).join("")
     : `<div class="hint">No confirmed Highest levels yet at this timestamp.</div>`;
 
-  loList.innerHTML = st.lo.length
-    ? st.lo.map((lv, i) => `
+  loList.innerHTML = loTop.length
+    ? loTop.map((lv, i) => `
         <div class="level-row lo">
           <div class="level-price"><span>L${i + 1} (${lv.depth || 2}L/${lv.depth || 2}R)</span><span>${formatNum(lv.price)}</span></div>
           <div class="level-sub">30m: ${lv.ts30} · 2h: ${lv.ts2h}</div>
@@ -727,8 +915,11 @@ function updateSidebar() {
     const tgtShow = (isDeep && _deepTgt !== null && !isNaN(_deepTgt)) ? _deepTgt : activeSig.tgtPrice;
     const entShow = (isDeep && _deepEntry !== null && !isNaN(_deepEntry)) ? _deepEntry : activeSig.revClose;
     const slShow = (isDeep && _deepSl !== null && !isNaN(_deepSl)) ? _deepSl : (dir === "SHORT" ? Math.max(activeSig.revHigh, activeSig.boHigh || 0) : Math.min(activeSig.revLow, activeSig.boLow || 1e12));
-    tradeAuditBadge.textContent = (isDeep && _deepOut) ? _deepOut : dir;
-    tradeAuditBadge.style.color = _deepOut === "WIN" ? "#26a69a" : (_deepOut === "LOSS" ? "#ef5350" : "#f5c542");
+    const hideRes = hideResChartChk && hideResChartChk.checked;
+    tradeAuditBadge.textContent = (!hideRes && isDeep && _deepOut) ? _deepOut : dir;
+    tradeAuditBadge.style.color = (!hideRes && isDeep && _deepOut)
+      ? (_deepOut === "WIN" ? "#26a69a" : (_deepOut === "LOSS" ? "#ef5350" : "#f5c542"))
+      : (dir === "SHORT" ? "#ef5350" : "#26a69a");
     const row = (k, v, c) => `<div style="display:flex;justify-content:space-between;gap:8px;border-bottom:1px solid rgba(255,255,255,0.05);padding:2px 0;"><span style="color:#787b86;">${k}</span><span style="font-weight:600;color:${c || '#d1d4dc'};">${v}</span></div>`;
     let htmlRows = "";
     htmlRows += row("Direction / Rule", `${dir} · ${activeSig.scenario === "bof_strict" ? "BOF Strict" : activeSig.scenario}`, dir === "SHORT" ? "#ef5350" : "#26a69a");
@@ -745,13 +936,21 @@ function updateSidebar() {
     if (slShow) htmlRows += row("SL (2-Bar Extreme)", `${formatNum(slShow)}${(isDeep && m.slPct) ? ` (${m.slPct}%)` : ""}`, "#ff9800");
     if (tgtShow !== null && tgtShow !== undefined) htmlRows += row("Target (3R)", formatNum(tgtShow), "#f5c542");
     if (isDeep && m.rPts) htmlRows += row("Risk R / Qty", `&#8377;${m.rPts} × ${m.qty || 0} sh`);
-    if (isDeep && _deepOut) htmlRows += row("Exit / Realized R", `${m.exitPx || "-"} (${m.rmult ? Number(m.rmult).toFixed(2) + "R" : "-"})`, _deepOut === "WIN" ? "#26a69a" : "#ef5350");
-    if (isDeep && m.net) htmlRows += row("Gross / Fric / Net ₹", `${m.gross} / ${m.fric} / ${m.net}`, Number(m.net) >= 0 ? "#26a69a" : "#ef5350");
+    if (!hideRes && isDeep && _deepOut) htmlRows += row("Exit / Realized R", `${m.exitPx || "-"} (${m.rmult ? Number(m.rmult).toFixed(2) + "R" : "-"})`, _deepOut === "WIN" ? "#26a69a" : "#ef5350");
+    if (!hideRes && isDeep && m.net) htmlRows += row("Gross / Fric / Net ₹", `${m.gross} / ${m.fric} / ${m.net}`, Number(m.net) >= 0 ? "#26a69a" : "#ef5350");
     if (isDeep && (m.to20 || m.rvol)) htmlRows += row("20D TO / RVol", `&#8377;${m.to20 || "-"}Cr / ${m.rvol || "-"}x`);
-    if (isDeep && m.note) htmlRows += row("Exit Note", m.note);
+    if (!hideRes && isDeep && m.note) htmlRows += row("Exit Note", m.note);
     tradeAuditBody.innerHTML = htmlRows;
+    if (manualReviewCard) {
+      manualReviewCard.style.display = "block";
+      _loadManualNote(String(activeSig.tRev));
+    }
   } else {
     tradeAuditCard.style.display = "none";
+    if (manualReviewCard) {
+      manualReviewCard.style.display = "block";
+      _loadManualNote(String(_deepTs !== null && !isNaN(_deepTs) ? _deepTs : bar5.t));
+    }
   }
 
   if (allSigs.length > 0) {
@@ -812,17 +1011,26 @@ function draw() {
   const st = getAsOfState();
   const asOfTs = DATA.c5m[asOf5mIdx].t;
 
+  let asOfBarIdx = -1;
+  for (let i = 0; i < bars.length; i++) {
+    if (bars[i].t <= asOfTs) asOfBarIdx = i;
+    else break;
+  }
+  const hideFuture = hideFutureChk && hideFutureChk.checked;
+  const drawEndIdx = (hideFuture && asOfBarIdx >= 0) ? Math.min(endIdx, asOfBarIdx) : endIdx;
+
   let minP = Infinity;
   let maxP = -Infinity;
-  for (const b of visible) {
+  for (let idx = startIdx; idx <= drawEndIdx; idx++) {
+    const b = bars[idx];
     if (b.l < minP) minP = b.l;
     if (b.h > maxP) maxP = b.h;
   }
-  for (const lv of st.hi) {
+  for (const lv of st.hi.slice(0, _maxSrLines)) {
     if (lv.price < minP) minP = lv.price;
     if (lv.price > maxP) maxP = lv.price;
   }
-  for (const lv of st.lo) {
+  for (const lv of st.lo.slice(0, _maxSrLines)) {
     if (lv.price < minP) minP = lv.price;
     if (lv.price > maxP) maxP = lv.price;
   }
@@ -871,16 +1079,37 @@ function draw() {
     ctx.fillText(visible[k].ts.slice(5), Math.max(PAD.left, x - 34), H - 10);
   }
 
-  // Dim region strictly AFTER asOfTs when replaying historical bars
-  let asOfBarIdx = -1;
-  for (let i = 0; i < bars.length; i++) {
-    if (bars[i].t <= asOfTs) asOfBarIdx = i;
-    else break;
+  // Thin subtle white vertical separator where each trading day ends
+  ctx.save();
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.45)";
+  ctx.lineWidth = 1;
+  for (let idx = Math.max(1, startIdx); idx <= drawEndIdx; idx++) {
+    if (bars[idx].ts.slice(0, 10) !== bars[idx - 1].ts.slice(0, 10)) {
+      const sepX = xForIdx(idx) - barStep * 0.5;
+      if (sepX >= PAD.left && sepX <= PAD.left + plotW) {
+        ctx.beginPath();
+        ctx.moveTo(sepX, PAD.top);
+        ctx.lineTo(sepX, PAD.top + plotH);
+        ctx.stroke();
+      }
+    }
   }
+  if (asOfBarIdx >= 0 && asOfBarIdx < bars.length - 1 && bars[asOfBarIdx + 1].ts.slice(0, 10) !== bars[asOfBarIdx].ts.slice(0, 10)) {
+    const sepX = xForIdx(asOfBarIdx) + barStep * 0.5;
+    if (sepX >= PAD.left && sepX <= PAD.left + plotW) {
+      ctx.beginPath();
+      ctx.moveTo(sepX, PAD.top);
+      ctx.lineTo(sepX, PAD.top + plotH);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+
+  // Dim region strictly AFTER asOfTs when replaying historical bars
   if (asOfBarIdx < bars.length - 1) {
     const dimX = Math.max(PAD.left, xForIdx(asOfBarIdx) + barStep * 0.5);
     if (dimX < PAD.left + plotW) {
-      ctx.fillStyle = "rgba(10, 12, 18, 0.55)";
+      ctx.fillStyle = hideFuture ? "rgba(19, 23, 34, 0.92)" : "rgba(10, 12, 18, 0.55)";
       ctx.fillRect(dimX, PAD.top, PAD.left + plotW - dimX, plotH);
       ctx.strokeStyle = "#2962ff";
       ctx.setLineDash([4, 4]);
@@ -892,9 +1121,9 @@ function draw() {
     }
   }
 
-  // Draw candles
+  // Draw candles (hide future candles beyond asOfBarIdx when hideFuture is active)
   const bodyW = Math.max(1, Math.min(14, barStep * 0.7));
-  for (let idx = startIdx; idx <= endIdx; idx++) {
+  for (let idx = startIdx; idx <= drawEndIdx; idx++) {
     const b = bars[idx];
     const x = xForIdx(idx);
     const isUp = b.c >= b.o;
@@ -968,11 +1197,11 @@ function draw() {
     });
   }
 
-  drawLevels(st.hi, "#f23645", "H");
-  drawLevels(st.lo, "#089981", "L");
+  drawLevels(st.hi.slice(0, _maxSrLines), "#f23645", "H");
+  drawLevels(st.lo.slice(0, _maxSrLines), "#089981", "L");
 
   if (tfLinesChk.checked) {
-    const tfLv = computeTimeframeLevels(bars, asOfTs, DATA.config.target_count || 3);
+    const tfLv = computeTimeframeLevels(bars, asOfTs, _maxSrLines);
     const tfTag = currentTF.slice(1);
     const drawTfSub = (arr, color, prefix) => {
       arr.forEach((lv, i) => {
@@ -1124,6 +1353,85 @@ function draw() {
     }
   }
 
+  // User-drawn Horizontal Lines (High = Cyan, Low = Yellow) + Magenta vertical marker on marked candle
+  if (showUserLinesChk && showUserLinesChk.checked && userHLines.length > 0) {
+    for (const ln of userHLines) {
+      if (ln.ts !== undefined && ln.ts !== null) {
+        const vx = findPivotX(ln.ts);
+        if (vx >= PAD.left && vx <= PAD.left + plotW) {
+          ctx.strokeStyle = "rgba(255, 64, 129, 0.78)";
+          ctx.lineWidth = 1.2;
+          ctx.setLineDash([3, 3]);
+          ctx.beginPath();
+          ctx.moveTo(vx, PAD.top);
+          ctx.lineTo(vx, PAD.top + plotH);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+      }
+      if (ln.price < minP || ln.price > maxP) continue;
+      const ly = yForPrice(ln.price);
+      const col = ln.tag === "H" ? "#00e5ff" : "#ffeb3b";
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.moveTo(PAD.left, ly);
+      ctx.lineTo(PAD.left + plotW, ly);
+      ctx.stroke();
+
+      ctx.fillStyle = col;
+      ctx.fillRect(PAD.left + plotW + 2, ly - 8, PAD.right - 4, 16);
+      ctx.fillStyle = "#131722";
+      ctx.font = "bold 10px -apple-system, sans-serif";
+      ctx.fillText(ln.price.toFixed(2), PAD.left + plotW + 6, ly + 3.5);
+    }
+  }
+
+  // Preview line when Draw mode is active
+  if (
+    drawYLineMode &&
+    hoverCanvasX !== null &&
+    hoverCanvasY !== null &&
+    hoverCanvasX >= PAD.left &&
+    hoverCanvasX <= PAD.left + plotW &&
+    hoverCanvasY >= PAD.top &&
+    hoverCanvasY <= PAD.top + plotH
+  ) {
+    const pInfo = computeUserLinePrice(hoverCanvasX, hoverCanvasY, bars, barStep, plotH, minP, maxP);
+    if (pInfo) {
+      if (pInfo.ts !== undefined && pInfo.ts !== null) {
+        const pvx = findPivotX(pInfo.ts);
+        if (pvx >= PAD.left && pvx <= PAD.left + plotW) {
+          ctx.strokeStyle = "rgba(255, 64, 129, 0.45)";
+          ctx.lineWidth = 1.2;
+          ctx.setLineDash([3, 3]);
+          ctx.beginPath();
+          ctx.moveTo(pvx, PAD.top);
+          ctx.lineTo(pvx, PAD.top + plotH);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+      }
+      const py = yForPrice(pInfo.price);
+      const isH = pInfo.tag === "H";
+      ctx.strokeStyle = isH ? "rgba(0, 229, 255, 0.72)" : "rgba(255, 235, 59, 0.72)";
+      ctx.lineWidth = 1.3;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(PAD.left, py);
+      ctx.lineTo(PAD.left + plotW, py);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.fillStyle = isH ? "rgba(0, 229, 255, 0.88)" : "rgba(255, 235, 59, 0.88)";
+      ctx.fillRect(PAD.left + plotW + 2, py - 8, PAD.right - 4, 16);
+      ctx.fillStyle = "#131722";
+      ctx.font = "bold 10px -apple-system, sans-serif";
+      ctx.fillText(pInfo.price.toFixed(2) + (pInfo.tag ? " " + pInfo.tag : ""), PAD.left + plotW + 5, py + 3.5);
+    }
+  }
+
   // Crosshair + OHLC HUD
   if (
     hoverCanvasX !== null &&
@@ -1227,28 +1535,42 @@ window.addEventListener("mousemove", (e) => {
 });
 
 window.addEventListener("mouseup", (e) => {
-  if (isDragging && !dragMoved && clickAuditChk.checked) {
+  if (isDragging && !dragMoved) {
     const rect = canvas.getBoundingClientRect();
     const cx = e.clientX - rect.left;
     const cy = e.clientY - rect.top;
     const plotW = Math.max(10, rect.width - PAD.left - PAD.right);
+    const plotH = Math.max(10, rect.height - PAD.top - PAD.bottom);
     if (cx >= PAD.left && cx <= PAD.left + plotW && cy >= PAD.top && cy <= rect.height - PAD.bottom) {
       const bars = getActiveBars();
       const barStep = plotW / Math.max(1, viewCount);
-      const clickedIdx = Math.max(0, Math.min(bars.length - 1, Math.round((cx - PAD.left) / barStep + viewStart - 0.5)));
-      const targetTs = currentTF === "c5m" ? bars[clickedIdx].t : (bars[clickedIdx].ct - 300);
-      // Find matching 5m bar index
-      let lo = 0, hi = DATA.c5m.length - 1, best = 0;
-      while (lo <= hi) {
-        const mid = (lo + hi) >> 1;
-        if (DATA.c5m[mid].t <= targetTs) {
-          best = mid;
-          lo = mid + 1;
-        } else {
-          hi = mid - 1;
+      if (drawYLineMode) {
+        const effMin = autoY ? lastAutoMin : yMinManual;
+        const effMax = autoY ? lastAutoMax : yMaxManual;
+        const pInfo = computeUserLinePrice(cx, cy, bars, barStep, plotH, effMin, effMax);
+        if (pInfo && !isNaN(pInfo.price)) {
+          userHLines.push({ price: Number(pInfo.price.toFixed(2)), tag: pInfo.tag, ts: pInfo.ts });
+          userHLines.sort((a, b) => b.price - a.price);
+          _saveUserHLines();
+          renderUserHLinesList();
+          draw();
         }
+      } else if (clickAuditChk.checked) {
+        const clickedIdx = Math.max(0, Math.min(bars.length - 1, Math.round((cx - PAD.left) / barStep + viewStart - 0.5)));
+        const targetTs = currentTF === "c5m" ? bars[clickedIdx].t : (bars[clickedIdx].ct - 300);
+        // Find matching 5m bar index
+        let lo = 0, hi = DATA.c5m.length - 1, best = 0;
+        while (lo <= hi) {
+          const mid = (lo + hi) >> 1;
+          if (DATA.c5m[mid].t <= targetTs) {
+            best = mid;
+            lo = mid + 1;
+          } else {
+            hi = mid - 1;
+          }
+        }
+        setAsOf(best);
       }
-      setAsOf(best);
     }
   }
   isDragging = false;
@@ -1288,7 +1610,8 @@ canvas.addEventListener("wheel", (e) => {
     }
     const yRatio = Math.max(0, Math.min(1, (cy - PAD.top) / plotH));
     const anchorP = yMaxManual - yRatio * (yMaxManual - yMinManual);
-    const factor = e.deltaY > 0 ? 1.15 : 0.87;
+    const normDelta = Math.max(-120, Math.min(120, e.deltaY));
+    const factor = Math.exp(normDelta * 0.0008);
     const newSpan = Math.max(1e-4, (yMaxManual - yMinManual) * factor);
     yMaxManual = anchorP + yRatio * newSpan;
     yMinManual = yMaxManual - newSpan;
@@ -1299,7 +1622,8 @@ canvas.addEventListener("wheel", (e) => {
   const mouseRatio = Math.max(0, Math.min(1, (cx - PAD.left) / plotW));
   const bars = getActiveBars();
   const anchorBar = viewStart + mouseRatio * viewCount;
-  const factor = e.deltaY > 0 ? 1.15 : 0.87;
+  const normDelta = Math.max(-120, Math.min(120, e.deltaY));
+  const factor = Math.exp(normDelta * 0.0008);
   const nextCount = Math.max(20, Math.min(bars.length + 20, viewCount * factor));
   viewCount = nextCount;
   viewStart = Math.max(-5, Math.min(bars.length - 5, anchorBar - mouseRatio * viewCount));
@@ -1319,8 +1643,28 @@ document.getElementById("fitBtn").addEventListener("click", fitView);
 document.getElementById("autoYBtn").addEventListener("click", () => { autoY = true; draw(); });
 document.getElementById("latestBtn").addEventListener("click", () => setAsOf(DATA.c5m.length - 1));
 tfLinesChk.addEventListener("change", draw);
-document.getElementById("prevBarBtn").addEventListener("click", () => setAsOf(asOf5mIdx - 1));
-document.getElementById("nextBarBtn").addEventListener("click", () => setAsOf(asOf5mIdx + 1));
+let replayStep = 1;
+const prevBarBtn = document.getElementById("prevBarBtn");
+const nextBarBtn = document.getElementById("nextBarBtn");
+const hideFutureChk = document.getElementById("hideFutureChk");
+const hideResChartChk = document.getElementById("hideResChartChk");
+if (hideResChartChk) {
+  hideResChartChk.checked = _deepHideRes;
+  hideResChartChk.addEventListener("change", updateSidebar);
+}
+document.querySelectorAll(".step-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".step-btn").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    replayStep = parseInt(btn.dataset.step, 10) || 1;
+    const unit = replayStep === 1 ? "Bar" : "Bars";
+    prevBarBtn.innerHTML = `&larr; -${replayStep} ${unit}`;
+    nextBarBtn.innerHTML = `+${replayStep} ${unit} &rarr;`;
+  });
+});
+if (hideFutureChk) hideFutureChk.addEventListener("change", draw);
+prevBarBtn.addEventListener("click", () => setAsOf(asOf5mIdx - replayStep));
+nextBarBtn.addEventListener("click", () => setAsOf(asOf5mIdx + replayStep));
 
 function stepTradingDay(delta) {
   const curDay = DATA.c5m[asOf5mIdx].ts.slice(0, 10);
@@ -1377,6 +1721,17 @@ function find5mIdxAtOrBefore(targetTs) {
     else { hi = mid - 1; }
   }
   return best;
+}
+
+function findDayStart5mIdx(refTs) {
+  const refIdx = find5mIdxAtOrBefore(refTs);
+  const dStr = DATA.c5m[refIdx].ts.slice(0, 10);
+  let startIdx = refIdx;
+  for (let i = refIdx - 1; i >= 0; i--) {
+    if (DATA.c5m[i].ts.slice(0, 10) === dStr) startIdx = i;
+    else break;
+  }
+  return startIdx;
 }
 
 function findDayEnd5mIdx(refTs) {
@@ -1474,30 +1829,183 @@ playBtn.addEventListener("click", () => {
       playBtn.textContent = "Play";
       return;
     }
-    setAsOf(asOf5mIdx + 1);
+    setAsOf(Math.min(DATA.c5m.length - 1, asOf5mIdx + replayStep));
   }, 120);
 });
 
 window.addEventListener("keydown", (e) => {
-  if (e.key === "ArrowLeft") setAsOf(asOf5mIdx - 1);
-  else if (e.key === "ArrowRight") setAsOf(asOf5mIdx + 1);
+  if (document.activeElement && ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) return;
+  if (e.key === "Escape" && drawYLineMode) {
+    drawYLineMode = false;
+    updateDrawYLineBtn();
+    draw();
+    return;
+  }
+  if (e.key === "ArrowLeft") setAsOf(asOf5mIdx - replayStep);
+  else if (e.key === "ArrowRight") setAsOf(asOf5mIdx + replayStep);
 });
+
+const drawYLineBtn = document.getElementById("drawYLineBtn");
+const showUserLinesChk = document.getElementById("showUserLinesChk");
+const snapUserLineChk = document.getElementById("snapUserLineChk");
+const clearUserLinesBtn = document.getElementById("clearUserLinesBtn");
+const userLinesList = document.getElementById("userLinesList");
+const userLinesCount = document.getElementById("userLinesCount");
+const _userHLinesKey = "bof_user_hlines_" + DATA.symbol;
+let drawYLineMode = false;
+let userHLines = [];
+
+try {
+  const _rawLines = localStorage.getItem(_userHLinesKey);
+  if (_rawLines) {
+    const _parsed = JSON.parse(_rawLines);
+    if (Array.isArray(_parsed)) userHLines = _parsed;
+  }
+} catch (_) {}
+
+if (showUserLinesChk) {
+  const _savedShow = localStorage.getItem("bof_show_user_hlines");
+  if (_savedShow === "0") showUserLinesChk.checked = false;
+  showUserLinesChk.addEventListener("change", () => {
+    localStorage.setItem("bof_show_user_hlines", showUserLinesChk.checked ? "1" : "0");
+    draw();
+  });
+}
+if (snapUserLineChk) {
+  const _savedSnap = localStorage.getItem("bof_snap_user_hlines");
+  if (_savedSnap === "0") snapUserLineChk.checked = false;
+  snapUserLineChk.addEventListener("change", () => {
+    localStorage.setItem("bof_snap_user_hlines", snapUserLineChk.checked ? "1" : "0");
+    draw();
+  });
+}
+
+function _saveUserHLines() {
+  try {
+    localStorage.setItem(_userHLinesKey, JSON.stringify(userHLines));
+  } catch (_) {}
+}
+
+function updateDrawYLineBtn() {
+  if (!drawYLineBtn) return;
+  if (drawYLineMode) {
+    drawYLineBtn.style.background = "#ffeb3b";
+    drawYLineBtn.style.color = "#131722";
+    drawYLineBtn.style.borderColor = "#ffeb3b";
+    drawYLineBtn.style.fontWeight = "700";
+    drawYLineBtn.textContent = "Drawing Line (Esc)";
+    canvas.style.cursor = "crosshair";
+  } else {
+    drawYLineBtn.style.background = "";
+    drawYLineBtn.style.color = "";
+    drawYLineBtn.style.borderColor = "";
+    drawYLineBtn.style.fontWeight = "";
+    drawYLineBtn.textContent = "+ Yellow Line";
+    canvas.style.cursor = "";
+  }
+}
+
+function computeUserLinePrice(cx, cy, bars, barStep, plotH, minP, maxP) {
+  if (!bars || bars.length === 0 || plotH <= 0 || maxP <= minP) return null;
+  const rawPrice = maxP - ((cy - PAD.top) / plotH) * (maxP - minP);
+  const idx = Math.max(0, Math.min(bars.length - 1, Math.round((cx - PAD.left) / barStep + viewStart - 0.5)));
+  const hb = bars[idx];
+  if (snapUserLineChk && snapUserLineChk.checked && hb) {
+    const dH = Math.abs(hb.h - rawPrice);
+    const dL = Math.abs(hb.l - rawPrice);
+    return dH <= dL ? { price: hb.h, tag: "H", ts: hb.t } : { price: hb.l, tag: "L", ts: hb.t };
+  }
+  return { price: rawPrice, tag: "", ts: hb ? hb.t : null };
+}
+
+function renderUserHLinesList() {
+  if (!userLinesList || !userLinesCount) return;
+  userLinesCount.textContent = String(userHLines.length);
+  if (userHLines.length === 0) {
+    userLinesList.innerHTML = `<div style="color:var(--muted);font-size:10.5px;">Click <strong>+ Yellow Line</strong>, then click a candle top/bottom.</div>`;
+    return;
+  }
+  userLinesList.innerHTML = userHLines.map((ln, idx) => {
+    const col = ln.tag === "H" ? "#00e5ff" : "#ffeb3b";
+    return `
+    <div style="display:flex;align-items:center;gap:6px;background:#131722;border:1px solid #2b2f3a;border-radius:4px;padding:3px 6px;">
+      <span style="display:inline-block;width:10px;height:3px;background:${col};border-radius:1px;"></span>
+      <span style="font-weight:600;color:${col};">${Number(ln.price).toFixed(2)}</span>
+      <span style="color:var(--muted);font-size:10px;">${ln.tag || "px"}</span>
+      <button type="button" data-del-hline="${idx}" title="Delete line" style="margin-left:auto;background:none;border:none;color:#ff8a80;cursor:pointer;font-size:13px;line-height:1;padding:0 3px;">&times;</button>
+    </div>
+  `;
+  }).join("");
+  userLinesList.querySelectorAll("[data-del-hline]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const i = parseInt(btn.getAttribute("data-del-hline"), 10);
+      if (!isNaN(i) && i >= 0 && i < userHLines.length) {
+        userHLines.splice(i, 1);
+        _saveUserHLines();
+        renderUserHLinesList();
+        draw();
+      }
+    });
+  });
+}
+
+if (drawYLineBtn) {
+  drawYLineBtn.addEventListener("click", () => {
+    drawYLineMode = !drawYLineMode;
+    updateDrawYLineBtn();
+    draw();
+  });
+}
+if (clearUserLinesBtn) {
+  clearUserLinesBtn.addEventListener("click", () => {
+    if (userHLines.length === 0) return;
+    userHLines = [];
+    _saveUserHLines();
+    renderUserHLinesList();
+    draw();
+  });
+}
+renderUserHLinesList();
 
 window.addEventListener("resize", resizeCanvas);
 updateSidebar();
 fitView();
 resizeCanvas();
-if (_deepTs !== null && !isNaN(_deepTs)) {
-  jumpToSignal(_deepTs);
-  if (_deepOutTs !== null && !isNaN(_deepOutTs)) {
-    selectedSigRevTs = _deepTs;
-    let lo = 0, hi = DATA.c5m.length - 1, best = 0;
-    while (lo <= hi) {
-      const mid = (lo + hi) >> 1;
-      if (DATA.c5m[mid].t <= _deepOutTs) { best = mid; lo = mid + 1; }
-      else { hi = mid - 1; }
+const startDayOpenChk = document.getElementById("startDayOpenChk");
+const _urlStartOpen = _urlParams.get("start_open");
+if (startDayOpenChk) {
+  if (_urlStartOpen === "1") startDayOpenChk.checked = true;
+  else if (_urlStartOpen === "0") startDayOpenChk.checked = false;
+  else {
+    const _savedOpen = localStorage.getItem("bof_start_0915");
+    if (_savedOpen === "0") startDayOpenChk.checked = false;
+    else startDayOpenChk.checked = true;
+  }
+  startDayOpenChk.addEventListener("change", () => {
+    localStorage.setItem("bof_start_0915", startDayOpenChk.checked ? "1" : "0");
+    if (_deepTs !== null && !isNaN(_deepTs)) {
+      if (startDayOpenChk.checked) {
+        const openIdx = findDayStart5mIdx(_deepTs);
+        selectedSigRevTs = null;
+        setAsOf(openIdx);
+        jumpToTimestampOnly(DATA.c5m[openIdx].t);
+      } else {
+        jumpToSignal(_deepTs);
+        selectedSigRevTs = _deepTs;
+      }
     }
-    setAsOf(best);
+  });
+}
+
+if (_deepTs !== null && !isNaN(_deepTs)) {
+  if (startDayOpenChk && startDayOpenChk.checked) {
+    const openIdx = findDayStart5mIdx(_deepTs);
+    selectedSigRevTs = null;
+    setAsOf(openIdx);
+    jumpToTimestampOnly(DATA.c5m[openIdx].t);
+  } else {
+    jumpToSignal(_deepTs);
+    selectedSigRevTs = _deepTs;
   }
 }
 </script>
