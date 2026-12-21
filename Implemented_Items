@@ -21,3 +21,14 @@
 ### 3. Branch Cleanup & Developer Handbook (`2026-12-21`)
 - Removed all unrelated legacy strategy folders and scripts from `bof_trend_pure` (`bof_pure/`, `fvg_liq_bos/`, `execution/`, `tests/`, `tools/`, root `run_*.py`, legacy `docs/*`), retaining only `bof_trend_pure/` and its direct dependencies (`data_loader/`, `htf_sr/`, `ttf_reversal/`, `visualizer/`).
 - Created `docs/DEVELOPER_HANDBOOK.md` documenting all files, classes, functions, CLI usage, and zero-lookahead invariants.
+
+### 4. SQLite MFE/Swing DB, Analysis Notebook, & 1m-Failure/Confirmation Experiment (`2026-12-21`)
+- Built `output/bof_trend_pure.db` (`5,250` rows enriched with `risk_pts`, `risk_pct`, `tgt_pct`, `mfe_*`, `day_max_*`, and zero-lookahead `prev_swing_1`/`prev_swing_2`), `bof_trend_pure/analyze_trades.ipynb`, `docs/TRADES_DB_COLUMNS.md`, and `docs/ANALYSIS_QUERY_TEMPLATES.md`.
+- Updated `visualizer/chart_builder.py` with `[1m]` timeframe toggle (`candles_1m`) and `FAIL` / `CONF` markers on both `1m` and `5m` views.
+- Implemented `bof_trend_pure/run_bof_trend_1m_exp.py` (`BOFTrend1mConfig`: 5m BO → 1m failure ≤5m → 1m confirmation ≤10m → immediate 0.1% VRZ entry) with live `Max Target %`, `No Entry After`, `Columns ▾`, and `Download Filtered CSV` controls in `output/bof_trend_1m_exp_10y_nifty100_lens.html`.
+- **Nifty 100 `2016–2026` (`99` stocks, 1m-Failure/Confirm Experiment):**
+  - `ALL`: `16,803` signals, `12,959` filled, `32.2%` WR, `+143.80R`, Net `-₹17,63,599.21`
+  - `Trend-Aligned (2-Bar)`: `4,353` signals, `3,329` filled, `32.8%` WR, `+63.71R`, Net `-₹4,30,822.56`
+  - `Trend-Aligned (5-Bar)`: `3,520` signals, `2,751` filled, `32.8%` WR, `+4.59R`, Net `-₹4,02,750.48`
+  - `Trend-Aligned (6-Bar)`: `3,185` signals, `2,501` filled, `32.3%` WR, `-1.00R`, Net `-₹3,71,661.27`
+  - With `1.00%` Target Cap + `14:00` Cutoff: `6-Bar` improves to `+48.1R` (`33.0%` WR, `2,015` filled).

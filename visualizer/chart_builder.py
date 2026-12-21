@@ -138,6 +138,7 @@ def build_verification_html(
     config: HTFSRConfig,
     output_path: str | Path,
     ttf_states: Sequence[TTFState] | None = None,
+    candles_1m: Sequence[Candle] | None = None,
 ) -> Path:
     """Build a self-contained TradingView-style HTML chart for visual S&R auditing.
 
@@ -196,6 +197,7 @@ def build_verification_html(
             "proximity_pct": config.proximity_pct,
             "uncrossed_mode": config.uncrossed_mode.value,
         },
+        "c1m": _serialize_5m_candles(candles_1m) if candles_1m else [],
         "c5m": _serialize_5m_candles(candles_5m),
         "c30m": _serialize_htf_bars(bars_30m),
         "c2h": _serialize_htf_bars(bars_2h),
@@ -405,6 +407,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   <div class="topbar">
     <span class="symbol-badge" id="symLabel"></span>
     <div class="tf-group">
+      <button class="btn" data-tf="c1m" id="tf1mBtn">1m</button>
       <button class="btn active" data-tf="c5m">5m</button>
       <button class="btn" data-tf="c30m">30m</button>
       <button class="btn" data-tf="c2h">2h</button>
@@ -696,6 +699,8 @@ const _deepSl = _urlParams.get("sl") ? parseFloat(_urlParams.get("sl")) : null;
 const _deepTgt = _urlParams.get("tgt") ? parseFloat(_urlParams.get("tgt")) : null;
 const _deepInTs = _urlParams.get("in_ts") ? parseInt(_urlParams.get("in_ts"), 10) : null;
 const _deepOutTs = _urlParams.get("out_ts") ? parseInt(_urlParams.get("out_ts"), 10) : null;
+const _deepFailTs = _urlParams.get("fail_ts") ? parseInt(_urlParams.get("fail_ts"), 10) : null;
+const _deepConfTs = _urlParams.get("conf_ts") ? parseInt(_urlParams.get("conf_ts"), 10) : null;
 const _deepOut = _urlParams.get("out") || null;
 const _deepHideRes = _urlParams.get("hide_res") === "1" || (_urlParams.get("hide_res") === null && (localStorage.getItem("bof_hide_results") === "1"));
 const _deepMeta = {
@@ -812,7 +817,7 @@ function computeTimeframeLevels(bars, asOfTs, targetCount = 3) {
 
 function fitView() {
   const bars = getActiveBars();
-  const targetVisible = currentTF === "c5m" ? 220 : (currentTF === "c30m" ? 130 : 80);
+  const targetVisible = currentTF === "c1m" ? 180 : (currentTF === "c5m" ? 220 : (currentTF === "c30m" ? 130 : 80));
   viewCount = Math.min(bars.length, targetVisible);
   viewStart = Math.max(0, bars.length - viewCount);
   autoY = true;
@@ -1250,14 +1255,38 @@ function draw() {
     }
 
     // Reversal / BOF badge
-    if (revX >= PAD.left && revX <= PAD.left + plotW) {
-      const isSelected = targetSig && targetSig.tRev === s.tRev && targetSig.levelPrice === s.levelPrice;
-      const bw = scShort.length > 2 ? 32 : 26;
+    const isSelected = targetSig && targetSig.tRev === s.tRev && targetSig.levelPrice === s.levelPrice;
+    const failTsUse = (currentTF === "c1m" && isSelected && _deepFailTs) ? _deepFailTs : s.tRev;
+    const failX = findPivotX(failTsUse);
+    const failBarIdx = bars.findIndex((b) => b.t >= failTsUse);
+    const failY = failBarIdx >= 0 ? (yForPrice(bars[failBarIdx].h) - 14) : markerY;
+    if (failX >= PAD.left && failX <= PAD.left + plotW) {
+      const failLbl = (isSelected && _deepFailTs) ? "FAIL" : scShort;
+      const bw = failLbl.length > 2 ? 34 : 26;
       ctx.fillStyle = isSelected ? "#f5c542" : "#2962ff";
-      ctx.fillRect(revX - bw / 2, markerY - 11, bw, 16);
+      ctx.fillRect(failX - bw / 2, failY - 11, bw, 16);
       ctx.fillStyle = isSelected ? "#131722" : "#ffffff";
       ctx.font = "bold 10px -apple-system, sans-serif";
-      ctx.fillText(scShort, revX - bw / 2 + 5, markerY + 1);
+      ctx.fillText(failLbl, failX - bw / 2 + 5, failY + 1);
+    }
+
+    // 3rd confirmation candle badge (on both 1m and 5m)
+    if (isSelected && _deepConfTs) {
+      const confX = findPivotX(_deepConfTs);
+      if (confX >= PAD.left && confX <= PAD.left + plotW) {
+        let confBarIdx = -1;
+        for (let k = 0; k < bars.length; k++) {
+          if (bars[k].t <= _deepConfTs) confBarIdx = k;
+          else break;
+        }
+        const confY = confBarIdx >= 0 ? (yForPrice(bars[confBarIdx].l) + 18) : (markerY + 24);
+        const cw = 36;
+        ctx.fillStyle = "#26a69a";
+        ctx.fillRect(confX - cw / 2, confY - 10, cw, 15);
+        ctx.fillStyle = "#ffffff";
+        ctx.font = "bold 9px -apple-system, sans-serif";
+        ctx.fillText("CONF", confX - cw / 2 + 5, confY + 1);
+      }
     }
   }
 
@@ -1630,12 +1659,32 @@ canvas.addEventListener("wheel", (e) => {
   draw();
 }, { passive: false });
 
+const tf1mBtn = document.getElementById("tf1mBtn");
+if (tf1mBtn && !(DATA.c1m && DATA.c1m.length)) tf1mBtn.style.display = "none";
+
 document.querySelectorAll("[data-tf]").forEach((btn) => {
   btn.addEventListener("click", () => {
+    const oldBars = getActiveBars();
+    const anchorIdx = Math.min(oldBars.length - 1, Math.max(0, Math.round(viewStart + viewCount * 0.5)));
+    const anchorTs = oldBars.length ? oldBars[anchorIdx].t : null;
     document.querySelectorAll("[data-tf]").forEach((b) => b.classList.remove("active"));
     btn.classList.add("active");
     currentTF = btn.dataset.tf;
-    fitView();
+    const newBars = getActiveBars();
+    const targetVisible = currentTF === "c1m" ? 180 : (currentTF === "c5m" ? 220 : (currentTF === "c30m" ? 130 : 80));
+    viewCount = Math.min(newBars.length, targetVisible);
+    if (anchorTs !== null && newBars.length) {
+      let newIdx = 0;
+      for (let i = 0; i < newBars.length; i++) {
+        if (newBars[i].t <= anchorTs) newIdx = i;
+        else break;
+      }
+      viewStart = Math.max(0, Math.min(newBars.length - viewCount, newIdx - Math.floor(viewCount * 0.5)));
+    } else {
+      viewStart = Math.max(0, newBars.length - viewCount);
+    }
+    autoY = true;
+    draw();
   });
 });
 
