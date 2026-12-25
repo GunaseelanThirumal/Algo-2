@@ -1,0 +1,73 @@
+"""Explicit configuration for the BOF real-time paper/live trading engine."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+
+@dataclass
+class LiveEngineConfig:
+    """All strategy, filter, risk, execution, and Kite API settings (no hardcoded rules)."""
+
+    # Execution Mode
+    mode: str = "paper"              # "paper" | "live"
+    feed_source: str = "sim"         # "sim" | "kite"
+    confirm_live: bool = False       # Must be True to transmit real Kite orders
+
+    # Capital & Sizing
+    capital: float = 100000.0
+    leverage: float = 4.5
+    sizing_mode: str = "full"        # "full" (capital*leverage) | "risk1" (1% risk cap)
+    risk_pct: float = 0.01
+    max_concurrent: int = 1          # 0 = unlimited
+
+    # Strategy & Trend Rules
+    bof_rule: str = "custom_retest"  # "custom_retest" (baseline) | "pdf_strict" (ssrn-5851462)
+    variant: str = "a2"              # "all" | "a2" | "a5" | "a6" | "pdf_regime"
+    side: str = "ALL"                # "ALL" | "LONG" | "SHORT"
+    require_2h: bool = False         # False = 30m-only VRZ
+    entry_offset_pct: float = 0.001  # 0.1% beyond VRZ (custom_retest)
+    fill_mode: str = "touch"         # "touch" (low <= entry <= high) | "cross" (breakout direction)
+    sl_anchor: str = "bo"            # "bo" (breakout candle) | "vrz"
+    sl_pct: float = 1.25             # % beyond SL anchor
+    fixed_target_pct: float = 2.0    # 0.0 = use reward_r (e.g. 3R)
+    reward_r: float = 3.0
+    fail_window_mins: int = 5
+    confirm_window_mins: int = 10
+    pdf_sl_mode: str = "extreme"     # "extreme" (PDF extreme candle) | "anchor_pct"
+    pdf_max_bem_pct: float = 0.0     # >0 caps |C_t - VRZ| / VRZ
+    pdf_max_bof_per_level: int = 1   # Max BOFs per VRZ level per side (0 = unlimited)
+    pdf_check_entry_bar_exit: bool = True  # Conservative SL-first check on entry 1m bar
+
+    # Session & Time Filters (IST)
+    start_time: str = "09:15"
+    cutoff_time: str = "15:10"
+    eod_time: str = "15:10"
+
+    # Swing & Momentum Filters (matching ledger top panel)
+    num_swings: int = 6
+    ignore_swings_lt_pct: float = 0.3
+    min_trend_control: float = 1.2
+    max_breakout_speed: float = 0.7
+    min_ext_ratio: float = 2.2
+    max_pullback_pct: float = 0.6
+    lookback_bars: int = 300
+    warmup_days: int = 250
+
+    # Data & Kite Connect Paths / Credentials
+    m1_dir: str = r"c:\Guna\Antigravity\AlgoTrading-OpenAlgo\data\research_fresh_cache"
+    kite_instruments_csv: str = r"c:\Guna\Antigravity\AlgoTrading-OpenAlgo\data\kite_instruments_cache.csv"
+    kite_api_key: str = ""
+    kite_access_token: str = ""
+    poll_interval_sec: float = 2.0
+
+    @classmethod
+    def from_json(cls, path: str | Path) -> "LiveEngineConfig":
+        raw = json.loads(Path(path).read_text(encoding="utf-8"))
+        valid = {k: v for k, v in raw.items() if k in cls.__dataclass_fields__}
+        return cls(**valid)
+
+    def to_dict(self) -> dict:
+        return asdict(self)

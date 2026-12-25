@@ -32,3 +32,15 @@
   - `Trend-Aligned (5-Bar)`: `3,520` signals, `2,751` filled, `32.8%` WR, `+4.59R`, Net `-₹4,02,750.48`
   - `Trend-Aligned (6-Bar)`: `3,185` signals, `2,501` filled, `32.3%` WR, `-1.00R`, Net `-₹3,71,661.27`
   - With `1.00%` Target Cap + `14:00` Cutoff: `6-Bar` improves to `+48.1R` (`33.0%` WR, `2,015` filled).
+
+### 5. Local Chart Cleanup & Configurable `ssrn-5851462.pdf` (`pdf_strict`) Mode in `live_engine` (`2026-12-26`)
+- **Chart Cleanup:** Removed `18` local chart folders / `7,972` chart HTML/archive files under `charts/`, `output/BOF_Pure/charts*`, and `output/BOF_Pure_copy/charts_copy`, preserving all `25` HTML ledgers and CSV outputs.
+- **PDF Strict Implementation (`live_engine/config.py`, `live_engine/engine.py`, `live_engine/run_engine.py`):**
+  - Added configurable `--bof-rule` (`custom_retest` default preserved vs `pdf_strict`), `--pdf-sl-mode` (`extreme` | `anchor_pct`), `--pdf-max-bem-pct`, `--pdf-max-bof-per-level`, `--sizing-mode`, `--sl-anchor`, `--reward-r`, `--require-2h`, and momentum filter CLI flags.
+  - `pdf_strict` implements `ssrn-5851462.pdf` strictly bar-by-bar with zero lookahead: `30m`-only VRZ, 5m breakout close outside VRZ (`C_t > VRZ_high` & `C_{t-1} <= VRZ_high` -> `SHORT`; `C_t < VRZ_low` & `C_{t-1} >= VRZ_low` -> `LONG`), next 5m failure candle closing back inside VRZ & breaking `b1` extreme (`C_{t+1} < L_t` / `> H_t`), next-1m-open market entry with conservative SL-first check on the entry minute, extreme-candle SL, and `3R` target.
+- **Side-by-Side 3-Month 2026 Backtest (`2026-09-01` – `2026-12-01`, `285` N100+FnO symbols, `250d` warmup):**
+  - **Baseline (`custom_retest` + screenshot filters, `max_conc=1`):** `11` taken (`2` conc-skipped), `7W` (`63.6%` WR), `+1.28R`, Gross `+₹5,998.83`, Friction `₹2,257.61`, Net **`+₹3,741.22`** (`SHORT`: `5/5 = 100%`, `+₹15,563`; `LONG`: `2/6 = 33.3%`, `-₹11,822`) -> `output/baseline_2026_sep_nov.csv`.
+  - **PDF Strict Raw (`pdf_strict`, `max_conc=0`):** `3,273` trades, `1,066W` (`32.6%` WR), `-9.75R`, Gross `-₹14,709.47`, Friction `₹476,559.67`, Net `-₹491,269.14` (`SHORT`: `1,545`, `36.0%` WR, `+96.38R`; `LONG`: `1,728`, `29.5%` WR, `-106.13R`) -> `output/pdf_strict_all_2026_sep_nov.csv`. With `max_conc=1`: `155` taken, `53W` (`34.2%`), `-4.16R`, Net `-₹25,003.98`.
+  - **PDF Strict + Sec 17.1 (`UP->LONG, DN->SHORT`):** `62` raw (`21W`, `33.9%`, `-1.91R`, Net `-₹10,011`); `max_conc=1`: `48` taken (`15W`, `31.2%`, `-3.95R`, Net `-₹10,807.80`).
+  - **PDF Strict + Screenshot Filters (`Ctrl>=1.2`, `Spd<=0.7`, `PB<=0.6`, `Ext>=2.2`):** `0` trades with `a2` (`2` trades without `a2`: `1W/1L`, `+2.00R`, `+₹1,661`) because `Min Ext Ratio >= 2.2` requires trend-aligned impulse legs, which rarely occur before counter-move breakouts into VRZ Low/High.
+  - **Interactive Ledger:** Built `output/pdf_strict_3m_2026_lens.html` (`3,273` trades) with causal top-panel filters, column search, and one-click `Test Screenshot Filters`.

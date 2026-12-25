@@ -1,0 +1,649 @@
+"""Unified Real-Time Paper & Live Trading Engine for BOF 30m-Only VRZ Strategy."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import date
+
+from htf_sr import Candle, HTFLevel, HTFSREngine, SRState
+from live_engine.config import LiveEngineConfig
+from live_engine.indicators import (
+    Candle5mAggregator,
+    MomentumMetrics,
+    calculate_zerodha_friction,
+    compute_momentum_metrics,
+    compute_trend,
+    create_htf_engine,
+)
+from live_engine.kite_feed import Bar1m, MarketDataFeed
+
+
+@dataclass
+class PendingSignal:
+    symbol: str
+    d_val: date
+    bo_hhmm: str
+    bo_close_min: int
+    b1_high: float
+    b1_low: float
+    side: str
+    vrz: float
+    tr2: str
+    tr5: str
+    tr6: str
+    mom: MomentumMetrics
+    entry: float
+    sl: float
+    tgt: float
+    fail_hhmm: str = "-"
+    conf_hhmm: str = "-"
+    stage: str = "WAIT_FAIL"  # WAIT_FAIL -> WAIT_CONF -> WAIT_FILL
+
+
+@dataclass
+class ActivePosition:
+    symbol: str
+    d_val: date
+    side: str
+    bo_hhmm: str
+    fail_hhmm: str
+    conf_hhmm: str
+    in_hhmm: str
+    in_min: int
+    vrz: float
+    entry: float
+    sl: float
+    tgt: float
+    qty: int
+    mom: MomentumMetrics
+    order_id: str
+    tr2: str = ""
+    check_entry_bar_exit: bool = False
+
+
+@dataclass
+class CompletedTrade:
+    symbol: str
+    date: str
+    bo_time: str
+    fail_time: str
+    conf_time: str
+    side: str
+    vrz: float
+    entry: float
+    sl: float
+    tgt: float
+    in_time: str
+    out_time: str
+    exit_px: float
+    qty: int
+    outcome: str
+    slot_status: str
+    skip_reason: str
+    r_val: float
+    gross: float
+    fric: float
+    net: float
+    rel_mom: float
+    ctrl_ratio: float
+    ext_ratio: float
+    last_pb: float
+    priority_score: float = 1.0
+    tr2: str = ""
+
+
+@dataclass
+class PdfPendingBreakout:
+    b1: Candle
+    lv: HTFLevel
+    side: str
+    vrz: float
+
+
+@dataclass
+class SymbolOnlineState:
+    symbol: str
+    agg_5m: Candle5mAggregator = field(default_factory=Candle5mAggregator)
+    htf_eng: HTFSREngine = field(default_factory=lambda: create_htf_engine(False))
+    htf_state: SRState | None = None
+    candles_5m: list[Candle] = field(default_factory=list)
+    pending_list: list[PendingSignal] = field(default_factory=list)
+    prev_c5: Candle | None = None
+    pdf_pending: list[PdfPendingBreakout] = field(default_factory=list)
+    bof_counts: dict[tuple, int] = field(default_factory=dict)
+
+
+class BOFLiveTradingEngine:
+    """Strictly causal 1-minute real-time engine supporting `paper` and `live` execution modes."""
+
+    def __init__(self, cfg: LiveEngineConfig, feed: MarketDataFeed) -> None:
+        self.cfg = cfg
+        self.feed = feed
+        self.sym_states: dict[str, SymbolOnlineState] = {}
+        self.active_positions: dict[str, ActivePosition] = {}
+        self.completed_trades: list[CompletedTrade] = []
+        self._cur_day: date | None = None
+
+    def _init_symbols(self, symbols: list[str], warmup_end_before: date) -> None:
+        for s in symbols:
+            self.sym_states[s] = SymbolOnlineState(symbol=s, htf_eng=create_htf_engine(self.cfg.require_2h))
+
+        warm = self.feed.load_warmup_1m(symbols, warmup_end_before, self.cfg.warmup_days)
+        for s in symbols:
+            st_obj = self.sym_states[s]
+            for d_val in sorted(warm.get(s, {}).keys()):
+                for b in warm[s][d_val]:
+                    c5 = st_obj.agg_5m.push_1m(b.d_val, b.m_idx, b.open, b.high, b.low, b.close, b.volume)
+                    if c5 is not None:
+                        st_obj.htf_state = st_obj.htf_eng.update(c5)
+                        st_obj.candles_5m.append(c5)
+                        st_obj.prev_c5 = c5
+                c5_end = st_obj.agg_5m.flush()
+                if c5_end is not None:
+                    st_obj.htf_state = st_obj.htf_eng.update(c5_end)
+                    st_obj.candles_5m.append(c5_end)
+                    st_obj.prev_c5 = c5_end
+
+    def _variant_allows(self, side: str, tr2: str, tr5: str, tr6: str) -> bool:
+        if self.cfg.side != "ALL" and side != self.cfg.side:
+            return False
+        v = self.cfg.variant
+        if v == "a2":
+            return (side == "LONG" and tr2 == "UP") or (side == "SHORT" and tr2 == "DN")
+        if v == "a5":
+            return (side == "LONG" and tr5 == "UP") or (side == "SHORT" and tr5 == "DN")
+        if v == "a6":
+            return (side == "LONG" and tr6 == "UP") or (side == "SHORT" and tr6 == "DN")
+        if v == "pdf_regime":
+            if tr2 == "UP":
+                return side == "LONG"
+            if tr2 == "DN":
+                return side == "SHORT"
+            return tr2 == "OTHER"
+        return True
+
+    def _passes_momentum_filters(self, mom: MomentumMetrics) -> bool:
+        if self.cfg.min_trend_control > 0 and mom.ctrl_ratio < self.cfg.min_trend_control:
+            return False
+        if self.cfg.max_breakout_speed > 0 and mom.rel_mom > self.cfg.max_breakout_speed:
+            return False
+        if self.cfg.min_ext_ratio > 0 and mom.ext_ratio < self.cfg.min_ext_ratio:
+            return False
+        if self.cfg.max_pullback_pct > 0 and mom.last_pb > self.cfg.max_pullback_pct:
+            return False
+        return True
+
+    def _compute_qty(self, entry: float, sl: float, side: str) -> int:
+        risk_ps = (entry - sl) if side == "LONG" else (sl - entry)
+        if risk_ps <= 0 or entry <= 0:
+            return 0
+        max_qty = int((self.cfg.capital * self.cfg.leverage) // entry)
+        if self.cfg.sizing_mode == "full":
+            return max_qty
+        return min(max_qty, int((self.cfg.capital * self.cfg.risk_pct) // max(1e-6, risk_ps)))
+
+    def _detect_pdf_strict_on_5m_close(
+        self, st_obj: SymbolOnlineState, c5: Candle, hhmm: str
+    ) -> tuple[PendingSignal | None, str]:
+        """Exact ssrn-5851462.pdf BOF rule on closed 5m candle:
+        1) Breakout t: C_t > VRZ_high & C_{t-1} <= VRZ_high (SHORT), or C_t < VRZ_low & C_{t-1} >= VRZ_low (LONG).
+        2) Failure t+1: closes back inside VRZ AND breaks breakout extreme (C_{t+1} < L_t for SHORT; > H_t for LONG).
+        """
+        pending = list(st_obj.pdf_pending)
+        st_obj.pdf_pending.clear()
+        triggered: PendingSignal | None = None
+
+        i = len(st_obj.candles_5m) - 1
+        for item in pending:
+            b1, lv, side, p = item.b1, item.lv, item.side, item.vrz
+            if c5.timestamp.date() != b1.timestamp.date():
+                continue
+            closed_inside = (c5.close < p) if side == "SHORT" else (c5.close > p)
+            if not closed_inside:
+                continue
+            struct_ok = (c5.close < b1.low) if side == "SHORT" else (c5.close > b1.high)
+            if not struct_ok:
+                continue
+            cap_key = (lv.kind, round(p, 6), lv.pivot_time_30m, side)
+            if self.cfg.pdf_max_bof_per_level > 0 and st_obj.bof_counts.get(cap_key, 0) >= self.cfg.pdf_max_bof_per_level:
+                continue
+            if hhmm >= self.cfg.cutoff_time or hhmm < self.cfg.start_time:
+                continue
+
+            tr2 = compute_trend(st_obj.candles_5m, i, 2, self.cfg.lookback_bars)
+            tr5 = compute_trend(st_obj.candles_5m, i, 5, self.cfg.lookback_bars)
+            tr6 = compute_trend(st_obj.candles_5m, i, 6, self.cfg.lookback_bars)
+            if not self._variant_allows(side, tr2, tr5, tr6):
+                continue
+            mom = compute_momentum_metrics(
+                st_obj.candles_5m, i, side,
+                num_swings=self.cfg.num_swings,
+                min_swing_pct=self.cfg.ignore_swings_lt_pct,
+                lookback=self.cfg.lookback_bars,
+            )
+            if not self._passes_momentum_filters(mom):
+                continue
+
+            st_obj.bof_counts[cap_key] = st_obj.bof_counts.get(cap_key, 0) + 1
+            is_long = side == "LONG"
+            ex_hi = max(b1.high, c5.high)
+            ex_lo = min(b1.low, c5.low)
+            off = self.cfg.sl_pct / 100.0
+            if self.cfg.pdf_sl_mode == "extreme":
+                sl = round(ex_lo * (1.0 - off) if is_long else ex_hi * (1.0 + off), 2)
+            else:
+                anchor_px = round(p, 2) if self.cfg.sl_anchor == "vrz" else (b1.low if is_long else b1.high)
+                sl = round(anchor_px * (1.0 - off) if is_long else anchor_px * (1.0 + off), 2)
+            triggered = PendingSignal(
+                symbol=st_obj.symbol,
+                d_val=c5.timestamp.date(),
+                bo_hhmm=b1.timestamp.strftime("%H:%M"),
+                bo_close_min=(b1.timestamp.hour - 9) * 60 + (b1.timestamp.minute - 15) + 5,
+                b1_high=b1.high,
+                b1_low=b1.low,
+                side=side,
+                vrz=round(p, 2),
+                tr2=tr2,
+                tr5=tr5,
+                tr6=tr6,
+                mom=mom,
+                entry=round(c5.close, 2),
+                sl=sl,
+                tgt=0.0,
+                fail_hhmm=c5.timestamp.strftime("%H:%M"),
+                conf_hhmm=hhmm,
+                stage="PDF_ENTER",
+            )
+            break
+
+        # Detect fresh 5m breakouts on c5 against prior closed 5m candle close
+        prev_c5 = st_obj.prev_c5
+        st = st_obj.htf_state
+        if prev_c5 is not None and st is not None:
+            for lv in st.highest_levels[:3]:
+                p = lv.price
+                cap_key = (lv.kind, round(p, 6), lv.pivot_time_30m, "SHORT")
+                if self.cfg.pdf_max_bof_per_level > 0 and st_obj.bof_counts.get(cap_key, 0) >= self.cfg.pdf_max_bof_per_level:
+                    continue
+                if c5.close > p and prev_c5.close <= p:
+                    if self.cfg.pdf_max_bem_pct > 0.0 and p > 0.0 and (abs(c5.close - p) / p) > self.cfg.pdf_max_bem_pct:
+                        continue
+                    st_obj.pdf_pending.append(PdfPendingBreakout(c5, lv, "SHORT", p))
+            for lv in st.lowest_levels[:3]:
+                p = lv.price
+                cap_key = (lv.kind, round(p, 6), lv.pivot_time_30m, "LONG")
+                if self.cfg.pdf_max_bof_per_level > 0 and st_obj.bof_counts.get(cap_key, 0) >= self.cfg.pdf_max_bof_per_level:
+                    continue
+                if c5.close < p and prev_c5.close >= p:
+                    if self.cfg.pdf_max_bem_pct > 0.0 and p > 0.0 and (abs(c5.close - p) / p) > self.cfg.pdf_max_bem_pct:
+                        continue
+                    st_obj.pdf_pending.append(PdfPendingBreakout(c5, lv, "LONG", p))
+
+        st_obj.prev_c5 = c5
+        return triggered, hhmm
+
+    def _passes_variant_and_filters(self, b1: Candle, st: SRState, candles_5m: list[Candle], i: int) -> PendingSignal | None:
+        side = None
+        vrz = 0.0
+        for lv in st.highest_levels[:3]:
+            p = lv.price
+            if b1.close < b1.open and b1.open > p and b1.close < p:
+                side, vrz = "LONG", p
+                break
+        if side is None:
+            for lv in st.lowest_levels[:3]:
+                p = lv.price
+                if b1.close > b1.open and b1.open < p and b1.close > p:
+                    side, vrz = "SHORT", p
+                    break
+        if side is None:
+            return None
+
+        tr2 = compute_trend(candles_5m, i, 2, self.cfg.lookback_bars)
+        tr5 = compute_trend(candles_5m, i, 5, self.cfg.lookback_bars)
+        tr6 = compute_trend(candles_5m, i, 6, self.cfg.lookback_bars)
+        if not self._variant_allows(side, tr2, tr5, tr6):
+            return None
+
+        mom = compute_momentum_metrics(
+            candles_5m, i, side,
+            num_swings=self.cfg.num_swings,
+            min_swing_pct=self.cfg.ignore_swings_lt_pct,
+            lookback=self.cfg.lookback_bars,
+        )
+        if not self._passes_momentum_filters(mom):
+            return None
+
+        is_long = side == "LONG"
+        entry = round(vrz * (1.0 + self.cfg.entry_offset_pct) if is_long else vrz * (1.0 - self.cfg.entry_offset_pct), 2)
+        anchor_px = round(vrz, 2) if self.cfg.sl_anchor == "vrz" else (b1.low if is_long else b1.high)
+        off = self.cfg.sl_pct / 100.0
+        sl = round(anchor_px * (1.0 - off) if is_long else anchor_px * (1.0 + off), 2)
+        risk_ps = (entry - sl) if is_long else (sl - entry)
+        if risk_ps <= 0:
+            return None
+        tgt = (
+            round(entry * (1.0 + self.cfg.fixed_target_pct / 100.0) if is_long else entry * (1.0 - self.cfg.fixed_target_pct / 100.0), 2)
+            if self.cfg.fixed_target_pct > 0
+            else round(entry + self.cfg.reward_r * risk_ps if is_long else entry - self.cfg.reward_r * risk_ps, 2)
+        )
+        bo_start_min = (b1.timestamp.hour - 9) * 60 + (b1.timestamp.minute - 15)
+        return PendingSignal(
+            symbol=b1.symbol if hasattr(b1, "symbol") else "",
+            d_val=b1.timestamp.date(),
+            bo_hhmm=b1.timestamp.strftime("%H:%M"),
+            bo_close_min=bo_start_min + 5,
+            b1_high=b1.high,
+            b1_low=b1.low,
+            side=side,
+            vrz=round(vrz, 2),
+            tr2=tr2,
+            tr5=tr5,
+            tr6=tr6,
+            mom=mom,
+            entry=entry,
+            sl=sl,
+            tgt=tgt,
+        )
+
+    def _close_position(self, pos: ActivePosition, out_hhmm: str, exit_px: float, outcome: str) -> None:
+        is_long = pos.side == "LONG"
+        exit_side = "SELL" if is_long else "BUY"
+        self.feed.place_order(pos.symbol, exit_side, pos.qty, order_type="MARKET", tag="BOF30M_EXIT")
+        risk_ps = (pos.entry - pos.sl) if is_long else (pos.sl - pos.entry)
+        pnl_ps = (exit_px - pos.entry) if is_long else (pos.entry - exit_px)
+        r_val = round(pnl_ps / risk_ps, 2) if risk_ps > 0 else 0.0
+        gross = round(pnl_ps * pos.qty, 2)
+        fric = round(
+            calculate_zerodha_friction(pos.entry, pos.qty, "BUY" if is_long else "SELL")
+            + calculate_zerodha_friction(exit_px, pos.qty, exit_side),
+            2,
+        )
+        net = round(gross - fric, 2)
+        self.completed_trades.append(CompletedTrade(
+            symbol=pos.symbol,
+            date=pos.d_val.isoformat(),
+            bo_time=pos.bo_hhmm,
+            fail_time=pos.fail_hhmm,
+            conf_time=pos.conf_hhmm,
+            side=pos.side,
+            vrz=pos.vrz,
+            entry=pos.entry,
+            sl=pos.sl,
+            tgt=pos.tgt,
+            in_time=pos.in_hhmm,
+            out_time=out_hhmm,
+            exit_px=round(exit_px, 2),
+            qty=pos.qty,
+            outcome=outcome,
+            slot_status="TAKEN",
+            skip_reason="",
+            r_val=r_val,
+            gross=gross,
+            fric=fric,
+            net=net,
+            rel_mom=round(pos.mom.rel_mom, 3),
+            ctrl_ratio=round(pos.mom.ctrl_ratio, 3),
+            ext_ratio=round(pos.mom.ext_ratio, 3),
+            last_pb=round(pos.mom.last_pb, 3),
+            priority_score=pos.mom.priority_score,
+            tr2=pos.tr2,
+        ))
+
+    def _flush_day(self, last_bars: dict[str, Bar1m]) -> None:
+        # Square off any lingering active position at last known bar
+        for sym, pos in list(self.active_positions.items()):
+            b = last_bars.get(sym)
+            out_hhmm = b.hhmm if b else self.cfg.eod_time
+            exit_px = b.close if b else pos.entry
+            self._close_position(pos, out_hhmm, exit_px, "EOD")
+            del self.active_positions[sym]
+        # Flush final 5m bars into HTF S&R engine for TD+1 levels (`AGENTS.md` Rule 3)
+        for st_obj in self.sym_states.values():
+            c5_end = st_obj.agg_5m.flush()
+            if c5_end is not None:
+                st_obj.htf_state = st_obj.htf_eng.update(c5_end)
+                st_obj.candles_5m.append(c5_end)
+                st_obj.prev_c5 = c5_end
+            st_obj.pending_list.clear()
+            st_obj.pdf_pending.clear()
+
+    def run(self, symbols: list[str], start_date: date, end_date: date) -> list[CompletedTrade]:
+        self._init_symbols(symbols, start_date)
+        eod_h, eod_m = map(int, self.cfg.eod_time.split(":"))
+        eod_min_idx = (eod_h - 9) * 60 + (eod_m - 15)
+        last_bars: dict[str, Bar1m] = {}
+
+        for d_val, m_idx, hhmm, tick in self.feed.iter_minute_ticks(symbols, start_date, end_date):
+            if self._cur_day is not None and d_val != self._cur_day:
+                self._flush_day(last_bars)
+                last_bars = {}
+                if d_val.month != self._cur_day.month and len(symbols) > 1:
+                    print(f"  [LiveEngine] {d_val.strftime('%Y-%m')} | trades={len(self.completed_trades)}", flush=True)
+            self._cur_day = d_val
+            last_bars.update(tick)
+
+            # 0) Close any completed 5m bars when bucket advances
+            pdf_entries: list[tuple[PendingSignal, Bar1m]] = []
+            for sym, bar in tick.items():
+                st_obj = self.sym_states[sym]
+                c5 = st_obj.agg_5m.push_1m(bar.d_val, bar.m_idx, bar.open, bar.high, bar.low, bar.close, bar.volume)
+                if c5 is not None:
+                    st_obj.htf_state = st_obj.htf_eng.update(c5)
+                    st_obj.candles_5m.append(c5)
+                    if len(st_obj.candles_5m) > 800:
+                        st_obj.candles_5m = st_obj.candles_5m[-400:]
+                    if self.cfg.bof_rule == "pdf_strict":
+                        if m_idx < eod_min_idx:
+                            sig, _ = self._detect_pdf_strict_on_5m_close(st_obj, c5, hhmm)
+                            if sig is not None:
+                                sig.symbol = sym
+                                pdf_entries.append((sig, bar))
+                        else:
+                            st_obj.pdf_pending.clear()
+                            st_obj.prev_c5 = c5
+                    elif st_obj.htf_state is not None and m_idx < eod_min_idx:
+                        sig = self._passes_variant_and_filters(c5, st_obj.htf_state, st_obj.candles_5m, len(st_obj.candles_5m) - 1)
+                        if sig is not None:
+                            sig.symbol = sym
+                            st_obj.pending_list.append(sig)
+
+            # 1) Check exits on active positions
+            for sym in list(self.active_positions.keys()):
+                pos = self.active_positions[sym]
+                bar = tick.get(sym)
+                if bar is None or (bar.m_idx <= pos.in_min and not pos.check_entry_bar_exit):
+                    continue
+                is_long = pos.side == "LONG"
+                if bar.m_idx >= eod_min_idx:
+                    self._close_position(pos, hhmm, bar.close, "EOD")
+                    del self.active_positions[sym]
+                elif is_long:
+                    if bar.low <= pos.sl:
+                        self._close_position(pos, hhmm, pos.sl, "SL")
+                        del self.active_positions[sym]
+                    elif bar.high >= pos.tgt:
+                        self._close_position(pos, hhmm, pos.tgt, "TP_FIX" if self.cfg.fixed_target_pct > 0 else "TP")
+                        del self.active_positions[sym]
+                else:
+                    if bar.high >= pos.sl:
+                        self._close_position(pos, hhmm, pos.sl, "SL")
+                        del self.active_positions[sym]
+                    elif bar.low <= pos.tgt:
+                        self._close_position(pos, hhmm, pos.tgt, "TP_FIX" if self.cfg.fixed_target_pct > 0 else "TP")
+                        del self.active_positions[sym]
+
+            # 2) Collect all pending entries triggered on this 1m bar, then rank by Priority Score
+            entry_candidates: list[tuple[PendingSignal, Bar1m]] = []
+            for pend, bar in pdf_entries:
+                is_long = pend.side == "LONG"
+                fill_px = round(bar.open, 2)
+                risk_ps = (fill_px - pend.sl) if is_long else (pend.sl - fill_px)
+                if risk_ps <= 0:
+                    continue
+                pend.entry = fill_px
+                pend.tgt = (
+                    round(fill_px * (1.0 + self.cfg.fixed_target_pct / 100.0) if is_long else fill_px * (1.0 - self.cfg.fixed_target_pct / 100.0), 2)
+                    if self.cfg.fixed_target_pct > 0
+                    else round(fill_px + self.cfg.reward_r * risk_ps if is_long else fill_px - self.cfg.reward_r * risk_ps, 2)
+                )
+                entry_candidates.append((pend, bar))
+
+            for sym, bar in tick.items():
+                st_obj = self.sym_states[sym]
+                keep_p: list[PendingSignal] = []
+                for pend in st_obj.pending_list:
+                    if pend.stage != "WAIT_FILL":
+                        keep_p.append(pend)
+                        continue
+                    if hhmm >= self.cfg.cutoff_time:
+                        continue
+                    if hhmm < self.cfg.start_time:
+                        keep_p.append(pend)
+                        continue
+                    is_long = pend.side == "LONG"
+                    if self.cfg.fill_mode == "touch":
+                        filled_now = (bar.low <= pend.entry <= bar.high)
+                    else:
+                        filled_now = (is_long and bar.high >= pend.entry) or (not is_long and bar.low <= pend.entry)
+                    if filled_now:
+                        entry_candidates.append((pend, bar))
+                    else:
+                        keep_p.append(pend)
+                st_obj.pending_list = keep_p
+
+            entry_candidates.sort(key=lambda x: x[0].mom.priority_score, reverse=True)
+            for pend, bar in entry_candidates:
+                if self.cfg.max_concurrent > 0 and len(self.active_positions) >= self.cfg.max_concurrent:
+                    self.completed_trades.append(CompletedTrade(
+                        symbol=pend.symbol, date=pend.d_val.isoformat(), bo_time=pend.bo_hhmm,
+                        fail_time=pend.fail_hhmm, conf_time=pend.conf_hhmm, side=pend.side,
+                        vrz=pend.vrz, entry=pend.entry, sl=pend.sl, tgt=pend.tgt,
+                        in_time=hhmm, out_time="-", exit_px=0.0, qty=0, outcome="SKIPPED",
+                        slot_status="SKIPPED", skip_reason="Conc", r_val=0.0, gross=0.0,
+                        fric=0.0, net=0.0, rel_mom=round(pend.mom.rel_mom, 3),
+                        ctrl_ratio=round(pend.mom.ctrl_ratio, 3), ext_ratio=round(pend.mom.ext_ratio, 3),
+                        last_pb=round(pend.mom.last_pb, 3), priority_score=pend.mom.priority_score,
+                        tr2=pend.tr2,
+                    ))
+                    continue
+                if pend.symbol in self.active_positions:
+                    continue
+
+                is_long = pend.side == "LONG"
+                qty = self._compute_qty(pend.entry, pend.sl, pend.side)
+                if qty <= 0:
+                    continue
+
+                oid = self.feed.place_order(pend.symbol, "BUY" if is_long else "SELL", qty, order_type="MARKET", tag="BOF30M_ENTRY")
+                pos = ActivePosition(
+                    symbol=pend.symbol, d_val=pend.d_val, side=pend.side, bo_hhmm=pend.bo_hhmm,
+                    fail_hhmm=pend.fail_hhmm, conf_hhmm=pend.conf_hhmm, in_hhmm=hhmm, in_min=bar.m_idx,
+                    vrz=pend.vrz, entry=pend.entry, sl=pend.sl, tgt=pend.tgt, qty=qty, mom=pend.mom,
+                    order_id=oid, tr2=pend.tr2,
+                )
+                if pend.stage == "PDF_ENTER" and self.cfg.pdf_check_entry_bar_exit:
+                    # Conservatively check SL/TP on the entry 1m bar (SL-first)
+                    if is_long:
+                        if bar.low <= pos.sl:
+                            self._close_position(pos, hhmm, pos.sl, "SL")
+                            continue
+                        if bar.high >= pos.tgt:
+                            self._close_position(pos, hhmm, pos.tgt, "TP_FIX" if self.cfg.fixed_target_pct > 0 else "TP")
+                            continue
+                    else:
+                        if bar.high >= pos.sl:
+                            self._close_position(pos, hhmm, pos.sl, "SL")
+                            continue
+                        if bar.low <= pos.tgt:
+                            self._close_position(pos, hhmm, pos.tgt, "TP_FIX" if self.cfg.fixed_target_pct > 0 else "TP")
+                            continue
+                self.active_positions[pend.symbol] = pos
+
+            # 3) Advance WAIT_CONF -> WAIT_FILL and WAIT_FAIL -> WAIT_CONF
+            for sym, bar in tick.items():
+                st_obj = self.sym_states[sym]
+                next_p: list[PendingSignal] = []
+                for pend in st_obj.pending_list:
+                    if pend.stage == "WAIT_CONF":
+                        if bar.m_idx >= pend.bo_close_min + self.cfg.confirm_window_mins or bar.m_idx >= eod_min_idx:
+                            continue
+                        is_long = pend.side == "LONG"
+                        if (is_long and bar.close > bar.open) or (not is_long and bar.close < bar.open):
+                            if hhmm < self.cfg.cutoff_time:
+                                pend.conf_hhmm = hhmm
+                                pend.stage = "WAIT_FILL"
+                                next_p.append(pend)
+                        else:
+                            next_p.append(pend)
+                    elif pend.stage == "WAIT_FAIL":
+                        if bar.m_idx >= pend.bo_close_min + self.cfg.fail_window_mins or bar.m_idx >= eod_min_idx:
+                            continue
+                        is_long = pend.side == "LONG"
+                        if (is_long and bar.close > bar.open and bar.close > pend.b1_high) or (not is_long and bar.close < bar.open and bar.close < pend.b1_low):
+                            pend.fail_hhmm = hhmm
+                            pend.stage = "WAIT_CONF"
+                            next_p.append(pend)
+                        else:
+                            next_p.append(pend)
+                    else:
+                        next_p.append(pend)
+                st_obj.pending_list = next_p
+
+        if self._cur_day is not None:
+            self._flush_day(last_bars)
+
+        return self.completed_trades
+
+
+def _worker_replay_symbol(task: tuple[LiveEngineConfig, str, date, date]) -> list[CompletedTrade]:
+    cfg, sym, start_date, end_date = task
+    from copy import copy
+    from live_engine.kite_feed import KiteFeedSimulator
+
+    sym_cfg = copy(cfg)
+    sym_cfg.max_concurrent = 0
+    eng = BOFLiveTradingEngine(sym_cfg, KiteFeedSimulator(sym_cfg))
+    return eng.run([sym], start_date, end_date)
+
+
+def run_parallel_paper_sim(
+    cfg: LiveEngineConfig, symbols: list[str], start_date: date, end_date: date, workers: int = 6
+) -> list[CompletedTrade]:
+    """Run BOFLiveTradingEngine strictly 1m bar-by-bar per symbol across `workers`, then allocate portfolio slots."""
+    from concurrent.futures import ProcessPoolExecutor, as_completed
+    import time
+
+    raw_trades: list[CompletedTrade] = []
+    tasks = [(cfg, s, start_date, end_date) for s in symbols]
+    t0 = time.time()
+    with ProcessPoolExecutor(max_workers=workers) as ex:
+        for idx, fut in enumerate(as_completed([ex.submit(_worker_replay_symbol, t) for t in tasks]), 1):
+            raw_trades.extend(fut.result())
+            if idx % 30 == 0 or idx == len(tasks):
+                print(f"  [PaperSim] {idx}/{len(tasks)} symbols done ({time.time()-t0:.0f}s) | raw_candidates={len(raw_trades)}", flush=True)
+
+    raw_trades.sort(key=lambda t: (t.date, t.in_time, -t.priority_score, t.symbol))
+    if cfg.max_concurrent <= 0:
+        return raw_trades
+
+    active_exits: list[str] = []
+    out: list[CompletedTrade] = []
+    for t in raw_trades:
+        in_k = f"{t.date} {t.in_time}"
+        out_k = f"{t.date} {t.out_time if t.out_time != '-' else cfg.eod_time}"
+        active_exits = [ex_k for ex_k in active_exits if ex_k > in_k]
+        if len(active_exits) < cfg.max_concurrent:
+            active_exits.append(out_k)
+            out.append(t)
+        else:
+            out.append(CompletedTrade(
+                symbol=t.symbol, date=t.date, bo_time=t.bo_time, fail_time=t.fail_time,
+                conf_time=t.conf_time, side=t.side, vrz=t.vrz, entry=t.entry, sl=t.sl,
+                tgt=t.tgt, in_time=t.in_time, out_time="-", exit_px=0.0, qty=0,
+                outcome="SKIPPED", slot_status="SKIPPED", skip_reason="Conc",
+                r_val=0.0, gross=0.0, fric=0.0, net=0.0,
+                rel_mom=t.rel_mom, ctrl_ratio=t.ctrl_ratio, ext_ratio=t.ext_ratio,
+                last_pb=t.last_pb, priority_score=t.priority_score, tr2=t.tr2,
+            ))
+    return out
