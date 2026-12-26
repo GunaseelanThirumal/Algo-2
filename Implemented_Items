@@ -51,3 +51,12 @@
   - Rules: `--bof-rule pdf_strict --side SHORT --start-time 09:15 --cutoff-time 14:00 --min-risk-pct 0.5 --min-breakout-speed 0.7 --sizing-mode full --max-concurrent 1` (SL at extreme candle, `3R` target).
   - Result: **`66` taken** (`167` conc-skipped), **`37W` (`56.1%` WR)**, **`+26.95R`**, Gross `+₹1,39,505.08`, Friction `₹13,542.91`, **Net `+₹1,25,962.17`** (`2026-09`: `+₹25,277.04` / `80.0%` WR; `2026-10`: `+₹59,979.17`; `2026-11`: `+₹34,747.07`; `2026-12-01`: `+₹5,958.89`).
   - Also evaluated `ALL` sides (`09:15–11:00`, `Rk>=0.75%`, `Spd>=1.0`, `max_conc=2`, `full`): `93` taken, `51W` (`54.8%` WR), `+31.01R`, Net `+₹1,76,005` (`2026-09`: `+₹5,203`; `2026-10`: `+₹1,21,173`; `2026-11`: `+₹51,813`).
+
+### 7. 3-Month Charts (`1m` Aug Buffer) & 4-Part Zero-Lookahead Proof (`2026-12-26`)
+- Added `live_engine/build_3m_charts_and_proof.py` reusing `BOFLiveTradingEngine` (`ChartRecordingEngine`) and `visualizer.build_verification_html`:
+  - Built **`278` self-contained symbol charts** (`charts/pdf_strict_3m_2026/*.html`) covering **`2026-08-01`–`2026-12-01`** (`2026-08` 1-month visual buffer + `2026-09`–`2026-12-01` signals, `250d` prior HTF warmup), embedding all **`3,273` signals** + signal-day `1m` candles, and deep-linked every row in `output/pdf_strict_3m_2026_lens.html`.
+- **Zero-Lookahead Proof Results (`python live_engine/build_3m_charts_and_proof.py --proof-only`):**
+  - **Proof 1 (Prefix-Cutoff Invariance):** `15/15` trades (`12` from `pdf_strict_opt` + `3` LONG from `pdf_strict_all`) produced bit-for-bit identical `bo_time`, `fail_time`, `side`, `vrz`, `entry`, and `sl` when all future 1m bars after the entry minute were removed from the feed (`TruncatedFeed`).
+  - **Proof 2 (Raw 1m Entry & Conservative SL-First Exit Audit):** `3,273/3,273` signals verified against `m1_bars_2026.parquet` (`in_time == fail_time + 5m`, `entry == 1m_open`, `out_time >= in_time`, SL checked before TP on same bar).
+  - **Proof 3 (Chart Causal `SRState` Audit):** `278` charts, `1,661,015` 5m-bar states, `3,273` embedded signals checked — `0` future VRZ levels (`tconf <= bar_close` on every bar) and `2026-08` buffer confirmed on every chart.
+  - **Proof 4 (Strict 1-Concurrent Slot Invariant):** `66/66` taken trades in `output/pdf_strict_opt_2026_sep_nov.csv` strictly non-overlapping.
