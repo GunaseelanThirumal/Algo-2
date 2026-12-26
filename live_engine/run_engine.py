@@ -53,9 +53,11 @@ def main() -> None:
     p.add_argument("--max-concurrent", type=int, default=None)
     p.add_argument("--require-2h", action=argparse.BooleanOptionalAction, default=None)
     p.add_argument("--min-trend-control", type=float, default=None)
+    p.add_argument("--min-breakout-speed", type=float, default=None)
     p.add_argument("--max-breakout-speed", type=float, default=None)
     p.add_argument("--min-ext-ratio", type=float, default=None)
     p.add_argument("--max-pullback-pct", type=float, default=None)
+    p.add_argument("--min-risk-pct", type=float, default=None)
     p.add_argument("--pdf-sl-mode", choices=["extreme", "anchor_pct"], default=None)
     p.add_argument("--pdf-max-bem-pct", type=float, default=None)
     p.add_argument("--pdf-max-bof-per-level", type=int, default=None)
@@ -96,12 +98,16 @@ def main() -> None:
         cfg.require_2h = args.require_2h
     if args.min_trend_control is not None:
         cfg.min_trend_control = args.min_trend_control
+    if args.min_breakout_speed is not None:
+        cfg.min_breakout_speed = args.min_breakout_speed
     if args.max_breakout_speed is not None:
         cfg.max_breakout_speed = args.max_breakout_speed
     if args.min_ext_ratio is not None:
         cfg.min_ext_ratio = args.min_ext_ratio
     if args.max_pullback_pct is not None:
         cfg.max_pullback_pct = args.max_pullback_pct
+    if args.min_risk_pct is not None:
+        cfg.min_risk_pct = args.min_risk_pct
     if args.pdf_sl_mode is not None:
         cfg.pdf_sl_mode = args.pdf_sl_mode
     if args.pdf_max_bem_pct is not None:

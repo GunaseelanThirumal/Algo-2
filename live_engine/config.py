@@ -50,9 +50,11 @@ class LiveEngineConfig:
     num_swings: int = 6
     ignore_swings_lt_pct: float = 0.3
     min_trend_control: float = 1.2
+    min_breakout_speed: float = 0.0
     max_breakout_speed: float = 0.7
     min_ext_ratio: float = 2.2
     max_pullback_pct: float = 0.6
+    min_risk_pct: float = 0.0
     lookback_bars: int = 300
     warmup_days: int = 250
 

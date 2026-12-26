@@ -44,3 +44,10 @@
   - **PDF Strict + Sec 17.1 (`UP->LONG, DN->SHORT`):** `62` raw (`21W`, `33.9%`, `-1.91R`, Net `-₹10,011`); `max_conc=1`: `48` taken (`15W`, `31.2%`, `-3.95R`, Net `-₹10,807.80`).
   - **PDF Strict + Screenshot Filters (`Ctrl>=1.2`, `Spd<=0.7`, `PB<=0.6`, `Ext>=2.2`):** `0` trades with `a2` (`2` trades without `a2`: `1W/1L`, `+2.00R`, `+₹1,661`) because `Min Ext Ratio >= 2.2` requires trend-aligned impulse legs, which rarely occur before counter-move breakouts into VRZ Low/High.
   - **Interactive Ledger:** Built `output/pdf_strict_3m_2026_lens.html` (`3,273` trades) with causal top-panel filters, column search, and one-click `Test Screenshot Filters`.
+
+### 6. 3-Month 2026 `pdf_strict` Causal Optimization & Verification (`2026-12-26`)
+- Added causal `--min-breakout-speed` and `--min-risk-pct` (both default `0.0`, preserving baseline) to `live_engine/config.py`, `live_engine/engine.py`, and `live_engine/run_engine.py`, and added `Apply 3M Best` presets to `output/pdf_strict_3m_2026_lens.html`.
+- **Verified End-to-End 1-Slot Best Balanced Result (`live_engine`, `2026-09-01` – `2026-12-01`, `285` stocks, `output/pdf_strict_opt_2026_sep_nov.csv`):**
+  - Rules: `--bof-rule pdf_strict --side SHORT --start-time 09:15 --cutoff-time 14:00 --min-risk-pct 0.5 --min-breakout-speed 0.7 --sizing-mode full --max-concurrent 1` (SL at extreme candle, `3R` target).
+  - Result: **`66` taken** (`167` conc-skipped), **`37W` (`56.1%` WR)**, **`+26.95R`**, Gross `+₹1,39,505.08`, Friction `₹13,542.91`, **Net `+₹1,25,962.17`** (`2026-09`: `+₹25,277.04` / `80.0%` WR; `2026-10`: `+₹59,979.17`; `2026-11`: `+₹34,747.07`; `2026-12-01`: `+₹5,958.89`).
+  - Also evaluated `ALL` sides (`09:15–11:00`, `Rk>=0.75%`, `Spd>=1.0`, `max_conc=2`, `full`): `93` taken, `51W` (`54.8%` WR), `+31.01R`, Net `+₹1,76,005` (`2026-09`: `+₹5,203`; `2026-10`: `+₹1,21,173`; `2026-11`: `+₹51,813`).

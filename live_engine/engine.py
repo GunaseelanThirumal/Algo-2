@@ -165,6 +165,8 @@ class BOFLiveTradingEngine:
     def _passes_momentum_filters(self, mom: MomentumMetrics) -> bool:
         if self.cfg.min_trend_control > 0 and mom.ctrl_ratio < self.cfg.min_trend_control:
             return False
+        if self.cfg.min_breakout_speed > 0 and mom.rel_mom < self.cfg.min_breakout_speed:
+            return False
         if self.cfg.max_breakout_speed > 0 and mom.rel_mom > self.cfg.max_breakout_speed:
             return False
         if self.cfg.min_ext_ratio > 0 and mom.ext_ratio < self.cfg.min_ext_ratio:
@@ -321,6 +323,8 @@ class BOFLiveTradingEngine:
         sl = round(anchor_px * (1.0 - off) if is_long else anchor_px * (1.0 + off), 2)
         risk_ps = (entry - sl) if is_long else (sl - entry)
         if risk_ps <= 0:
+            return None
+        if self.cfg.min_risk_pct > 0.0 and entry > 0.0 and (risk_ps / entry * 100.0) < self.cfg.min_risk_pct:
             return None
         tgt = (
             round(entry * (1.0 + self.cfg.fixed_target_pct / 100.0) if is_long else entry * (1.0 - self.cfg.fixed_target_pct / 100.0), 2)
@@ -480,6 +484,8 @@ class BOFLiveTradingEngine:
                 fill_px = round(bar.open, 2)
                 risk_ps = (fill_px - pend.sl) if is_long else (pend.sl - fill_px)
                 if risk_ps <= 0:
+                    continue
+                if self.cfg.min_risk_pct > 0.0 and fill_px > 0.0 and (risk_ps / fill_px * 100.0) < self.cfg.min_risk_pct:
                     continue
                 pend.entry = fill_px
                 pend.tgt = (
