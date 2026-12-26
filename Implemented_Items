@@ -60,3 +60,4 @@
   - **Proof 2 (Raw 1m Entry & Conservative SL-First Exit Audit):** `3,273/3,273` signals verified against `m1_bars_2026.parquet` (`in_time == fail_time + 5m`, `entry == 1m_open`, `out_time >= in_time`, SL checked before TP on same bar).
   - **Proof 3 (Chart Causal `SRState` Audit):** `278` charts, `1,661,015` 5m-bar states, `3,273` embedded signals checked — `0` future VRZ levels (`tconf <= bar_close` on every bar) and `2026-08` buffer confirmed on every chart.
   - **Proof 4 (Strict 1-Concurrent Slot Invariant):** `66/66` taken trades in `output/pdf_strict_opt_2026_sep_nov.csv` strictly non-overlapping.
+- **Full Strategy Specification:** Documented all VRZ, pattern, causal filter, execution, and sizing rules in `docs/PDF_STRICT_30M_BOF_STRATEGY.md`.
