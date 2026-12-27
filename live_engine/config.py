@@ -77,15 +77,19 @@ class LiveEngineConfig:
     openalgo_db_path: str = r"C:\Guna\Antigravity\AlgoTrading-OpenAlgo\openalgo\db\openalgo.db"
     kite_username: str = "Gunaseelan"
     kite_auto_login: bool = True
-    universe_source: str = "fno"     # "fno" | "ledger" | "custom"
+    universe_source: str = "fno"     # "fno" | "fno_n100" | "ledger" | "custom"
     fno_instruments_url: str = "https://api.kite.trade/instruments/NFO"
     nse_instruments_url: str = "https://api.kite.trade/instruments/NSE"
+    nifty100_csv_url: str = "https://archives.nseindia.com/content/indices/ind_nifty100list.csv"
     live_state_dir: str = "output/live_paper"
     ws_enabled: bool = True
     ws_mode: str = "quote"
+    tick_band_execution: bool = True
     hist_rate_limit_sec: float = 0.36
     quote_fallback_sec: float = 30.0
+    send_live_startup_email: bool = True
     send_eod_email: bool = True
+    auto_shutdown_after_eod: bool = False
     email_recipients: tuple[str, ...] | list[str] = ("guna7thirumal@gmail.com", "srikarthikeyan92@gmail.com")
 
     @classmethod

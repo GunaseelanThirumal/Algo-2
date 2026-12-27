@@ -55,6 +55,8 @@ def run_eod_precalc(
         nfo_url=cfg.fno_instruments_url,
         nse_url=cfg.nse_instruments_url,
         save_date=d_val,
+        include_nifty100=(cfg.universe_source == "fno_n100"),
+        nifty100_url=cfg.nifty100_csv_url,
     )
 
     client = KiteRateLimitedClient(ak, at, min_interval_sec=cfg.hist_rate_limit_sec)
@@ -427,4 +429,64 @@ def send_live_paper_eod_email(
         return True
     except Exception as exc:
         print(f"  [EOD Email] SMTP failed ({exc}); offline report archived at {reports_dir}.", flush=True)
+        return False
+
+
+def send_engine_live_email(
+    cfg: LiveEngineConfig,
+    universe_count: int,
+    equity: float,
+    bridge: OpenAlgoKiteBridge | None = None,
+    dry_run: bool = False,
+) -> bool:
+    """Send immediate startup notification confirming the Kite paper engine is live before market open."""
+    now_ist = datetime.now(IST)
+    subject = f"[BOF 30m Paper · LIVE] Engine Ready ({now_ist.strftime('%Y-%m-%d %H:%M IST')}) | {universe_count} Stocks"
+    html_body = (
+        f"<html><body style='font-family:Segoe UI,Arial,sans-serif;padding:16px;'>"
+        f"<h3>BOF 30m VRZ Kite Paper Engine is LIVE</h3>"
+        f"<p><b>Time:</b> {now_ist.strftime('%Y-%m-%d %H:%M:%S IST')}</p>"
+        f"<p><b>Universe:</b> {universe_count} stocks ({cfg.universe_source})</p>"
+        f"<p><b>Strategy:</b> SHORT | 3R | 0.1%-0.2% VRZ Band (Sub-Second Tick Execution={cfg.tick_band_execution}) | Cutoff {cfg.cutoff_time} | EOD {cfg.eod_time}</p>"
+        f"<p><b>Active Equity:</b> Rs.{equity:,.2f} (4.5x leverage, Max Conc={cfg.max_concurrent})</p>"
+        f"</body></html>"
+    )
+    text_body = (
+        f"BOF 30m VRZ Kite Paper Engine is LIVE at {now_ist.strftime('%Y-%m-%d %H:%M:%S IST')}\n"
+        f"Universe: {universe_count} stocks ({cfg.universe_source})\n"
+        f"Active Equity: Rs.{equity:,.2f}\n"
+    )
+    if dry_run or not cfg.send_live_startup_email:
+        print(f"  [Startup Email] Skipped/Dry-run ({universe_count} stocks).", flush=True)
+        return True
+    br = bridge or OpenAlgoKiteBridge(
+        openalgo_dir=cfg.openalgo_dir,
+        env_path=cfg.openalgo_env_path,
+        db_path=cfg.openalgo_db_path,
+        username=cfg.kite_username,
+    )
+    smtp_cfg = br.load_smtp_settings()
+    if not smtp_cfg.user or not smtp_cfg.password:
+        print("  [Startup Email] SMTP credentials missing.", flush=True)
+        return False
+    recipients = list(cfg.email_recipients) if cfg.email_recipients else ["guna7thirumal@gmail.com", "srikarthikeyan92@gmail.com"]
+    msg = MIMEMultipart("alternative")
+    msg["From"] = smtp_cfg.sender
+    msg["To"] = ", ".join(recipients)
+    msg["Subject"] = subject
+    msg["Date"] = now_ist.strftime("%a, %d %b %Y %H:%M:%S +0530")
+    msg.attach(MIMEText(text_body, "plain", "utf-8"))
+    msg.attach(MIMEText(html_body, "html", "utf-8"))
+    try:
+        server = smtplib.SMTP(smtp_cfg.host, smtp_cfg.port, timeout=20)
+        server.ehlo()
+        server.starttls()
+        server.ehlo()
+        server.login(smtp_cfg.user, smtp_cfg.password)
+        server.sendmail(smtp_cfg.user, recipients, msg.as_string())
+        server.quit()
+        print(f"  [Startup Email] Sent LIVE alert to {', '.join(recipients)}.", flush=True)
+        return True
+    except Exception as exc:
+        print(f"  [Startup Email] SMTP failed ({exc}).", flush=True)
         return False

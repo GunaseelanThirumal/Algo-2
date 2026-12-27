@@ -1,11 +1,13 @@
-"""Live & Replay Runner for Kite Paper Trading (3M-Opt SHORT + 0.1%-0.2% VRZ Band on Daily FnO Universe)."""
+"""Live & Replay Runner for Kite Paper Trading (3M-Opt SHORT + 0.1%-0.2% VRZ Band on FnO + Nifty 100)."""
 
 from __future__ import annotations
 
 import argparse
 import csv
 import json
+import subprocess
 import sys
+import threading
 from dataclasses import asdict
 from datetime import date, datetime
 from pathlib import Path
@@ -17,24 +19,32 @@ if str(ROOT) not in sys.path:
 
 from htf_sr import Candle, SRState
 from live_engine.config import LiveEngineConfig
-from live_engine.engine import BOFLiveTradingEngine, CompletedTrade
+from live_engine.engine import ActivePosition, BOFLiveTradingEngine, CompletedTrade
 from live_engine.fno_universe import fetch_live_fno_universe, load_cached_fno_universe
 from live_engine.kite_feed import Bar1m
 from live_engine.kite_realtime_feed import KiteHistoricalReplayFeed, KiteRealtimeFeed
 from live_engine.openalgo_kite_bridge import OpenAlgoKiteBridge
-from live_engine.precalc_and_eod import build_eod_trade_chart, run_eod_precalc, send_live_paper_eod_email
+from live_engine.precalc_and_eod import (
+    build_eod_trade_chart,
+    run_eod_precalc,
+    send_engine_live_email,
+    send_live_paper_eod_email,
+)
 
 IST = ZoneInfo("Asia/Kolkata")
 DEFAULT_PRESET = "live_engine/presets/pdf_strict_3m_opt_vrz_band_paper.json"
 
 
 class ChartingLiveEngine(BOFLiveTradingEngine):
-    """Extends `BOFLiveTradingEngine` via hooks to record 5m SRStates, 1m session bars, and compounding."""
+    """Extends `BOFLiveTradingEngine` with sub-second WebSocket tick execution, 5m SRState recording, and compounding."""
 
     def __init__(self, cfg: LiveEngineConfig, feed) -> None:
         super().__init__(cfg, feed)
         self.history_5m_states: dict[str, list[tuple[Candle, SRState]]] = {}
         self.day_1m_bars: dict[tuple[str, date], list[Bar1m]] = {}
+        self._trade_lock = threading.RLock()
+        eod_h, eod_m = map(int, self.cfg.eod_time.split(":"))
+        self._eod_min_idx = (eod_h - 9) * 60 + (eod_m - 15)
 
     def _on_5m_state(self, sym: str, c5: Candle, htf_state: SRState) -> None:
         hist = self.history_5m_states.setdefault(sym, [])
@@ -56,6 +66,95 @@ class ChartingLiveEngine(BOFLiveTradingEngine):
                 f"| Net Rs.{trade.net:,.2f} | Equity Rs.{self.cfg.capital:,.2f}",
                 flush=True,
             )
+
+    def _close_position(self, pos: ActivePosition, out_hhmm: str, exit_px: float, outcome: str) -> None:
+        with self._trade_lock:
+            super()._close_position(pos, out_hhmm, exit_px, outcome)
+
+    def on_live_tick(self, sym: str, price: float, ts_dt: datetime) -> None:
+        """Sub-second real-time check for WAIT_VRZ_BAND entry and ActivePosition SL/TP."""
+        if not self.cfg.tick_band_execution or price <= 0 or self._cur_day is None:
+            return
+        if ts_dt.date() != self._cur_day:
+            return
+        m_idx = (ts_dt.hour * 60 + ts_dt.minute) - (9 * 60 + 15)
+        if m_idx < 0 or m_idx >= 375:
+            return
+        hhmm = ts_dt.strftime("%H:%M")
+
+        with self._trade_lock:
+            # 1) Sub-second SL / TP / EOD check on open position
+            pos = self.active_positions.get(sym)
+            if pos is not None:
+                pos.max_high_seen = max(pos.max_high_seen, price) if pos.max_high_seen > 0 else price
+                pos.min_low_seen = min(pos.min_low_seen, price) if pos.min_low_seen > 0 else price
+                is_long = pos.side == "LONG"
+                if m_idx >= self._eod_min_idx:
+                    self._close_position(pos, hhmm, price, "EOD")
+                    del self.active_positions[sym]
+                elif is_long:
+                    if price <= pos.sl:
+                        self._close_position(pos, hhmm, pos.sl, "SL")
+                        del self.active_positions[sym]
+                    elif price >= pos.tgt:
+                        self._close_position(pos, hhmm, pos.tgt, "TP_FIX" if self.cfg.fixed_target_pct > 0 else "TP")
+                        del self.active_positions[sym]
+                else:
+                    if price >= pos.sl:
+                        self._close_position(pos, hhmm, pos.sl, "SL")
+                        del self.active_positions[sym]
+                    elif price <= pos.tgt:
+                        self._close_position(pos, hhmm, pos.tgt, "TP_FIX" if self.cfg.fixed_target_pct > 0 else "TP")
+                        del self.active_positions[sym]
+                return
+
+            # 2) Sub-second WAIT_VRZ_BAND entry check
+            st_obj = self.sym_states.get(sym)
+            if st_obj is None or not st_obj.pending_list:
+                return
+            keep_p = []
+            for pend in st_obj.pending_list:
+                if pend.stage != "WAIT_VRZ_BAND":
+                    keep_p.append(pend)
+                    continue
+                if hhmm >= self.cfg.cutoff_time:
+                    continue
+                is_long = pend.side == "LONG"
+                if (is_long and price <= pend.sl) or (not is_long and price >= pend.sl):
+                    continue
+                if hhmm < self.cfg.start_time:
+                    keep_p.append(pend)
+                    continue
+                if pend.near_lo <= price <= pend.near_hi:
+                    if self.cfg.max_concurrent > 0 and len(self.active_positions) >= self.cfg.max_concurrent:
+                        continue
+                    fill_px = round(price, 2)
+                    risk_ps = (fill_px - pend.sl) if is_long else (pend.sl - fill_px)
+                    if risk_ps <= 0 or (self.cfg.min_risk_pct > 0 and fill_px > 0 and (risk_ps / fill_px * 100.0) < self.cfg.min_risk_pct):
+                        continue
+                    tgt_px = self._resolve_pdf_target(st_obj.candles_5m, pend.side, fill_px, risk_ps)
+                    if tgt_px is None:
+                        continue
+                    qty = self._compute_qty(fill_px, pend.sl, pend.side)
+                    if qty <= 0:
+                        continue
+                    oid = self.feed.place_order(sym, "BUY" if is_long else "SELL", qty, order_type="MARKET", tag="BOF30M_TICK")
+                    self.active_positions[sym] = ActivePosition(
+                        symbol=sym, d_val=pend.d_val, side=pend.side, bo_hhmm=pend.bo_hhmm,
+                        fail_hhmm=pend.fail_hhmm, conf_hhmm=pend.conf_hhmm, in_hhmm=hhmm, in_min=m_idx,
+                        vrz=pend.vrz, entry=fill_px, sl=pend.sl, tgt=tgt_px, qty=qty, mom=pend.mom,
+                        order_id=oid, tr2=pend.tr2, tr5=pend.tr5, tr6=pend.tr6,
+                        b1_high=pend.b1_high, b1_low=pend.b1_low,
+                        max_high_seen=fill_px, min_low_seen=fill_px,
+                    )
+                    print(
+                        f"  [TICK ENTRY] {sym} {pend.side} qty={qty} @ {fill_px:.2f} ({ts_dt.strftime('%H:%M:%S')}) "
+                        f"| SL={pend.sl:.2f} TGT={tgt_px:.2f} VRZ={pend.vrz:.2f}",
+                        flush=True,
+                    )
+                else:
+                    keep_p.append(pend)
+            st_obj.pending_list = keep_p
 
 
 def _load_and_init_equity(cfg: LiveEngineConfig, run_date: date) -> float:
@@ -88,29 +187,46 @@ def _persist_session_results(cfg: LiveEngineConfig, run_date: date, trades: list
                 w.writerow(asdict(t))
 
 
+def _trigger_auto_shutdown() -> None:
+    if sys.platform.startswith("linux"):
+        print("[Auto-Shutdown] EOD email & next-day precalc finished. Issuing `sudo /sbin/shutdown -h +1`...", flush=True)
+        subprocess.run(["sudo", "/sbin/shutdown", "-h", "+1", "BOF30M daily session complete"], check=False)
+    else:
+        print("[Auto-Shutdown] Requested, skipped on non-Linux local host.", flush=True)
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description="BOF 30m VRZ Kite Paper Trading & EOD Precalc Runner")
     p.add_argument("--task", choices=["session", "eod-prep", "replay"], default="session")
     p.add_argument("--config", default=DEFAULT_PRESET)
     p.add_argument("--date", default="", help="Target YYYY-MM-DD (defaults to today IST)")
     p.add_argument("--symbols", default="", help="Optional comma-separated symbol subset for smoke testing")
+    p.add_argument("--universe-source", choices=["fno", "fno_n100"], default=None)
     p.add_argument("--entry-vrz-min-pct", type=float, default=None)
     p.add_argument("--entry-vrz-max-pct", type=float, default=None)
+    p.add_argument("--tick-band-execution", action=argparse.BooleanOptionalAction, default=None)
     p.add_argument("--cutoff-time", default=None)
     p.add_argument("--eod-time", default=None)
     p.add_argument("--dry-run-email", action="store_true", default=False)
     p.add_argument("--skip-post-eod-prep", action="store_true", default=False)
+    p.add_argument("--auto-shutdown", action=argparse.BooleanOptionalAction, default=None)
     args = p.parse_args()
 
     cfg = LiveEngineConfig.from_json(ROOT / args.config if not Path(args.config).is_absolute() else args.config)
+    if args.universe_source is not None:
+        cfg.universe_source = args.universe_source
     if args.entry_vrz_min_pct is not None:
         cfg.entry_vrz_min_pct = args.entry_vrz_min_pct
     if args.entry_vrz_max_pct is not None:
         cfg.entry_vrz_max_pct = args.entry_vrz_max_pct
+    if args.tick_band_execution is not None:
+        cfg.tick_band_execution = args.tick_band_execution
     if args.cutoff_time is not None:
         cfg.cutoff_time = args.cutoff_time
     if args.eod_time is not None:
         cfg.eod_time = args.eod_time
+    if args.auto_shutdown is not None:
+        cfg.auto_shutdown_after_eod = args.auto_shutdown
 
     run_d = date.fromisoformat(args.date) if args.date else datetime.now(IST).date()
     bridge = OpenAlgoKiteBridge(
@@ -121,12 +237,19 @@ def main() -> None:
     )
 
     if args.task == "eod-prep":
-        print(f"[Task: eod-prep] Refreshing FnO list & precomputing VRZ/swings/trends for {run_d}...", flush=True)
+        print(f"[Task: eod-prep] Refreshing {cfg.universe_source} list & precomputing VRZ/swings/trends for {run_d}...", flush=True)
         run_eod_precalc(cfg, target_date=run_d, bridge=bridge)
         return
 
     try:
-        instruments = fetch_live_fno_universe(cfg.live_state_dir, cfg.fno_instruments_url, cfg.nse_instruments_url, save_date=run_d)
+        instruments = fetch_live_fno_universe(
+            cfg.live_state_dir,
+            cfg.fno_instruments_url,
+            cfg.nse_instruments_url,
+            save_date=run_d,
+            include_nifty100=(cfg.universe_source == "fno_n100"),
+            nifty100_url=cfg.nifty100_csv_url,
+        )
     except Exception:
         instruments = load_cached_fno_universe(cfg.live_state_dir)
     if args.symbols.strip():
@@ -134,18 +257,22 @@ def main() -> None:
         instruments = [x for x in instruments if x.symbol in want]
     symbols = [x.symbol for x in instruments]
     print(
-        f"[KitePaper] Task={args.task} | Date={run_d} | FnO Symbols={len(symbols)} "
-        f"| Band={cfg.entry_vrz_min_pct*100:.2f}%-{cfg.entry_vrz_max_pct*100:.2f}%",
+        f"[KitePaper] Task={args.task} | Date={run_d} | Universe={cfg.universe_source} ({len(symbols)}) "
+        f"| Band={cfg.entry_vrz_min_pct*100:.2f}%-{cfg.entry_vrz_max_pct*100:.2f}% | SubSecTick={cfg.tick_band_execution}",
         flush=True,
     )
 
     if args.task == "session":
         cfg.capital = _load_and_init_equity(cfg, run_d)
         feed = KiteRealtimeFeed(cfg, instruments, bridge=bridge)
+        eng = ChartingLiveEngine(cfg, feed)
+        if cfg.tick_band_execution:
+            feed.set_tick_callback(eng.on_live_tick)
+        send_engine_live_email(cfg, len(symbols), cfg.capital, bridge=bridge, dry_run=args.dry_run_email)
     else:
         feed = KiteHistoricalReplayFeed(cfg, instruments, bridge=bridge)
+        eng = ChartingLiveEngine(cfg, feed)
 
-    eng = ChartingLiveEngine(cfg, feed)
     trades = eng.run(symbols, run_d, run_d)
     taken = [t for t in trades if t.slot_status == "TAKEN"]
 
@@ -177,8 +304,10 @@ def main() -> None:
     )
 
     if args.task == "session" and not args.skip_post_eod_prep:
-        print("[Post-Session] Refreshing FnO universe & running EOD precalculation for next session...", flush=True)
+        print("[Post-Session] Refreshing universe & running EOD precalculation for next session...", flush=True)
         run_eod_precalc(cfg, target_date=run_d, instruments=instruments, bridge=bridge)
+        if cfg.auto_shutdown_after_eod:
+            _trigger_auto_shutdown()
 
 
 if __name__ == "__main__":

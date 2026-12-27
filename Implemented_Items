@@ -90,3 +90,12 @@
 - **Verification Results:**
   - **10Y Micro-Cache (`SHORT`, `3R`, `14:00`, `0.1%–0.2%` VRZ Band):** Compound Yearly `2,332` taken, `1,005W` (`43.1%` WR), `+346.05R`, Gross `+₹25,73,056.46`, Friction `₹6,45,330.65`, **Net `+₹19,27,725.81`** (`Flat ₹4.5L`: `43.2%` WR, `+346.05R`, Net `+₹10,09,480.69`).
   - **Live Kite Checks:** Headless Kite auto-login refreshed `openalgo.db` token cleanly; FnO API returned `218` NSE equities; single-call batch `/quote` returned `218/218` live quotes; `HDFCAMC` Kite replay (`2026-11-20`) executed `SHORT @ 2712.56` (`12:34`), exited EOD `2703.00` (`15:10`), `Max/Min: +0.53%/-0.46%`, Net `+₹1,372.56`, generating `output/live_paper/charts/2026-11-20/HDFCAMC_1234.html` (`2026-11-06` VRZ start, `153` swings, `Trend: Sideways`, embedded `tradeOverlay`) and `output/live_paper/reports/eod_report_2026-11-20.html`.
+
+### 11. Sub-Second Tick Execution, `FnO + Nifty 100` Universe, Startup Live Alert, & EC2/EventBridge Templates (`2026-12-28`)
+- **Sub-Second WebSocket Execution (`live_engine/run_kite_paper.py`, `live_engine/kite_realtime_feed.py`):**
+  - Added thread-safe `on_live_tick()` (`tick_band_execution=True` in `LiveEngineConfig`) checking `WAIT_VRZ_BAND` (`0.1%–0.2%`) entries and `ActivePosition` SL/Target/watermarks on every incoming sub-second Kite WebSocket tick (`RELIANCE` smoke test: `10:26:14` sub-second entry `@ 1233.20`, `10:27` immediate `SL @ 1240.00`, `Max/Min: +0.42%/-0.56%`).
+- **`FnO + Nifty 100` Live Universe (`live_engine/fno_universe.py`):**
+  - Added official NSE Nifty 100 CSV integration (`include_nifty100=True` when `universe_source="fno_n100"`), returning `222` combined live equities (`218` FnO + `100` Nifty 100) mapped to Kite NSE `EQ` tokens.
+- **Startup Live Email & EC2/EventBridge Automation (`live_engine/precalc_and_eod.py`, `deploy/bof-kite-paper.service`, `deploy/setup_eventbridge_and_ec2.py`):**
+  - Added `send_engine_live_email()` before session start and `--auto-shutdown` (`sudo /sbin/shutdown -h +1`) after EOD email + next-day precalc.
+  - Added systemd unit & AWS EventBridge Scheduler setup script (`08:30 IST` Mon–Fri start, `16:15 IST` failsafe stop). Note: live AWS EC2/EventBridge deployment was blocked locally because IAM user `paper-trading-bot` lacks `events:*` / `scheduler:*` permissions and has 0 EC2 instances in `ap-south-1`.

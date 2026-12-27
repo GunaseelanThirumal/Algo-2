@@ -13,7 +13,7 @@ import time as time_mod
 from collections import defaultdict
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Iterator
+from typing import Callable, Iterator
 from zoneinfo import ZoneInfo
 
 import pandas as pd
@@ -223,6 +223,11 @@ class KiteRealtimeFeed(MarketDataFeed):
         self._last_ltp: dict[str, float] = {}
         self._last_ws_tick_ts: float = 0.0
         self._ws_client = None
+        self._on_live_tick: Callable[[str, float, datetime], None] | None = None
+
+    def set_tick_callback(self, cb: Callable[[str, float, datetime], None] | None) -> None:
+        """Register sub-second tick callback `(symbol, last_price, timestamp_ist)`."""
+        self._on_live_tick = cb
 
     def load_warmup_1m(
         self, symbols: list[str], end_before: date, warmup_days: int = 20
@@ -282,6 +287,11 @@ class KiteRealtimeFeed(MarketDataFeed):
             m_idx = (ts_dt.hour * 60 + ts_dt.minute) - (9 * 60 + 15)
             cum_vol = float(tk.get("volume_traded") or tk.get("volume") or 0.0)
             self._ingest_price_snapshot(sym, ts_dt.date(), m_idx, ltp, cum_vol)
+            if self._on_live_tick is not None and ltp > 0:
+                try:
+                    self._on_live_tick(sym, ltp, ts_dt)
+                except Exception:
+                    pass
 
     def _start_websocket(self, tokens: list[int]) -> None:
         if not self.cfg.ws_enabled:
@@ -365,9 +375,15 @@ class KiteRealtimeFeed(MarketDataFeed):
                             q_dt = datetime.now(IST)
                             q_m = (q_dt.hour * 60 + q_dt.minute) - (9 * 60 + 15)
                             for sym, q in quotes.items():
+                                px = float(q.get("last_price") or 0.0)
                                 self._ingest_price_snapshot(
-                                    sym, q_dt.date(), q_m, float(q.get("last_price") or 0.0), float(q.get("volume") or 0.0)
+                                    sym, q_dt.date(), q_m, px, float(q.get("volume") or 0.0)
                                 )
+                                if self._on_live_tick is not None and px > 0:
+                                    try:
+                                        self._on_live_tick(sym, px, q_dt)
+                                    except Exception:
+                                        pass
                             last_quote_poll = time_mod.monotonic()
                         except Exception:
                             last_quote_poll = time_mod.monotonic()

@@ -1,10 +1,10 @@
 {
   "preset_name": "pdf_strict_3m_opt_vrz_band_paper",
-  "description": "Live Kite Paper Trading Preset: 3M Opt (SHORT, 3R, 14:00, Extreme SL, Min Risk >= 0.50%, Min Speed >= 0.7x, Max Conc = 1, Compound Yearly) modified with Near-VRZ Band 0.1% - 0.2% Entry on daily NSE FnO universe.",
+  "description": "Live Kite Paper Trading Preset: 3M Opt (SHORT, 3R, 14:00, Extreme SL, Min Risk >= 0.50%, Min Speed >= 0.7x, Max Conc = 1, Compound Yearly) modified with Near-VRZ Band 0.1% - 0.2% Entry on daily NSE FnO + Nifty 100 universe.",
   "mode": "paper",
   "feed_source": "kite",
   "confirm_live": false,
-  "universe_source": "fno",
+  "universe_source": "fno_n100",
   "bof_rule": "pdf_strict",
   "variant": "all",
   "side": "SHORT",
@@ -40,9 +40,12 @@
   "compound_yearly": true,
   "ws_enabled": true,
   "ws_mode": "quote",
+  "tick_band_execution": true,
   "hist_rate_limit_sec": 0.36,
   "quote_fallback_sec": 30.0,
+  "send_live_startup_email": true,
   "send_eod_email": true,
+  "auto_shutdown_after_eod": false,
   "email_recipients": [
     "guna7thirumal@gmail.com",
     "srikarthikeyan92@gmail.com"

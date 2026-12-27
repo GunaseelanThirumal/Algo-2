@@ -1,0 +1,17 @@
+[Unit]
+Description=BOF 30m VRZ Kite Paper Trading Service (FnO + Nifty 100)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/home/ubuntu/Algo-2
+ExecStart=/home/ubuntu/Algo-2/.venv/bin/python live_engine/run_kite_paper.py --task session --auto-shutdown
+Restart=on-failure
+RestartSec=10
+StandardOutput=append:/home/ubuntu/Algo-2/output/live_paper/service.log
+StandardError=append:/home/ubuntu/Algo-2/output/live_paper/service.log
+
+[Install]
+WantedBy=multi-user.target
