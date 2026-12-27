@@ -76,3 +76,4 @@
 - **Verified 10-Year (`2016–2026`) `3M-Opt` Preset (`SHORT`, `3R`, `14:00`, `Immediate 1m Open`, `Min Risk >= 0.50%`, `Min Speed >= 0.7x`, `Max Conc = 1`) in `0.49s`:**
   - **Flat `₹4.5L`:** `2,886` taken, `1,320W` (`45.7%` WR), `+454.45R`, **Net `+₹15,93,441.10`** (`10/11` years positive; only `2025` negative `-₹1,07,077.41`).
   - **Within-Year Compounding:** `2,886` taken, `1,321W` (`45.8%` WR), `+454.45R`, **Total Net `+₹46,69,809.50`** (`2024: +₹20,19,538.58`, `2022: +₹9,59,316.07`, `2021: +₹6,39,952.14`).
+- Added on-demand `/chart` endpoint (`1-prev-day + trade-day` TradingView HTML with `250d` HTF VRZ warmup, `1m` trade-day bars, `BO`/`FAIL`/`E`/`T`/`SL`/`EOD` badges) and clickable `SYMBOL →` chart hyperlinks in `live_engine/ledger_server.py` (`167 KB` verified output).

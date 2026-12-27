@@ -5,10 +5,13 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import tempfile
 import time
 from collections import defaultdict
+from datetime import date, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 
 import pandas as pd
 
@@ -16,7 +19,18 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from live_engine.indicators import calculate_zerodha_friction, min_idx_to_hhmm
+from htf_sr import Candle, HTFLevel, HTFSRConfig
+from live_engine.config import LiveEngineConfig
+from live_engine.indicators import (
+    Candle5mAggregator,
+    calculate_zerodha_friction,
+    create_htf_engine,
+    min_idx_to_dt,
+    min_idx_to_hhmm,
+)
+from live_engine.kite_feed import KiteFeedSimulator
+from ttf_reversal.models import ReversalScenario, ReversalSignal, TTFState
+from visualizer import build_verification_html
 
 HHMM_LUT = [min_idx_to_hhmm(m) for m in range(375)]
 
@@ -333,6 +347,92 @@ class MicroCacheEngine:
             "trades": trades_out,
         }
 
+    def build_chart_html(self, sym: str, d_str: str, bo_time: str, fail_time: str, side: str, vrz_px: float, tgt_px: float) -> str:
+        """Build a compact 1-prev-day + trade-day TradingView chart on-demand for any ledger row."""
+        td = date.fromisoformat(d_str)
+        cfg = LiveEngineConfig(require_2h=False, warmup_days=250)
+        feed = KiteFeedSimulator(cfg)
+        warm = feed.load_warmup_1m([sym], td, cfg.warmup_days)
+        c_td, _ = feed._load_range_compact([sym], td.year, td, td)
+        dm_td = c_td.get((sym, td), {})
+
+        sym_days: dict[date, dict[int, tuple[float, float, float, float, float]]] = {}
+        for d_val, bars in warm.get(sym, {}).items():
+            sym_days[d_val] = {b.m_idx: (b.open, b.high, b.low, b.close, b.volume) for b in bars}
+        if dm_td:
+            sym_days[td] = dm_td
+
+        all_ds = sorted(sym_days.keys())
+        if td not in sym_days:
+            return f"<h3>No 1m data found for {sym} on {d_str}</h3>"
+        td_idx = all_ds.index(td)
+        prev_d = all_ds[td_idx - 1] if td_idx > 0 else td
+
+        agg = Candle5mAggregator()
+        htf_eng = create_htf_engine(False)
+        htf_cfg = HTFSRConfig.v3_bof_preset(regime_method="none", require_2h_confirmation=False)
+        plot_c, plot_s, plot_1m = [], [], []
+        b1_candle = b2_candle = None
+        b2_idx = None
+        b2_lv = None
+
+        for d_val in all_ds:
+            dm = sym_days[d_val]
+            for mi in sorted(dm.keys()):
+                o, h, l, c, v = dm[mi]
+                if d_val == td:
+                    plot_1m.append(Candle(timestamp=min_idx_to_dt(d_val, mi), open=o, high=h, low=l, close=c, volume=v))
+                c5 = agg.push_1m(d_val, mi, o, h, l, c, v)
+                if c5 is not None:
+                    htf_st = htf_eng.update(c5)
+                    if d_val >= prev_d and htf_st is not None:
+                        c5_i = len(plot_c)
+                        plot_c.append(c5)
+                        plot_s.append(htf_st)
+                        if d_val == td:
+                            hm = c5.timestamp.strftime("%H:%M")
+                            if hm == bo_time:
+                                b1_candle = c5
+                            elif hm == fail_time:
+                                b2_candle = c5
+                                b2_idx = c5_i
+                                pool = htf_st.highest_levels if side == "SHORT" else htf_st.lowest_levels
+                                if pool:
+                                    b2_lv = min(pool, key=lambda lv: abs(lv.price - vrz_px))
+            c5_end = agg.flush()
+            if c5_end is not None:
+                htf_st = htf_eng.update(c5_end)
+                if d_val >= prev_d and htf_st is not None:
+                    plot_c.append(c5_end)
+                    plot_s.append(htf_st)
+
+        plot_t = []
+        for i, c5 in enumerate(plot_c):
+            sigs = ()
+            if i == b2_idx and b1_candle is not None and b2_candle is not None and b2_lv is not None:
+                sigs = (
+                    ReversalSignal(
+                        level=b2_lv,
+                        scenario=ReversalScenario.BOF_STRICT,
+                        touch_time=b1_candle.timestamp,
+                        reversal_time=b2_candle.timestamp,
+                        reversed_candle_high=b2_candle.high,
+                        reversed_candle_low=b2_candle.low,
+                        target_price=tgt_px,
+                        target_pivot_time=None,
+                        target_confirmed_at=None,
+                        breakout_candle_high=b1_candle.high,
+                        breakout_candle_low=b1_candle.low,
+                        breakout_candle_close=b1_candle.close,
+                        reversed_candle_close=b2_candle.close,
+                    ),
+                )
+            plot_t.append(TTFState(as_of=c5.timestamp + timedelta(minutes=5), new_signals=sigs))
+
+        tmp_p = Path(tempfile.gettempdir()) / f"bof_dyn_{sym}_{d_str}.html"
+        build_verification_html(f"{sym} ({d_str})", plot_c, plot_s, htf_cfg, tmp_p, ttf_states=plot_t, candles_1m=plot_1m)
+        return tmp_p.read_text(encoding="utf-8")
+
 
 DYNAMIC_HTML = """<!doctype html>
 <html lang="en">
@@ -505,6 +605,9 @@ async function runRecalc() {
   renderTrades();
 }
 
+const OUT_MAP = { TP: 'WIN', SL: 'LOSS', EOD: 'EOD_EXIT' };
+function toEp(d, hm) { return (!d || !hm || hm === '-') ? '' : Math.floor(new Date(d+'T'+hm+':00+05:30').getTime()/1000); }
+
 function renderTrades() {
   if (!lastData) return;
   const sf = val('slotFilter');
@@ -516,7 +619,8 @@ function renderTrades() {
     const bc = t.outcome==='TP'?'b-tp':(t.outcome==='SL'?'b-sl':'b-eod');
     const sc = t.slot==='TAKEN'?'b-take':'b-skip';
     const nc = t.net>0?'pos':(t.net<0?'neg':'');
-    return `<tr><td class="tal"><b>${t.symbol}</b></td><td class="tal"><span class="badge ${sc}">${t.slot}${t.skip_reason?'('+t.skip_reason+')':''}</span></td><td class="tal">${t.date}</td><td class="tal">${t.bo_time}</td><td class="tal">${t.fail_time}</td><td class="tal">${t.in_time}</td><td class="tal">${t.out_time}</td><td class="tal">${t.side}</td><td class="tal">${t.tr2}</td><td>${t.vrz}</td><td>${t.entry}</td><td>${t.sl}</td><td>${t.risk_pct}%</td><td>${t.tgt}</td><td>${t.exit_px}</td><td>${t.qty}</td><td class="tal"><span class="badge ${bc}">${t.outcome}</span></td><td class="${nc}">${t.r_val}R</td><td>${t.gross}</td><td>${t.fric}</td><td class="${nc}"><b>${t.net}</b></td><td>${t.rel_mom}x</td><td>${t.ctrl_ratio}x</td></tr>`;
+    const chUrl = `/chart?symbol=${encodeURIComponent(t.symbol)}&date=${t.date}&bo=${t.bo_time}&fail=${t.fail_time}&ts=${toEp(t.date,t.fail_time)}&entry=${t.entry}&sl=${t.sl}&tgt=${t.tgt}&dir=${t.side}&in_ts=${toEp(t.date,t.in_time)}&out_ts=${toEp(t.date,t.out_time)}&out=${OUT_MAP[t.outcome]||t.outcome}&vrz=${t.vrz}&hide_res=0`;
+    return `<tr><td class="tal"><a style="color:#4ea1ff;font-weight:700;text-decoration:none;" href="${chUrl}" target="_blank">${t.symbol} &rarr;</a></td><td class="tal"><span class="badge ${sc}">${t.slot}${t.skip_reason?'('+t.skip_reason+')':''}</span></td><td class="tal">${t.date}</td><td class="tal">${t.bo_time}</td><td class="tal">${t.fail_time}</td><td class="tal">${t.in_time}</td><td class="tal">${t.out_time}</td><td class="tal">${t.side}</td><td class="tal">${t.tr2}</td><td>${t.vrz}</td><td>${t.entry}</td><td>${t.sl}</td><td>${t.risk_pct}%</td><td>${t.tgt}</td><td>${t.exit_px}</td><td>${t.qty}</td><td class="tal"><span class="badge ${bc}">${t.outcome}</span></td><td class="${nc}">${t.r_val}R</td><td>${t.gross}</td><td>${t.fric}</td><td class="${nc}"><b>${t.net}</b></td><td>${t.rel_mom}x</td><td>${t.ctrl_ratio}x</td></tr>`;
   }).join('');
 }
 
@@ -549,7 +653,20 @@ def main() -> None:
             pass
 
         def do_GET(self):
-            body = DYNAMIC_HTML.encode("utf-8")
+            u = urlparse(self.path)
+            if u.path == "/chart":
+                qs = parse_qs(u.query)
+                sym = qs.get("symbol", [""])[0]
+                d_str = qs.get("date", [""])[0]
+                bo_t = qs.get("bo", [""])[0]
+                fail_t = qs.get("fail", [""])[0]
+                side = qs.get("dir", ["SHORT"])[0]
+                vrz_px = float(qs.get("vrz", ["0"])[0] or 0)
+                tgt_px = float(qs.get("tgt", ["0"])[0] or 0)
+                html_out = engine.build_chart_html(sym, d_str, bo_t, fail_t, side, vrz_px, tgt_px)
+                body = html_out.encode("utf-8")
+            else:
+                body = DYNAMIC_HTML.encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
