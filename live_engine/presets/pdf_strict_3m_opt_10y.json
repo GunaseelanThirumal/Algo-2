@@ -69,5 +69,61 @@
     { "year": 2024, "taken": 310, "sum_r": 82.66, "flat": { "wins": 152, "wr_pct": 49.0, "net_rs": 361651.79 },  "compounding": { "wins": 153, "wr_pct": 49.4, "net_rs": 2019538.58 } },
     { "year": 2025, "taken": 297, "sum_r": -17.05,"flat": { "wins": 114, "wr_pct": 38.4, "net_rs": -107077.41 }, "compounding": { "wins": 113, "wr_pct": 38.0, "net_rs": -84101.69 } },
     { "year": 2026, "taken": 266, "sum_r": 26.28, "flat": { "wins": 120, "wr_pct": 45.1, "net_rs": 81755.11 },   "compounding": { "wins": 119, "wr_pct": 44.7, "net_rs": 41272.75 } }
+  ],
+  "permutation_highlights_10y_2016_2026": [
+    {
+      "name": "all_imm_extreme_rk05_fixed3pct",
+      "description": "Best ALL-sides (LONG+SHORT) Net PnL from 10Y permutation suite",
+      "params": { "bof_rule": "pdf_strict", "variant": "all", "side": "ALL", "entry_mode": "immediate_open", "pdf_sl_mode": "extreme", "sl_pct": 0.0, "target_mode": "fixed_pct", "fixed_target_pct": 3.0, "trail_trigger_r": 0.0, "trail_lock_r": 0.0, "start_time": "09:15", "cutoff_time": "15:00", "eod_time": "15:10", "min_risk_pct": 0.5, "min_breakout_speed": 0.7, "max_concurrent": 1, "sizing_mode": "full", "compound_yearly": false },
+      "results": { "taken": 3932, "wins": 1682, "wr_pct": 42.8, "sum_r": 388.1, "positive_years": "8 / 11", "net_rs": 1251479 }
+    },
+    {
+      "name": "all_imm_extreme_rk075_fixed3pct",
+      "description": "ALL-sides higher min-risk (0.75%) + Fixed 3% target",
+      "params": { "bof_rule": "pdf_strict", "variant": "all", "side": "ALL", "entry_mode": "immediate_open", "pdf_sl_mode": "extreme", "sl_pct": 0.0, "target_mode": "fixed_pct", "fixed_target_pct": 3.0, "trail_trigger_r": 0.0, "trail_lock_r": 0.0, "start_time": "09:15", "cutoff_time": "15:00", "eod_time": "15:10", "min_risk_pct": 0.75, "min_breakout_speed": 0.7, "max_concurrent": 1, "sizing_mode": "full", "compound_yearly": false },
+      "results": { "taken": 3159, "wins": 1412, "wr_pct": 44.7, "sum_r": 291.1, "positive_years": "8 / 11", "net_rs": 1146910 }
+    },
+    {
+      "name": "all_imm_extreme_rk05_trail15_fixed3pct",
+      "description": "ALL-sides Fixed 3% + Trailing SL (1.5R -> +0.5R)",
+      "params": { "bof_rule": "pdf_strict", "variant": "all", "side": "ALL", "entry_mode": "immediate_open", "pdf_sl_mode": "extreme", "sl_pct": 0.0, "target_mode": "fixed_pct", "fixed_target_pct": 3.0, "trail_trigger_r": 1.5, "trail_lock_r": 0.5, "start_time": "09:15", "cutoff_time": "15:00", "eod_time": "15:10", "min_risk_pct": 0.5, "min_breakout_speed": 0.7, "max_concurrent": 1, "sizing_mode": "full", "compound_yearly": false },
+      "results": { "taken": 4180, "wins": 1942, "wr_pct": 46.5, "sum_r": 347.1, "positive_years": "8 / 11", "net_rs": 1095844 }
+    },
+    {
+      "name": "all_imm_extreme_rk05_3r",
+      "description": "Best ALL-sides yearly consistency (9/11 positive years) with 3R target",
+      "params": { "bof_rule": "pdf_strict", "variant": "all", "side": "ALL", "entry_mode": "immediate_open", "pdf_sl_mode": "extreme", "sl_pct": 0.0, "target_mode": "r_mult", "reward_r": 3.0, "trail_trigger_r": 0.0, "trail_lock_r": 0.0, "start_time": "09:15", "cutoff_time": "15:00", "eod_time": "15:10", "min_risk_pct": 0.5, "min_breakout_speed": 0.7, "max_concurrent": 1, "sizing_mode": "full", "compound_yearly": false },
+      "results": { "taken": 3889, "wins": 1659, "wr_pct": 42.7, "sum_r": 350.3, "positive_years": "9 / 11", "net_rs": 1068575 }
+    },
+    {
+      "name": "all_imm_extreme_rk075_trail15_fixed3pct",
+      "description": "ALL-sides 0.75% min risk + Fixed 3% + Trailing SL (1.5R -> +0.5R)",
+      "params": { "bof_rule": "pdf_strict", "variant": "all", "side": "ALL", "entry_mode": "immediate_open", "pdf_sl_mode": "extreme", "sl_pct": 0.0, "target_mode": "fixed_pct", "fixed_target_pct": 3.0, "trail_trigger_r": 1.5, "trail_lock_r": 0.5, "start_time": "09:15", "cutoff_time": "15:00", "eod_time": "15:10", "min_risk_pct": 0.75, "min_breakout_speed": 0.7, "max_concurrent": 1, "sizing_mode": "full", "compound_yearly": false },
+      "results": { "taken": 3254, "wins": 1534, "wr_pct": 47.1, "sum_r": 278.1, "positive_years": "8 / 11", "net_rs": 1061072 }
+    },
+    {
+      "name": "all_imm_extreme_rk075_3r",
+      "description": "ALL-sides 0.75% min risk + 3R target (9/11 positive years)",
+      "params": { "bof_rule": "pdf_strict", "variant": "all", "side": "ALL", "entry_mode": "immediate_open", "pdf_sl_mode": "extreme", "sl_pct": 0.0, "target_mode": "r_mult", "reward_r": 3.0, "trail_trigger_r": 0.0, "trail_lock_r": 0.0, "start_time": "09:15", "cutoff_time": "15:00", "eod_time": "15:10", "min_risk_pct": 0.75, "min_breakout_speed": 0.7, "max_concurrent": 1, "sizing_mode": "full", "compound_yearly": false },
+      "results": { "taken": 3062, "wins": 1352, "wr_pct": 44.2, "sum_r": 273.1, "positive_years": "9 / 11", "net_rs": 974039 }
+    },
+    {
+      "name": "all_noup_imm_extreme_rk05_3r_1400",
+      "description": "ALL-sides blocking UP->SHORT (PDF Sec 17.1 guard) + 14:00 cutoff + 3R",
+      "params": { "bof_rule": "pdf_strict", "variant": "no_up_short", "side": "ALL", "entry_mode": "immediate_open", "pdf_sl_mode": "extreme", "sl_pct": 0.0, "target_mode": "r_mult", "reward_r": 3.0, "trail_trigger_r": 0.0, "trail_lock_r": 0.0, "start_time": "09:15", "cutoff_time": "14:00", "eod_time": "15:10", "min_risk_pct": 0.5, "min_breakout_speed": 0.7, "max_concurrent": 1, "sizing_mode": "full", "compound_yearly": false },
+      "results": { "taken": 3460, "wins": 1443, "wr_pct": 41.7, "sum_r": 252.4, "positive_years": "8 / 11", "net_rs": 756664 }
+    },
+    {
+      "name": "all_band005_015_extreme_rk05_swing07_40",
+      "description": "Best tight near-VRZ band (0.05-0.15%) + Prev Swing target (0.7-4.0%)",
+      "params": { "bof_rule": "pdf_strict", "variant": "all", "side": "ALL", "entry_mode": "vrz_band", "entry_vrz_min_pct": 0.0005, "entry_vrz_max_pct": 0.0015, "pdf_sl_mode": "extreme", "sl_pct": 0.0, "target_mode": "swing_prev", "target_swing_min_pct": 0.7, "target_swing_max_pct": 4.0, "trail_trigger_r": 0.0, "trail_lock_r": 0.0, "start_time": "09:15", "cutoff_time": "15:00", "eod_time": "15:10", "min_risk_pct": 0.5, "min_breakout_speed": 0.7, "max_concurrent": 1, "sizing_mode": "full", "compound_yearly": false },
+      "results": { "taken": 3600, "wins": 1628, "wr_pct": 45.2, "sum_r": 341.7, "positive_years": "6 / 11", "net_rs": 594045 }
+    },
+    {
+      "name": "all_imm_vrz03_trail15_fixed3pct",
+      "description": "Best tight VRZ SL (+0.3% beyond VRZ) + Fixed 3% + Trailing SL (1.5R -> +0.5R)",
+      "params": { "bof_rule": "pdf_strict", "variant": "all", "side": "ALL", "entry_mode": "immediate_open", "pdf_sl_mode": "vrz", "sl_pct": 0.3, "target_mode": "fixed_pct", "fixed_target_pct": 3.0, "trail_trigger_r": 1.5, "trail_lock_r": 0.5, "start_time": "09:15", "cutoff_time": "15:00", "eod_time": "15:10", "min_risk_pct": 0.2, "min_breakout_speed": 0.7, "max_concurrent": 1, "sizing_mode": "full", "compound_yearly": false },
+      "results": { "taken": 6280, "wins": 2751, "wr_pct": 43.8, "sum_r": 506.5, "positive_years": "6 / 11", "net_rs": 196005 }
+    }
   ]
 }
