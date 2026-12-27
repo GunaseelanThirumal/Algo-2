@@ -43,8 +43,14 @@ def main() -> None:
     p.add_argument("--variant", default=None)
     p.add_argument("--side", choices=["ALL", "LONG", "SHORT"], default=None)
     p.add_argument("--sizing-mode", choices=["full", "risk1"], default=None)
+    p.add_argument("--compound-yearly", action=argparse.BooleanOptionalAction, default=None)
     p.add_argument("--sl-anchor", choices=["bo", "vrz"], default=None)
     p.add_argument("--sl-pct", type=float, default=None)
+    p.add_argument("--entry-vrz-min-pct", type=float, default=None)
+    p.add_argument("--entry-vrz-max-pct", type=float, default=None)
+    p.add_argument("--target-mode", choices=["fixed_or_r", "swing_prev"], default=None)
+    p.add_argument("--target-swing-min-pct", type=float, default=None)
+    p.add_argument("--target-swing-max-pct", type=float, default=None)
     p.add_argument("--fixed-target-pct", type=float, default=None)
     p.add_argument("--reward-r", type=float, default=None)
     p.add_argument("--start-time", default=None)
@@ -78,10 +84,22 @@ def main() -> None:
         cfg.side = args.side
     if args.sizing_mode is not None:
         cfg.sizing_mode = args.sizing_mode
+    if args.compound_yearly is not None:
+        cfg.compound_yearly = args.compound_yearly
     if args.sl_anchor is not None:
         cfg.sl_anchor = args.sl_anchor
     if args.sl_pct is not None:
         cfg.sl_pct = args.sl_pct
+    if args.entry_vrz_min_pct is not None:
+        cfg.entry_vrz_min_pct = args.entry_vrz_min_pct
+    if args.entry_vrz_max_pct is not None:
+        cfg.entry_vrz_max_pct = args.entry_vrz_max_pct
+    if args.target_mode is not None:
+        cfg.target_mode = args.target_mode
+    if args.target_swing_min_pct is not None:
+        cfg.target_swing_min_pct = args.target_swing_min_pct
+    if args.target_swing_max_pct is not None:
+        cfg.target_swing_max_pct = args.target_swing_max_pct
     if args.fixed_target_pct is not None:
         cfg.fixed_target_pct = args.fixed_target_pct
     if args.reward_r is not None:
@@ -151,18 +169,25 @@ def main() -> None:
     print(f"\n=== PAPER/LIVE ENGINE SUMMARY ({elapsed:.1f}s) ===", flush=True)
     print(f"Taken={len(taken)} | Skipped(Conc)={len(skipped)} | Wins={len(wins)} ({len(wins)/max(1,len(taken))*100:.1f}%) | SumR={r_sum:+.2f}R | Gross=Rs {gross_sum:,.2f} | Fric=Rs {fric_sum:,.2f} | Net=Rs {net_sum:,.2f}")
 
+    by_yr = defaultdict(lambda: [0, 0, 0.0, 0.0])
     by_mo = defaultdict(lambda: [0, 0, 0.0, 0.0])
     by_side = defaultdict(lambda: [0, 0, 0.0, 0.0])
     by_out = defaultdict(int)
     by_tr = defaultdict(lambda: [0, 0, 0.0, 0.0])
     for t in taken:
-        for bucket, k in ((by_mo, t.date[:7]), (by_side, t.side), (by_tr, f"{t.tr2 or 'NA'}->{t.side}")):
+        for bucket, k in ((by_yr, t.date[:4]), (by_mo, t.date[:7]), (by_side, t.side), (by_tr, f"{t.tr2 or 'NA'}->{t.side}")):
             bucket[k][0] += 1
             if t.net > 0:
                 bucket[k][1] += 1
             bucket[k][2] += t.r_val
             bucket[k][3] += t.net
         by_out[t.outcome] += 1
+    if len(by_yr) > 1:
+        print("  --- Year-by-Year ---")
+        for y in sorted(by_yr.keys()):
+            n, w, rs, nt = by_yr[y]
+            print(f"  {y}: Taken={n:3d} Wins={w:3d} ({w/max(1,n)*100:5.1f}%) R={rs:+6.2f}R Net=Rs {nt:10,.2f}")
+    print("  --- Month-by-Month ---")
     for m in sorted(by_mo.keys()):
         n, w, rs, nt = by_mo[m]
         print(f"  {m}: Taken={n:3d} Wins={w:3d} ({w/max(1,n)*100:5.1f}%) R={rs:+6.2f}R Net=Rs {nt:10,.2f}")

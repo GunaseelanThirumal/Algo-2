@@ -22,6 +22,7 @@ class LiveEngineConfig:
     sizing_mode: str = "full"        # "full" (capital*leverage) | "risk1" (1% risk cap)
     risk_pct: float = 0.01
     max_concurrent: int = 1          # 0 = unlimited
+    compound_yearly: bool = False    # True = compound equity within each calendar year, reset Jan 1
 
     # Strategy & Trend Rules
     bof_rule: str = "custom_retest"  # "custom_retest" (baseline) | "pdf_strict" (ssrn-5851462)
@@ -29,9 +30,14 @@ class LiveEngineConfig:
     side: str = "ALL"                # "ALL" | "LONG" | "SHORT"
     require_2h: bool = False         # False = 30m-only VRZ
     entry_offset_pct: float = 0.001  # 0.1% beyond VRZ (custom_retest)
+    entry_vrz_min_pct: float = 0.0   # >0 requires fill >= X% inside VRZ (e.g. 0.001 = 0.1%)
+    entry_vrz_max_pct: float = 0.0   # >0 requires fill <= Y% inside VRZ (e.g. 0.002 = 0.2%)
     fill_mode: str = "touch"         # "touch" (low <= entry <= high) | "cross" (breakout direction)
     sl_anchor: str = "bo"            # "bo" (breakout candle) | "vrz"
     sl_pct: float = 1.25             # % beyond SL anchor
+    target_mode: str = "fixed_or_r"  # "fixed_or_r" | "swing_prev"
+    target_swing_min_pct: float = 0.7
+    target_swing_max_pct: float = 4.0
     fixed_target_pct: float = 2.0    # 0.0 = use reward_r (e.g. 3R)
     reward_r: float = 3.0
     fail_window_mins: int = 5

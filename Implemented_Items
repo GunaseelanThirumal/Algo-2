@@ -61,3 +61,11 @@
   - **Proof 3 (Chart Causal `SRState` Audit):** `278` charts, `1,661,015` 5m-bar states, `3,273` embedded signals checked — `0` future VRZ levels (`tconf <= bar_close` on every bar) and `2026-08` buffer confirmed on every chart.
   - **Proof 4 (Strict 1-Concurrent Slot Invariant):** `66/66` taken trades in `output/pdf_strict_opt_2026_sep_nov.csv` strictly non-overlapping.
 - **Full Strategy Specification:** Documented all VRZ, pattern, causal filter, execution, and sizing rules in `docs/PDF_STRICT_30M_BOF_STRATEGY.md`.
+
+### 8. 10-Year (`2016–2026`) `1m` Simulator Multi-Target Comparison & Within-Year Compounding (`2026-12-27`)
+- Added configurable near-VRZ entry band (`--entry-vrz-min-pct 0.001`, `--entry-vrz-max-pct 0.002`), target modes (`--target-mode swing_prev` `[0.7%–4.0%]` and `fixed_or_r`), and `--compound-yearly` (resetting to `₹100,000` on Jan 1) to `live_engine/config.py`, `live_engine/engine.py`, `live_engine/run_engine.py`, and `live_engine/run_10y_pdf_targets.py`.
+- **10-Year Results (`2016-01-01` – `2026-12-01`, `285` N100+FnO stocks, `ALL` sides, `15:00` cutoff, `Min Risk >= 0.50%`, `Min Speed >= 0.7x`, `Max Conc = 1`, `Full 4.5x` within-year compounding):**
+  - **Fixed `3.0%` (`output/pdf_strict_10y_tgt3pct.csv`):** `3,454` taken, `1,377W` (`39.9%` WR), `+315.57R`, **Total Net `+₹8,01,071.72`** (`7/11` years positive; `2017: +₹7,18,473.80`).
+  - **Fixed `2.0%` (`output/pdf_strict_10y_tgt2pct.csv`):** `3,650` taken, `1,481W` (`40.6%` WR), `+256.17R`, Total Net `+₹2,42,852.65`.
+  - **Prev Swing `0.7%–4.0%` (`output/pdf_strict_10y_swing_prev.csv`):** `4,000` taken, `1,754W` (`43.9%` WR), `+200.71R`, Total Net `+₹93,923.56`.
+  - **Fixed `1.0%` (`output/pdf_strict_10y_tgt1pct.csv`):** `4,367` taken, `2,057W` (`47.1%` WR), `+188.33R`, Total Net `-₹34,255.77`.

@@ -14,6 +14,8 @@ from live_engine.indicators import (
     compute_momentum_metrics,
     compute_trend,
     create_htf_engine,
+    detect_confirmed_swings_2bar,
+    min_idx_to_hhmm,
 )
 from live_engine.kite_feed import Bar1m, MarketDataFeed
 
@@ -37,7 +39,10 @@ class PendingSignal:
     tgt: float
     fail_hhmm: str = "-"
     conf_hhmm: str = "-"
-    stage: str = "WAIT_FAIL"  # WAIT_FAIL -> WAIT_CONF -> WAIT_FILL
+    stage: str = "WAIT_FAIL"  # WAIT_FAIL -> WAIT_CONF -> WAIT_FILL | PDF_ENTER | WAIT_VRZ_BAND
+    near_lo: float = 0.0
+    near_hi: float = 0.0
+    vrz_raw: float = 0.0
 
 
 @dataclass
@@ -175,6 +180,23 @@ class BOFLiveTradingEngine:
             return False
         return True
 
+    def _resolve_pdf_target(self, candles_5m: list[Candle], side: str, fill_px: float, risk_ps: float) -> float | None:
+        is_long = side == "LONG"
+        if self.cfg.target_mode == "swing_prev":
+            swings = detect_confirmed_swings_2bar(candles_5m, len(candles_5m) - 1, lookback=self.cfg.lookback_bars)
+            want_type = "SH" if is_long else "SL"
+            lo_pct = self.cfg.target_swing_min_pct
+            hi_pct = self.cfg.target_swing_max_pct
+            for typ, _, px in reversed(swings):
+                if typ != want_type or px <= 0:
+                    continue
+                dist_pct = ((px - fill_px) if is_long else (fill_px - px)) / fill_px * 100.0
+                if lo_pct <= dist_pct <= hi_pct:
+                    return round(px, 2)
+            return None
+        if self.cfg.fixed_target_pct > 0:
+            return round(fill_px * (1.0 + self.cfg.fixed_target_pct / 100.0) if is_long else fill_px * (1.0 - self.cfg.fixed_target_pct / 100.0), 2)
+        return round(fill_px + self.cfg.reward_r * risk_ps if is_long else fill_px - self.cfg.reward_r * risk_ps, 2)
     def _compute_qty(self, entry: float, sl: float, side: str) -> int:
         risk_ps = (entry - sl) if side == "LONG" else (sl - entry)
         if risk_ps <= 0 or entry <= 0:
@@ -236,6 +258,18 @@ class BOFLiveTradingEngine:
             else:
                 anchor_px = round(p, 2) if self.cfg.sl_anchor == "vrz" else (b1.low if is_long else b1.high)
                 sl = round(anchor_px * (1.0 - off) if is_long else anchor_px * (1.0 + off), 2)
+            use_band = self.cfg.entry_vrz_max_pct > 0.0
+            if use_band:
+                lo_off = self.cfg.entry_vrz_min_pct
+                hi_off = self.cfg.entry_vrz_max_pct
+                if is_long:
+                    n_lo = round(p * (1.0 + lo_off), 2)
+                    n_hi = round(p * (1.0 + hi_off), 2)
+                else:
+                    n_lo = round(p * (1.0 - hi_off), 2)
+                    n_hi = round(p * (1.0 - lo_off), 2)
+            else:
+                n_lo = n_hi = 0.0
             triggered = PendingSignal(
                 symbol=st_obj.symbol,
                 d_val=c5.timestamp.date(),
@@ -254,7 +288,10 @@ class BOFLiveTradingEngine:
                 tgt=0.0,
                 fail_hhmm=c5.timestamp.strftime("%H:%M"),
                 conf_hhmm=hhmm,
-                stage="PDF_ENTER",
+                stage="WAIT_VRZ_BAND" if use_band else "PDF_ENTER",
+                near_lo=n_lo,
+                near_hi=n_hi,
+                vrz_raw=p,
             )
             break
 
@@ -442,7 +479,10 @@ class BOFLiveTradingEngine:
                             sig, _ = self._detect_pdf_strict_on_5m_close(st_obj, c5, hhmm)
                             if sig is not None:
                                 sig.symbol = sym
-                                pdf_entries.append((sig, bar))
+                                if sig.stage == "WAIT_VRZ_BAND":
+                                    st_obj.pending_list.append(sig)
+                                else:
+                                    pdf_entries.append((sig, bar))
                         else:
                             st_obj.pdf_pending.clear()
                             st_obj.prev_c5 = c5
@@ -487,18 +527,46 @@ class BOFLiveTradingEngine:
                     continue
                 if self.cfg.min_risk_pct > 0.0 and fill_px > 0.0 and (risk_ps / fill_px * 100.0) < self.cfg.min_risk_pct:
                     continue
+                tgt_px = self._resolve_pdf_target(self.sym_states[pend.symbol].candles_5m, pend.side, fill_px, risk_ps)
+                if tgt_px is None:
+                    continue
                 pend.entry = fill_px
-                pend.tgt = (
-                    round(fill_px * (1.0 + self.cfg.fixed_target_pct / 100.0) if is_long else fill_px * (1.0 - self.cfg.fixed_target_pct / 100.0), 2)
-                    if self.cfg.fixed_target_pct > 0
-                    else round(fill_px + self.cfg.reward_r * risk_ps if is_long else fill_px - self.cfg.reward_r * risk_ps, 2)
-                )
+                pend.tgt = tgt_px
                 entry_candidates.append((pend, bar))
 
             for sym, bar in tick.items():
                 st_obj = self.sym_states[sym]
                 keep_p: list[PendingSignal] = []
                 for pend in st_obj.pending_list:
+                    if pend.stage == "WAIT_VRZ_BAND":
+                        if hhmm >= self.cfg.cutoff_time:
+                            continue
+                        is_long = pend.side == "LONG"
+                        if (is_long and bar.low <= pend.sl) or (not is_long and bar.high >= pend.sl):
+                            continue
+                        if hhmm < self.cfg.start_time:
+                            keep_p.append(pend)
+                            continue
+                        fill_px = None
+                        if pend.near_lo <= bar.open <= pend.near_hi:
+                            fill_px = round(bar.open, 2)
+                        elif max(bar.low, pend.near_lo) <= min(bar.high, pend.near_hi):
+                            fill_px = pend.near_hi if bar.open > pend.near_hi else pend.near_lo
+                        if fill_px is not None:
+                            risk_ps = (fill_px - pend.sl) if is_long else (pend.sl - fill_px)
+                            if risk_ps <= 0:
+                                continue
+                            if self.cfg.min_risk_pct > 0.0 and fill_px > 0.0 and (risk_ps / fill_px * 100.0) < self.cfg.min_risk_pct:
+                                continue
+                            tgt_px = self._resolve_pdf_target(st_obj.candles_5m, pend.side, fill_px, risk_ps)
+                            if tgt_px is None:
+                                continue
+                            pend.entry = fill_px
+                            pend.tgt = tgt_px
+                            entry_candidates.append((pend, bar))
+                        else:
+                            keep_p.append(pend)
+                        continue
                     if pend.stage != "WAIT_FILL":
                         keep_p.append(pend)
                         continue
@@ -548,7 +616,7 @@ class BOFLiveTradingEngine:
                     vrz=pend.vrz, entry=pend.entry, sl=pend.sl, tgt=pend.tgt, qty=qty, mom=pend.mom,
                     order_id=oid, tr2=pend.tr2,
                 )
-                if pend.stage == "PDF_ENTER" and self.cfg.pdf_check_entry_bar_exit:
+                if pend.stage in ("PDF_ENTER", "WAIT_VRZ_BAND") and self.cfg.pdf_check_entry_bar_exit:
                     # Conservatively check SL/TP on the entry 1m bar (SL-first)
                     if is_long:
                         if bar.low <= pos.sl:
@@ -602,46 +670,115 @@ class BOFLiveTradingEngine:
         return self.completed_trades
 
 
-def _worker_replay_symbol(task: tuple[LiveEngineConfig, str, date, date]) -> list[CompletedTrade]:
-    cfg, sym, start_date, end_date = task
+def _worker_replay_chunk(task: tuple[LiveEngineConfig, list[str], date, date]) -> list[CompletedTrade]:
+    cfg, syms, start_date, end_date = task
     from copy import copy
-    from live_engine.kite_feed import KiteFeedSimulator
+    from datetime import timedelta
+    from live_engine.kite_feed import KiteFeedSimulator, MarketDataFeed
+
+    base_feed = KiteFeedSimulator(cfg)
+    min_warm = start_date - timedelta(days=int(cfg.warmup_days * 2.2) + 10)
+    end_warm = start_date - timedelta(days=1)
+    hhmm_lut = [min_idx_to_hhmm(m) for m in range(375)]
+
+    warm_by_sym: dict[str, dict[date, list[Bar1m]]] = {s: {} for s in syms}
+    for y in range(min_warm.year, end_warm.year + 1):
+        lo, hi = max(min_warm, date(y, 1, 1)), min(end_warm, date(y, 12, 31))
+        if lo <= hi:
+            c_y, ds_y = base_feed._load_range_compact(syms, y, lo, hi)
+            for d_val in ds_y:
+                for s in syms:
+                    dm = c_y.get((s, d_val))
+                    if dm:
+                        warm_by_sym[s][d_val] = [Bar1m(s, d_val, mi, hhmm_lut[mi], *dm[mi]) for mi in sorted(dm.keys())]
+
+    trade_by_sym: dict[str, dict[date, dict[int, tuple[float, float, float, float, float]]]] = {s: {} for s in syms}
+    trade_days_all: list[date] = []
+    for y in range(start_date.year, end_date.year + 1):
+        lo, hi = max(start_date, date(y, 1, 1)), min(end_date, date(y, 12, 31))
+        if lo <= hi:
+            c_y, ds_y = base_feed._load_range_compact(syms, y, lo, hi)
+            trade_days_all.extend(ds_y)
+            for d_val in ds_y:
+                for s in syms:
+                    dm = c_y.get((s, d_val))
+                    if dm:
+                        trade_by_sym[s][d_val] = dm
+    trade_days_all = sorted(set(trade_days_all))
+
+    class _ChunkSymFeed(MarketDataFeed):
+        def __init__(self, s: str) -> None:
+            self.s = s
+        def load_warmup_1m(self, symbols: list[str], end_before: date, warmup_days: int = 20):
+            ds = sorted(warm_by_sym[self.s].keys())[-max(warmup_days + 10, 35):]
+            return {self.s: {d: warm_by_sym[self.s][d] for d in ds}}
+        def iter_minute_ticks(self, symbols: list[str], s_dt: date, e_dt: date):
+            td = trade_by_sym[self.s]
+            for d_val in trade_days_all:
+                dm = td.get(d_val)
+                if not dm:
+                    continue
+                for mi in sorted(dm.keys()):
+                    o, h, l, c, v = dm[mi]
+                    yield d_val, mi, hhmm_lut[mi], {self.s: Bar1m(self.s, d_val, mi, hhmm_lut[mi], o, h, l, c, v)}
+        def place_order(self, symbol: str, transaction_type: str, qty: int, order_type: str = "MARKET", price: float | None = None, tag: str = "BOF30M") -> str:
+            return f"SIM-{symbol}-{transaction_type}-{qty}"
 
     sym_cfg = copy(cfg)
     sym_cfg.max_concurrent = 0
-    eng = BOFLiveTradingEngine(sym_cfg, KiteFeedSimulator(sym_cfg))
-    return eng.run([sym], start_date, end_date)
+    out: list[CompletedTrade] = []
+    for s in syms:
+        eng = BOFLiveTradingEngine(sym_cfg, _ChunkSymFeed(s))
+        out.extend(eng.run([s], start_date, end_date))
+    return out
 
 
-def run_parallel_paper_sim(
-    cfg: LiveEngineConfig, symbols: list[str], start_date: date, end_date: date, workers: int = 6
-) -> list[CompletedTrade]:
-    """Run BOFLiveTradingEngine strictly 1m bar-by-bar per symbol across `workers`, then allocate portfolio slots."""
-    from concurrent.futures import ProcessPoolExecutor, as_completed
-    import time
-
-    raw_trades: list[CompletedTrade] = []
-    tasks = [(cfg, s, start_date, end_date) for s in symbols]
-    t0 = time.time()
-    with ProcessPoolExecutor(max_workers=workers) as ex:
-        for idx, fut in enumerate(as_completed([ex.submit(_worker_replay_symbol, t) for t in tasks]), 1):
-            raw_trades.extend(fut.result())
-            if idx % 30 == 0 or idx == len(tasks):
-                print(f"  [PaperSim] {idx}/{len(tasks)} symbols done ({time.time()-t0:.0f}s) | raw_candidates={len(raw_trades)}", flush=True)
-
-    raw_trades.sort(key=lambda t: (t.date, t.in_time, -t.priority_score, t.symbol))
-    if cfg.max_concurrent <= 0:
+def allocate_portfolio_slots(raw_trades: list[CompletedTrade], cfg: LiveEngineConfig) -> list[CompletedTrade]:
+    """Allocate strict portfolio slots and optional within-year compounding chronologically."""
+    raw_trades = sorted(raw_trades, key=lambda t: (t.date, t.in_time, -t.priority_score, t.symbol))
+    if cfg.max_concurrent <= 0 and not cfg.compound_yearly:
         return raw_trades
 
     active_exits: list[str] = []
     out: list[CompletedTrade] = []
+    cur_yr: str | None = None
+    cur_eq: float = cfg.capital
     for t in raw_trades:
         in_k = f"{t.date} {t.in_time}"
         out_k = f"{t.date} {t.out_time if t.out_time != '-' else cfg.eod_time}"
         active_exits = [ex_k for ex_k in active_exits if ex_k > in_k]
-        if len(active_exits) < cfg.max_concurrent:
+        if cfg.max_concurrent <= 0 or len(active_exits) < cfg.max_concurrent:
             active_exits.append(out_k)
-            out.append(t)
+            if cfg.compound_yearly:
+                yr = t.date[:4]
+                if yr != cur_yr:
+                    cur_yr = yr
+                    cur_eq = cfg.capital
+                is_long = t.side == "LONG"
+                risk_ps = (t.entry - t.sl) if is_long else (t.sl - t.entry)
+                max_q = int((cur_eq * cfg.leverage) // t.entry) if t.entry > 0 else 0
+                qty = max_q if cfg.sizing_mode == "full" else min(max_q, int((cur_eq * cfg.risk_pct) // max(1e-6, risk_ps)))
+                qty = max(0, qty)
+                pnl_ps = (t.exit_px - t.entry) if is_long else (t.entry - t.exit_px)
+                gross = round(pnl_ps * qty, 2)
+                fric = round(
+                    calculate_zerodha_friction(t.entry, qty, "BUY" if is_long else "SELL")
+                    + calculate_zerodha_friction(t.exit_px, qty, "SELL" if is_long else "BUY"),
+                    2,
+                ) if qty > 0 else 0.0
+                net = round(gross - fric, 2)
+                cur_eq = max(1000.0, cur_eq + net)
+                out.append(CompletedTrade(
+                    symbol=t.symbol, date=t.date, bo_time=t.bo_time, fail_time=t.fail_time,
+                    conf_time=t.conf_time, side=t.side, vrz=t.vrz, entry=t.entry, sl=t.sl,
+                    tgt=t.tgt, in_time=t.in_time, out_time=t.out_time, exit_px=t.exit_px,
+                    qty=qty, outcome=t.outcome, slot_status="TAKEN", skip_reason="",
+                    r_val=t.r_val, gross=gross, fric=fric, net=net,
+                    rel_mom=t.rel_mom, ctrl_ratio=t.ctrl_ratio, ext_ratio=t.ext_ratio,
+                    last_pb=t.last_pb, priority_score=t.priority_score, tr2=t.tr2,
+                ))
+            else:
+                out.append(t)
         else:
             out.append(CompletedTrade(
                 symbol=t.symbol, date=t.date, bo_time=t.bo_time, fail_time=t.fail_time,
@@ -653,3 +790,24 @@ def run_parallel_paper_sim(
                 last_pb=t.last_pb, priority_score=t.priority_score, tr2=t.tr2,
             ))
     return out
+
+
+def run_parallel_paper_sim(
+    cfg: LiveEngineConfig, symbols: list[str], start_date: date, end_date: date, workers: int = 6
+) -> list[CompletedTrade]:
+    """Run BOFLiveTradingEngine strictly 1m bar-by-bar per symbol across `workers`, then allocate portfolio slots."""
+    from concurrent.futures import ProcessPoolExecutor, as_completed
+    import time
+
+    raw_trades: list[CompletedTrade] = []
+    chunks = [symbols[i::workers] for i in range(workers) if symbols[i::workers]]
+    t0 = time.time()
+    with ProcessPoolExecutor(max_workers=len(chunks)) as ex:
+        done_syms = 0
+        futs = {ex.submit(_worker_replay_chunk, (cfg, ch, start_date, end_date)): len(ch) for ch in chunks}
+        for fut in as_completed(futs):
+            raw_trades.extend(fut.result())
+            done_syms += futs[fut]
+            print(f"  [PaperSim] {done_syms}/{len(symbols)} symbols done ({time.time()-t0:.0f}s) | raw_candidates={len(raw_trades)}", flush=True)
+
+    return allocate_portfolio_slots(raw_trades, cfg)
