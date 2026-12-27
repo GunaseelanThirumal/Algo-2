@@ -13,18 +13,19 @@ from datetime import date, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from htf_sr import Candle, SRState
 from live_engine.config import LiveEngineConfig
 from live_engine.engine import ActivePosition, BOFLiveTradingEngine, CompletedTrade
-from live_engine.fno_universe import fetch_live_fno_universe, load_cached_fno_universe
+from paper_trading.core.fno_universe import fetch_live_fno_universe, load_cached_fno_universe
 from live_engine.kite_feed import Bar1m
-from live_engine.kite_realtime_feed import KiteHistoricalReplayFeed, KiteRealtimeFeed
-from live_engine.openalgo_kite_bridge import OpenAlgoKiteBridge
-from live_engine.precalc_and_eod import (
+from paper_trading.core.kite_realtime_feed import KiteHistoricalReplayFeed, KiteRealtimeFeed
+from paper_trading.core.openalgo_kite_bridge import OpenAlgoKiteBridge
+from paper_trading.core.precalc_and_eod import (
+    apply_real_kite_order_charges,
     build_eod_trade_chart,
     run_eod_precalc,
     send_engine_live_email,
@@ -32,7 +33,7 @@ from live_engine.precalc_and_eod import (
 )
 
 IST = ZoneInfo("Asia/Kolkata")
-DEFAULT_PRESET = "live_engine/presets/pdf_strict_3m_opt_vrz_band_paper.json"
+DEFAULT_PRESET = "paper_trading/presets/pdf_strict_3m_opt_vrz_band_paper.json"
 
 
 class ChartingLiveEngine(BOFLiveTradingEngine):
@@ -276,6 +277,12 @@ def main() -> None:
     trades = eng.run(symbols, run_d, run_d)
     taken = [t for t in trades if t.slot_status == "TAKEN"]
 
+    charges_summary = apply_real_kite_order_charges(cfg, taken, bridge=bridge)
+    # Re-sync compounding capital if real Kite API charges differed from local estimate
+    if cfg.compound_yearly and taken:
+        base_eq = _load_and_init_equity(cfg, run_d)
+        cfg.capital = max(1000.0, round(base_eq + sum(t.net for t in taken), 2))
+
     charts_dir = Path(cfg.live_state_dir) / "charts"
     chart_paths: list[Path] = []
     for t in taken:
@@ -301,6 +308,7 @@ def main() -> None:
         equity_after=cfg.capital,
         bridge=bridge,
         dry_run=args.dry_run_email,
+        charges_summary=charges_summary,
     )
 
     if args.task == "session" and not args.skip_post_eod_prep:

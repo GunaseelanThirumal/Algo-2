@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 from htf_sr import Candle, HTFLevel, HTFSRConfig, SRState
 from live_engine.config import LiveEngineConfig
 from live_engine.engine import CompletedTrade, format_trend_label
-from live_engine.fno_universe import FnOInstrument, fetch_live_fno_universe
+from paper_trading.core.fno_universe import FnOInstrument, fetch_live_fno_universe
 from live_engine.indicators import (
     Candle5mAggregator,
     compute_trend,
@@ -24,8 +24,8 @@ from live_engine.indicators import (
     min_idx_to_dt,
 )
 from live_engine.kite_feed import Bar1m
-from live_engine.kite_realtime_feed import Kite5mCacheManager, KiteRateLimitedClient
-from live_engine.openalgo_kite_bridge import OpenAlgoKiteBridge
+from paper_trading.core.kite_realtime_feed import Kite5mCacheManager, KiteRateLimitedClient
+from paper_trading.core.openalgo_kite_bridge import OpenAlgoKiteBridge
 from ttf_reversal.models import ReversalScenario, ReversalSignal, TTFState
 from visualizer import build_verification_html
 
@@ -281,6 +281,94 @@ def build_eod_trade_chart(
     return chart_path
 
 
+def apply_real_kite_order_charges(
+    cfg: LiveEngineConfig,
+    trades: list[CompletedTrade],
+    bridge: OpenAlgoKiteBridge | None = None,
+) -> dict:
+    """Query official Zerodha Kite Charges API (`POST /charges/orders`) for every taken trade
+    and replace engine friction/net values with real Kite cost-cut details."""
+    taken = [t for t in trades if t.slot_status == "TAKEN" and t.qty > 0]
+    totals = {
+        "source": "Zerodha Kite Charges API (/charges/orders)",
+        "brokerage": 0.0,
+        "stt": 0.0,
+        "exchange_charges": 0.0,
+        "sebi_charges": 0.0,
+        "stamp_duty": 0.0,
+        "gst": 0.0,
+        "total_friction": 0.0,
+        "by_trade_idx": {},
+    }
+    if not taken:
+        return totals
+
+    order_payload: list[dict] = []
+    idx_map: dict[str, int] = {}
+    for i, t in enumerate(taken):
+        is_long = t.side == "LONG"
+        buy_px = t.entry if is_long else t.exit_px
+        sell_px = t.exit_px if is_long else t.entry
+        b_id = f"T{i}_BUY"
+        s_id = f"T{i}_SELL"
+        idx_map[b_id] = i
+        idx_map[s_id] = i
+        order_payload.append({
+            "order_id": b_id, "exchange": "NSE", "tradingsymbol": t.symbol,
+            "transaction_type": "BUY", "variety": "regular", "product": "MIS",
+            "order_type": "MARKET", "quantity": t.qty, "average_price": round(buy_px, 2),
+        })
+        order_payload.append({
+            "order_id": s_id, "exchange": "NSE", "tradingsymbol": t.symbol,
+            "transaction_type": "SELL", "variety": "regular", "product": "MIS",
+            "order_type": "MARKET", "quantity": t.qty, "average_price": round(sell_px, 2),
+        })
+
+    try:
+        br = bridge or OpenAlgoKiteBridge(
+            openalgo_dir=cfg.openalgo_dir,
+            env_path=cfg.openalgo_env_path,
+            db_path=cfg.openalgo_db_path,
+            username=cfg.kite_username,
+        )
+        ak, at = br.ensure_active_credentials(cfg.kite_api_key, cfg.kite_access_token, auto_login=cfg.kite_auto_login)
+        cli = KiteRateLimitedClient(ak, at, min_interval_sec=cfg.hist_rate_limit_sec)
+        rows = cli.fetch_order_charges(order_payload)
+        per_trade: dict[int, dict[str, float]] = {
+            i: {"brokerage": 0.0, "stt": 0.0, "exchange_charges": 0.0, "sebi_charges": 0.0, "stamp_duty": 0.0, "gst": 0.0, "total": 0.0}
+            for i in range(len(taken))
+        }
+        # Kite /charges/orders preserves request order and/or returns order_id
+        for pos_idx, row in enumerate(rows):
+            oid = str(row.get("order_id") or "")
+            t_idx = idx_map.get(oid, pos_idx // 2)
+            ch = row.get("charges", {})
+            b = per_trade[t_idx]
+            b["brokerage"] += float(ch.get("brokerage", 0.0))
+            b["stt"] += float(ch.get("transaction_tax", 0.0))
+            b["exchange_charges"] += float(ch.get("exchange_turnover_charge", 0.0))
+            b["sebi_charges"] += float(ch.get("sebi_turnover_charge", 0.0))
+            b["stamp_duty"] += float(ch.get("stamp_duty", 0.0))
+            b["gst"] += float(ch.get("gst", {}).get("total", 0.0))
+            b["total"] += float(ch.get("total", 0.0))
+
+        for i, t in enumerate(taken):
+            b = per_trade[i]
+            real_fric = round(b["total"], 2)
+            t.fric = real_fric
+            t.net = round(t.gross - real_fric, 2)
+            totals["by_trade_idx"][i] = {k: round(v, 2) for k, v in b.items()}
+            for k in ("brokerage", "stt", "exchange_charges", "sebi_charges", "stamp_duty", "gst"):
+                totals[k] = round(totals[k] + b[k], 2)
+            totals["total_friction"] = round(totals["total_friction"] + real_fric, 2)
+        print(f"  [KiteCharges] Verified real /charges/orders friction: Rs.{totals['total_friction']:.2f}", flush=True)
+    except Exception as exc:
+        totals["source"] = f"Local Formula Fallback (Kite API err: {exc})"
+        totals["total_friction"] = round(sum(t.fric for t in taken), 2)
+        print(f"  [KiteCharges] Fallback used ({exc}); friction=Rs.{totals['total_friction']:.2f}", flush=True)
+    return totals
+
+
 def send_live_paper_eod_email(
     cfg: LiveEngineConfig,
     trades: list[CompletedTrade],
@@ -290,6 +378,7 @@ def send_live_paper_eod_email(
     equity_after: float | None = None,
     bridge: OpenAlgoKiteBridge | None = None,
     dry_run: bool = False,
+    charges_summary: dict | None = None,
 ) -> bool:
     """Send EOD Paper Trading notification + attached HTML charts to configured recipients."""
     state_dir = Path(cfg.live_state_dir)
@@ -347,6 +436,19 @@ def send_live_paper_eod_email(
         txt_lines.append("No qualifying trades triggered today.")
 
     eq_line = f"<p><b>Active Compounding Equity:</b> Rs.{equity_after:,.2f}</p>" if equity_after is not None else ""
+    ch_line = ""
+    if charges_summary:
+        ch_line = (
+            f"<p style='font-size:12px;color:#374151;background:#f3f4f6;padding:8px 10px;border-radius:6px;'>"
+            f"<b>Cost Breakdown ({charges_summary.get('source', 'Kite API')}):</b> "
+            f"Brokerage Rs.{charges_summary.get('brokerage', 0):.2f} &middot; "
+            f"STT Rs.{charges_summary.get('stt', 0):.2f} &middot; "
+            f"Exchange Rs.{charges_summary.get('exchange_charges', 0):.2f} &middot; "
+            f"SEBI Rs.{charges_summary.get('sebi_charges', 0):.2f} &middot; "
+            f"Stamp Rs.{charges_summary.get('stamp_duty', 0):.2f} &middot; "
+            f"GST Rs.{charges_summary.get('gst', 0):.2f} &middot; "
+            f"<b>Total Rs.{charges_summary.get('total_friction', total_fric):.2f}</b></p>"
+        )
     html_body = f"""<!doctype html>
 <html><body style="font-family:Segoe UI,Arial,sans-serif;color:#111827;background:#f9fafb;padding:16px;">
 <div style="max-width:1100px;margin:0 auto;background:#ffffff;border:1px solid #e5e7eb;border-radius:8px;padding:18px;">
@@ -360,6 +462,7 @@ def send_live_paper_eod_email(
     <b>Net PnL:</b> <span style="color:{'#16a34a' if total_net >= 0 else '#dc2626'};font-weight:700;">Rs.{total_net:,.2f}</span>
   </p>
   {eq_line}
+  {ch_line}
   <table style="width:100%;border-collapse:collapse;font-size:12px;margin-top:10px;">
     <thead>
       <tr style="background:#111827;color:#ffffff;text-align:left;">

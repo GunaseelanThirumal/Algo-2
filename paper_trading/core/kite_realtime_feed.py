@@ -20,10 +20,10 @@ import pandas as pd
 import requests
 
 from live_engine.config import LiveEngineConfig
-from live_engine.fno_universe import FnOInstrument
+from paper_trading.core.fno_universe import FnOInstrument
 from live_engine.indicators import min_idx_to_hhmm
 from live_engine.kite_feed import Bar1m, KITE_API_BASE, MarketDataFeed
-from live_engine.openalgo_kite_bridge import OpenAlgoKiteBridge
+from paper_trading.core.openalgo_kite_bridge import OpenAlgoKiteBridge
 
 IST = ZoneInfo("Asia/Kolkata")
 
@@ -115,6 +115,18 @@ class KiteRateLimitedClient:
                 sym = key.split(":", 1)[-1].upper()
                 out[sym] = val
         return out
+
+    def fetch_order_charges(self, order_payload: list[dict]) -> list[dict]:
+        """Query official Zerodha Kite Charges API (`POST /charges/orders`) for real order cost cut details."""
+        if not order_payload:
+            return []
+        self._pace()
+        resp = self._session.post(f"{KITE_API_BASE}/charges/orders", json=order_payload, timeout=10)
+        resp.raise_for_status()
+        data = resp.json()
+        if data.get("status") != "success":
+            raise RuntimeError(f"Kite /charges/orders failed: {data}")
+        return data.get("data", [])
 
 
 class Kite5mCacheManager:

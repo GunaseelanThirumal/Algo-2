@@ -59,11 +59,19 @@ class OpenAlgoKiteBridge:
         db_path: str | Path = r"C:\Guna\Antigravity\AlgoTrading-OpenAlgo\openalgo\db\openalgo.db",
         username: str = "Gunaseelan",
     ) -> None:
-        self.openalgo_dir = Path(openalgo_dir)
-        self.env_path = Path(env_path)
-        self.db_path = Path(db_path)
+        self.openalgo_dir = self._resolve_path(openalgo_dir, "/home/ubuntu/AlgoTrading-OpenAlgo/openalgo")
+        self.env_path = self._resolve_path(env_path, "/home/ubuntu/AlgoTrading-OpenAlgo/openalgo/.env")
+        self.db_path = self._resolve_path(db_path, "/home/ubuntu/AlgoTrading-OpenAlgo/openalgo/db/openalgo.db")
         self.username = username
         self.env = dotenv_values(self.env_path) if self.env_path.exists() else {}
+
+    @staticmethod
+    def _resolve_path(primary: str | Path, linux_fallback: str) -> Path:
+        p = Path(primary)
+        if p.exists():
+            return p
+        fb = Path(linux_fallback)
+        return fb if fb.exists() else p
 
     def _fernet(self) -> Fernet:
         pepper = (self.env.get("API_KEY_PEPPER") or "").strip()

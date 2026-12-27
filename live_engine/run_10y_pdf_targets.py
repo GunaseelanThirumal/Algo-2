@@ -116,70 +116,98 @@ def _worker_10y_chunk(syms: list[str]) -> dict[str, list[CompletedTrade]]:
     return out
 
 
-def _build_taken_charts(taken_trades: list[CompletedTrade], out_dir: Path) -> int:
-    """Build compact 1-prev-day + trade-day charts ONLY for taken trades."""
-    out_dir.mkdir(parents=True, exist_ok=True)
-    by_sym: dict[str, list[CompletedTrade]] = defaultdict(list)
-    for t in taken_trades:
-        by_sym[t.symbol].append(t)
-
+def _worker_chart_sym_batch(task: tuple[str, list[dict], Path]) -> int:
+    sym, trs, out_dir = task
     cfg = _base_cfg()
     feed = KiteFeedSimulator(cfg)
     htf_cfg = HTFSRConfig.v3_bof_preset(regime_method="none", require_2h_confirmation=False)
+    yrs_needed = sorted({int(t["date"][:4]) for t in trs})
+    load_yrs = sorted({y for yr in yrs_needed for y in (yr - 1, yr) if 2016 <= y <= 2026})
+    sym_days: dict[date, dict[int, tuple[float, float, float, float, float]]] = {}
+    for y in load_yrs:
+        c_y, _ = feed._load_range_compact([sym], y, date(y, 1, 1), min(END_DATE, date(y, 12, 31)))
+        for (s, d_val), dm in c_y.items():
+            if s == sym:
+                sym_days[d_val] = dm
+    all_ds = sorted(sym_days.keys())
+    ds_idx = {d: i for i, d in enumerate(all_ds)}
     built = 0
-
-    for sym, trs in sorted(by_sym.items()):
-        yrs_needed = sorted({int(t.date[:4]) for t in trs})
-        # Include prior year if a trade is in early Jan
-        load_yrs = sorted({y for yr in yrs_needed for y in (yr - 1, yr) if 2016 <= y <= 2026})
-        sym_days: dict[date, dict[int, tuple[float, float, float, float, float]]] = {}
-        for y in load_yrs:
-            c_y, _ = feed._load_range_compact([sym], y, date(y, 1, 1), min(END_DATE, date(y, 12, 31)))
-            for (s, d_val), dm in c_y.items():
-                if s == sym:
-                    sym_days[d_val] = dm
-        all_ds = sorted(sym_days.keys())
-        ds_idx = {d: i for i, d in enumerate(all_ds)}
-
-        for t in trs:
-            td = date.fromisoformat(t.date)
-            idx = ds_idx.get(td)
-            if idx is None:
-                continue
-            prev_d = all_ds[idx - 1] if idx > 0 else td
-            # Warmup up to 250 days prior so HTF VRZ levels match engine exactly
-            warm_ds = all_ds[max(0, idx - 260) : idx + 1]
-            agg = Candle5mAggregator()
-            htf_eng = create_htf_engine(False)
-            htf_state = None
-            plot_c, plot_s, plot_1m = [], [], []
-            for d_val in warm_ds:
-                dm = sym_days[d_val]
-                for mi in sorted(dm.keys()):
-                    o, h, l, c, v = dm[mi]
-                    if d_val == td:
-                        plot_1m.append(Candle(timestamp=min_idx_to_dt(d_val, mi), open=o, high=h, low=l, close=c, volume=v))
-                    c5 = agg.push_1m(d_val, mi, o, h, l, c, v)
-                    if c5 is not None:
-                        htf_state = htf_eng.update(c5)
-                        if d_val >= prev_d and htf_state is not None:
-                            plot_c.append(c5)
-                            plot_s.append(htf_state)
-                c5_end = agg.flush()
-                if c5_end is not None:
-                    htf_state = htf_eng.update(c5_end)
+    for t in trs:
+        out_p = out_dir / f"{sym}_{t['date']}.html"
+        if out_p.exists():
+            built += 1
+            continue
+        td = date.fromisoformat(t["date"])
+        idx = ds_idx.get(td)
+        if idx is None:
+            continue
+        prev_d = all_ds[idx - 1] if idx > 0 else td
+        warm_ds = all_ds[max(0, idx - 260) : idx + 1]
+        agg = Candle5mAggregator()
+        htf_eng = create_htf_engine(False)
+        htf_state = None
+        plot_c, plot_s, plot_1m = [], [], []
+        for d_val in warm_ds:
+            dm = sym_days[d_val]
+            for mi in sorted(dm.keys()):
+                o, h, l, c, v = dm[mi]
+                if d_val == td:
+                    plot_1m.append(Candle(timestamp=min_idx_to_dt(d_val, mi), open=o, high=h, low=l, close=c, volume=v))
+                c5 = agg.push_1m(d_val, mi, o, h, l, c, v)
+                if c5 is not None:
+                    htf_state = htf_eng.update(c5)
                     if d_val >= prev_d and htf_state is not None:
-                        plot_c.append(c5_end)
+                        plot_c.append(c5)
                         plot_s.append(htf_state)
-            if plot_c:
-                out_p = out_dir / f"{sym}_{t.date}.html"
-                build_verification_html(f"{sym} {t.date}", plot_c, plot_s, htf_cfg, out_p, candles_1m=plot_1m)
-                built += 1
+            c5_end = agg.flush()
+            if c5_end is not None:
+                htf_state = htf_eng.update(c5_end)
+                if d_val >= prev_d and htf_state is not None:
+                    plot_c.append(c5_end)
+                    plot_s.append(htf_state)
+        if plot_c:
+            build_verification_html(f"{sym} {t['date']}", plot_c, plot_s, htf_cfg, out_p, candles_1m=plot_1m)
+            built += 1
+    return built
+
+
+def _build_taken_charts(taken_trades: list[CompletedTrade] | list[dict], out_dir: Path, workers: int = 8) -> int:
+    """Build compact 1-prev-day + trade-day charts ONLY for taken trades in parallel across `workers`."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    by_sym: dict[str, list[dict]] = defaultdict(list)
+    for t in taken_trades:
+        d = t if isinstance(t, dict) else t.__dict__
+        by_sym[d["symbol"]].append(d)
+
+    tasks = [(sym, trs, out_dir) for sym, trs in sorted(by_sym.items())]
+    total = sum(len(trs) for _, trs, _ in tasks)
+    built = 0
+    t0 = time.time()
+    with ProcessPoolExecutor(max_workers=workers) as ex:
+        for fut in as_completed([ex.submit(_worker_chart_sym_batch, tk) for tk in tasks]):
+            built += fut.result()
+            if built % 200 < 20 or built == total:
+                pct = built / max(1, total) * 100.0
+                print(f"  [Charts 8x] {built}/{total} ({pct:5.1f}%) | {time.time()-t0:.0f}s", flush=True)
     return built
 
 
 def main() -> None:
+    import argparse
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--charts-only", action="store_true", default=False)
+    ap.add_argument("--workers", type=int, default=8)
+    args = ap.parse_args()
+
     t0 = time.time()
+    if args.charts_only:
+        taken = [r for r in csv.DictReader(open(ROOT / "output" / "pdf_strict_10y_tgt3pct.csv", newline="", encoding="utf-8")) if r["slot_status"] == "TAKEN"]
+        charts_dir = ROOT / "charts" / "pdf_strict_10y_taken"
+        print(f"Building {len(taken)} taken-trade charts in {args.workers}x parallel mode...", flush=True)
+        n_built = _build_taken_charts(taken, charts_dir, workers=args.workers)
+        print(f"Done: {n_built} charts in {charts_dir} ({time.time()-t0:.0f}s)", flush=True)
+        return
+
     syms = load_symbols_from_ledger(str(ROOT / "output" / "combined_n100_fno_10y_30m_only_lens.html"))
     workers = 6
     chunk_size = 2
