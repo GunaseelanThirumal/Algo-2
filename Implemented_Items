@@ -69,3 +69,10 @@
   - **Fixed `2.0%` (`output/pdf_strict_10y_tgt2pct.csv`):** `3,650` taken, `1,481W` (`40.6%` WR), `+256.17R`, Total Net `+₹2,42,852.65`.
   - **Prev Swing `0.7%–4.0%` (`output/pdf_strict_10y_swing_prev.csv`):** `4,000` taken, `1,754W` (`43.9%` WR), `+200.71R`, Total Net `+₹93,923.56`.
   - **Fixed `1.0%` (`output/pdf_strict_10y_tgt1pct.csv`):** `4,367` taken, `2,057W` (`47.1%` WR), `+188.33R`, Total Net `-₹34,255.77`.
+
+### 9. 10-Year Signal-Day `1m` Micro-Cache & Dynamic Local Ledger Server (`2026-12-27`)
+- Added `live_engine/build_pdf_10y_microcache.py` extracting all **`110,549` raw `pdf_strict` signals** (`output/pdf_strict_10y_signals.parquet`, `10.8 MB`) and **`38,194,865` signal-day `1m` bars** (`output/pdf_strict_10y_m1_bars.parquet`, `356.1 MB`) across `285` stocks (`2016–2026`).
+- Added `live_engine/ledger_server.py` (`MicroCacheEngine` + HTTP UI on `http://127.0.0.1:8765/`) supporting `~0.5s–1.6s` dynamic recalculation of any Entry mode (`immediate_open`, `vrz_band`, `vrz_offset`), SL mode (`extreme`, `bo`, `vrz`), Target mode (`r_mult`, `fixed_pct`, `swing_prev`), Regime/Side/Causal filters, Concurrency, and Within-Year Compounding.
+- **Verified 10-Year (`2016–2026`) `3M-Opt` Preset (`SHORT`, `3R`, `14:00`, `Immediate 1m Open`, `Min Risk >= 0.50%`, `Min Speed >= 0.7x`, `Max Conc = 1`) in `0.49s`:**
+  - **Flat `₹4.5L`:** `2,886` taken, `1,320W` (`45.7%` WR), `+454.45R`, **Net `+₹15,93,441.10`** (`10/11` years positive; only `2025` negative `-₹1,07,077.41`).
+  - **Within-Year Compounding:** `2,886` taken, `1,321W` (`45.8%` WR), `+454.45R`, **Total Net `+₹46,69,809.50`** (`2024: +₹20,19,538.58`, `2022: +₹9,59,316.07`, `2021: +₹6,39,952.14`).
