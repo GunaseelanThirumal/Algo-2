@@ -476,6 +476,8 @@ DYNAMIC_HTML = """<!doctype html>
   <div class="panel">
     <div class="row-flex">
       <button class="tab active" onclick="applyPreset('3m_opt')">Preset: 3M Opt (SHORT, 3R, 14:00, Imm Open)</button>
+      <button class="tab" onclick="applyPreset('both_3pct')">Preset: Both Sides Best (ALL, Fixed 3%, Imm Open)</button>
+      <button class="tab" onclick="applyPreset('both_3r')">Preset: Both Sides 3R (ALL, 9/11 Pos Yrs)</button>
       <button class="tab" onclick="applyPreset('10y_3pct')">Preset: 10Y Fixed 3% (ALL, 0.1-0.2% VRZ, 15:00)</button>
       <button class="tab" onclick="applyPreset('raw_pdf')">Preset: Raw PDF (ALL, 3R, Imm Open, 15:10)</button>
       <button class="tab" onclick="applyPreset('sec17_1')">Preset: PDF Sec 17.1 (UP->L / DN->S)</button>
@@ -557,6 +559,16 @@ function applyPreset(name) {
     setVal('sl_mode','extreme'); setVal('sl_pct','0'); setVal('target_mode','r_mult'); setVal('reward_r','3.0');
     setVal('start_time','09:15'); setVal('cutoff_time','14:00'); setVal('min_risk_pct','0.5'); setVal('min_speed','0.7');
     setVal('max_concurrent','1'); setVal('sizing_mode','full'); document.getElementById('compound_yearly').checked = true;
+  } else if (name === 'both_3pct') {
+    setVal('variant','all'); setVal('side','ALL'); setVal('entry_mode','immediate_open');
+    setVal('sl_mode','extreme'); setVal('sl_pct','0'); setVal('target_mode','fixed_pct'); setVal('fixed_target_pct','3.0');
+    setVal('start_time','09:15'); setVal('cutoff_time','15:00'); setVal('min_risk_pct','0.5'); setVal('min_speed','0.7');
+    setVal('max_concurrent','1'); setVal('sizing_mode','full'); document.getElementById('compound_yearly').checked = false;
+  } else if (name === 'both_3r') {
+    setVal('variant','all'); setVal('side','ALL'); setVal('entry_mode','immediate_open');
+    setVal('sl_mode','extreme'); setVal('sl_pct','0'); setVal('target_mode','r_mult'); setVal('reward_r','3.0');
+    setVal('start_time','09:15'); setVal('cutoff_time','15:00'); setVal('min_risk_pct','0.5'); setVal('min_speed','0.7');
+    setVal('max_concurrent','1'); setVal('sizing_mode','full'); document.getElementById('compound_yearly').checked = false;
   } else if (name === '10y_3pct') {
     setVal('variant','all'); setVal('side','ALL'); setVal('entry_mode','vrz_band'); setVal('entry_vrz_min_pct','0.1'); setVal('entry_vrz_max_pct','0.2');
     setVal('sl_mode','extreme'); setVal('sl_pct','0'); setVal('target_mode','fixed_pct'); setVal('fixed_target_pct','3.0');
