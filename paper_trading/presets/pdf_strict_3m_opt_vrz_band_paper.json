@@ -46,6 +46,9 @@
   "send_live_startup_email": true,
   "send_eod_email": true,
   "auto_shutdown_after_eod": false,
+  "s3_enabled": true,
+  "s3_bucket": "openalgo-ledger-955259371091",
+  "s3_strategy_prefix": "bof_30m_vrz",
   "email_recipients": [
     "guna7thirumal@gmail.com",
     "srikarthikeyan92@gmail.com"

@@ -37,6 +37,24 @@ def get_ubuntu_ami(ec2) -> str:
     return imgs[0]["ImageId"] if imgs else "ami-00bb6a80f01f03502"
 
 
+def ensure_elastic_ip(ec2, instance_id: str) -> str:
+    """Reuse tagged `BOF30M-Kite-Paper-EIP` Elastic IP (or allocate one) and bind to `instance_id`."""
+    addrs = ec2.describe_addresses(Filters=[{"Name": "tag:Name", "Values": ["BOF30M-Kite-Paper-EIP"]}])["Addresses"]
+    if addrs:
+        alloc_id = addrs[0]["AllocationId"]
+        eip = addrs[0]["PublicIp"]
+    else:
+        alloc = ec2.allocate_address(
+            Domain="vpc",
+            TagSpecifications=[{"ResourceType": "elastic-ip", "Tags": [{"Key": "Name", "Value": "BOF30M-Kite-Paper-EIP"}]}],
+        )
+        alloc_id = alloc["AllocationId"]
+        eip = alloc["PublicIp"]
+    ec2.associate_address(InstanceId=instance_id, AllocationId=alloc_id, AllowReassociation=True)
+    print(f"[EIP] Associated permanent Elastic IP {eip} ({alloc_id}) -> {instance_id}", flush=True)
+    return eip
+
+
 def launch_or_reuse_ec2(region: str = REGION, volume_gb: int = 12, instance_type: str = "t3.micro") -> tuple[str, str]:
     ec2 = boto3.client("ec2", region_name=region)
     existing = [
@@ -51,7 +69,7 @@ def launch_or_reuse_ec2(region: str = REGION, volume_gb: int = 12, instance_type
         if inst["State"]["Name"] == "stopped":
             ec2.start_instances(InstanceIds=[iid])
         ec2.get_waiter("instance_running").wait(InstanceIds=[iid])
-        ip = ec2.describe_instances(InstanceIds=[iid])["Reservations"][0]["Instances"][0]["PublicIpAddress"]
+        ip = ensure_elastic_ip(ec2, iid)
         print(f"[EC2] Reusing existing instance {iid} ({ip})", flush=True)
         return iid, ip
 
@@ -82,7 +100,7 @@ def launch_or_reuse_ec2(region: str = REGION, volume_gb: int = 12, instance_type
     )
     iid = res["Instances"][0]["InstanceId"]
     ec2.get_waiter("instance_running").wait(InstanceIds=[iid])
-    ip = ec2.describe_instances(InstanceIds=[iid])["Reservations"][0]["Instances"][0]["PublicIpAddress"]
+    ip = ensure_elastic_ip(ec2, iid)
     print(f"[EC2] Instance {iid} running at {ip}", flush=True)
     return iid, ip
 

@@ -90,6 +90,9 @@ class LiveEngineConfig:
     send_live_startup_email: bool = True
     send_eod_email: bool = True
     auto_shutdown_after_eod: bool = False
+    s3_enabled: bool = True
+    s3_bucket: str = "openalgo-ledger-955259371091"
+    s3_strategy_prefix: str = "bof_30m_vrz"
     email_recipients: tuple[str, ...] | list[str] = ("guna7thirumal@gmail.com", "srikarthikeyan92@gmail.com")
 
     @classmethod

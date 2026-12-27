@@ -31,6 +31,7 @@ from paper_trading.core.precalc_and_eod import (
     send_engine_live_email,
     send_live_paper_eod_email,
 )
+from paper_trading.core.s3_ledger import hydrate_from_s3, sync_to_s3
 
 IST = ZoneInfo("Asia/Kolkata")
 DEFAULT_PRESET = "paper_trading/presets/pdf_strict_3m_opt_vrz_band_paper.json"
@@ -264,6 +265,8 @@ def main() -> None:
     )
 
     if args.task == "session":
+        if cfg.s3_enabled:
+            hydrate_from_s3(cfg.live_state_dir, mode=cfg.mode, bucket=cfg.s3_bucket, strategy_prefix=cfg.s3_strategy_prefix)
         cfg.capital = _load_and_init_equity(cfg, run_d)
         feed = KiteRealtimeFeed(cfg, instruments, bridge=bridge)
         eng = ChartingLiveEngine(cfg, feed)
@@ -314,6 +317,12 @@ def main() -> None:
     if args.task == "session" and not args.skip_post_eod_prep:
         print("[Post-Session] Refreshing universe & running EOD precalculation for next session...", flush=True)
         run_eod_precalc(cfg, target_date=run_d, instruments=instruments, bridge=bridge)
+        if cfg.s3_enabled:
+            sync_to_s3(
+                cfg.live_state_dir, run_d, mode=cfg.mode,
+                bucket=cfg.s3_bucket, strategy_prefix=cfg.s3_strategy_prefix,
+                chart_paths=chart_paths,
+            )
         if cfg.auto_shutdown_after_eod:
             _trigger_auto_shutdown()
 
