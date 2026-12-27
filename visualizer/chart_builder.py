@@ -139,6 +139,9 @@ def build_verification_html(
     output_path: str | Path,
     ttf_states: Sequence[TTFState] | None = None,
     candles_1m: Sequence[Candle] | None = None,
+    swing_points: Sequence[dict] | None = None,
+    trend_note: str | None = None,
+    trade_overlay: dict | None = None,
 ) -> Path:
     """Build a self-contained TradingView-style HTML chart for visual S&R auditing.
 
@@ -204,6 +207,9 @@ def build_verification_html(
         "states": unique_states,
         "stateMap": state_map,
         "ttfSignals": ttf_signals_serialized,
+        "swingPoints": list(swing_points) if swing_points else [],
+        "trendNote": trend_note or "",
+        "tradeOverlay": trade_overlay or None,
     }
 
     html = _HTML_TEMPLATE.replace("__CHART_DATA_JSON__", json.dumps(payload, separators=(",", ":")))
@@ -419,6 +425,11 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
       <input type="checkbox" id="tfLinesChk" />
       <span>Show TF 2L/2R Lines</span>
     </label>
+    <label id="swingsLbl" style="display:flex;align-items:center;gap:5px;font-size:12px;cursor:pointer;">
+      <input type="checkbox" id="swingsChk" checked />
+      <span>Show Swings</span>
+    </label>
+    <span class="meta-pill" id="trendPill" style="display:none;color:#f5c542;font-weight:700;"></span>
     <button class="btn btn-outline" id="drawYLineBtn" title="Toggle Draw Mode: click chart to add yellow horizontal lines">+ Yellow Line</button>
     <span class="meta-pill" id="cfgPill"></span>
     <div class="spacer"></div>
@@ -683,6 +694,12 @@ if (exportManualCsvBtn) {
 const noTtfBanner = document.getElementById("noTtfBanner");
 const clickAuditChk = document.getElementById("clickAuditChk");
 const tfLinesChk = document.getElementById("tfLinesChk");
+const swingsChk = document.getElementById("swingsChk");
+const swingsLbl = document.getElementById("swingsLbl");
+const trendPill = document.getElementById("trendPill");
+if (swingsLbl && !(DATA.swingPoints && DATA.swingPoints.length)) swingsLbl.style.display = "none";
+if (trendPill && DATA.trendNote) { trendPill.style.display = "inline-block"; trendPill.textContent = DATA.trendNote; }
+if (swingsChk) swingsChk.addEventListener("change", () => draw());
 const playBtn = document.getElementById("playBtn");
 
 symLabel.textContent = DATA.symbol + " · NSE 5m";
@@ -692,19 +709,20 @@ let currentTF = "c5m";
 let asOf5mIdx = DATA.c5m.length - 1;
 let selectedSigRevTs = null;
 const _urlParams = new URLSearchParams(window.location.search);
+const _ov = DATA.tradeOverlay || {};
 const _maxSrLines = Math.max(1, parseInt(_urlParams.get("max_sr") || "3", 10) || 3);
-const _deepTs = _urlParams.get("ts") ? parseInt(_urlParams.get("ts"), 10) : null;
-const _deepEntry = _urlParams.get("entry") ? parseFloat(_urlParams.get("entry")) : null;
-const _deepSl = _urlParams.get("sl") ? parseFloat(_urlParams.get("sl")) : null;
-const _deepTgt = _urlParams.get("tgt") ? parseFloat(_urlParams.get("tgt")) : null;
-const _deepInTs = _urlParams.get("in_ts") ? parseInt(_urlParams.get("in_ts"), 10) : null;
-const _deepOutTs = _urlParams.get("out_ts") ? parseInt(_urlParams.get("out_ts"), 10) : null;
-const _deepFailTs = _urlParams.get("fail_ts") ? parseInt(_urlParams.get("fail_ts"), 10) : null;
+const _deepTs = _urlParams.get("ts") ? parseInt(_urlParams.get("ts"), 10) : (_ov.ts ?? null);
+const _deepEntry = _urlParams.get("entry") ? parseFloat(_urlParams.get("entry")) : (_ov.entry ?? null);
+const _deepSl = _urlParams.get("sl") ? parseFloat(_urlParams.get("sl")) : (_ov.sl ?? null);
+const _deepTgt = _urlParams.get("tgt") ? parseFloat(_urlParams.get("tgt")) : (_ov.tgt ?? null);
+const _deepInTs = _urlParams.get("in_ts") ? parseInt(_urlParams.get("in_ts"), 10) : (_ov.inTs ?? null);
+const _deepOutTs = _urlParams.get("out_ts") ? parseInt(_urlParams.get("out_ts"), 10) : (_ov.outTs ?? null);
+const _deepFailTs = _urlParams.get("fail_ts") ? parseInt(_urlParams.get("fail_ts"), 10) : (_ov.failTs ?? null);
 const _deepConfTs = _urlParams.get("conf_ts") ? parseInt(_urlParams.get("conf_ts"), 10) : null;
-const _deepOut = _urlParams.get("out") || null;
+const _deepOut = _urlParams.get("out") || _ov.out || null;
 const _deepHideRes = _urlParams.get("hide_res") === "1" || (_urlParams.get("hide_res") === null && (localStorage.getItem("bof_hide_results") === "1"));
 const _deepMeta = {
-  dir: _urlParams.get("dir"),
+  dir: _urlParams.get("dir") || _ov.dir || null,
   prevC: _urlParams.get("prev_c"),
   boC: _urlParams.get("bo_c"),
   boH: _urlParams.get("bo_h"),
@@ -1205,6 +1223,22 @@ function draw() {
   drawLevels(st.hi.slice(0, _maxSrLines), "#f23645", "H");
   drawLevels(st.lo.slice(0, _maxSrLines), "#089981", "L");
 
+  if (swingsChk && swingsChk.checked && DATA.swingPoints && DATA.swingPoints.length) {
+    ctx.font = "bold 9px -apple-system, sans-serif";
+    for (const sw of DATA.swingPoints) {
+      if (sw.t > asOfTs) continue;
+      const sx = findPivotX(sw.t);
+      if (sx < PAD.left || sx > PAD.left + plotW) continue;
+      const sy = yForPrice(sw.price);
+      const isSH = sw.kind === "SH";
+      ctx.fillStyle = isSH ? "#ff7043" : "#26c6da";
+      ctx.beginPath();
+      ctx.arc(sx, sy, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillText(sw.kind, sx - 7, isSH ? sy - 6 : sy + 11);
+    }
+  }
+
   if (tfLinesChk.checked) {
     const tfLv = computeTimeframeLevels(bars, asOfTs, _maxSrLines);
     const tfTag = currentTF.slice(1);
@@ -1227,6 +1261,64 @@ function draw() {
     };
     drawTfSub(tfLv.hi, "rgba(255, 138, 128, 0.85)", "H");
     drawTfSub(tfLv.lo, "rgba(105, 240, 174, 0.85)", "L");
+  }
+
+  // Helper: causal 5m swing momentum (price % move per bar) for previous N swings + ongoing swing at bo5mIdx
+  function computeBreakoutMomentum(c5mBars, bo5mIdx, minPivot = 2, numSwings = 5, minPctSkip = 0.0) {
+    if (bo5mIdx < minPivot * 2 + 1) return null;
+    const w0 = Math.max(0, bo5mIdx - 300);
+    const swings = [];
+    for (let p = w0 + minPivot; p <= bo5mIdx - minPivot; p++) {
+      const bh = c5mBars[p].h, bl = c5mBars[p].l;
+      let isPH = true, isPL = true;
+      for (let j = p - minPivot; j <= p + minPivot; j++) {
+        if (j === p) continue;
+        if (c5mBars[j].h > bh || (j < p && c5mBars[j].h === bh)) isPH = false;
+        if (c5mBars[j].l < bl || (j < p && c5mBars[j].l === bl)) isPL = false;
+        if (!isPH && !isPL) break;
+      }
+      if (isPH) {
+        if (!swings.length) swings.push({ type: "SH", idx: p, price: bh });
+        else if (swings[swings.length - 1].type === "SH") {
+          if (bh > swings[swings.length - 1].price) { swings[swings.length - 1].idx = p; swings[swings.length - 1].price = bh; }
+        } else swings.push({ type: "SH", idx: p, price: bh });
+      } else if (isPL) {
+        if (!swings.length) swings.push({ type: "SL", idx: p, price: bl });
+        else if (swings[swings.length - 1].type === "SL") {
+          if (bl < swings[swings.length - 1].price) { swings[swings.length - 1].idx = p; swings[swings.length - 1].price = bl; }
+        } else swings.push({ type: "SL", idx: p, price: bl });
+      }
+    }
+    if (swings.length < 2) return null;
+    const legs = [];
+    for (let k = 1; k < swings.length; k++) {
+      const a = swings[k - 1], b = swings[k];
+      const barsCnt = Math.max(1, b.idx - a.idx);
+      const pctMove = Math.abs(b.price - a.price) / a.price * 100;
+      if (minPctSkip > 0 && pctMove < minPctSkip) continue;
+      legs.push({
+        type: b.type,
+        startIdx: a.idx,
+        endIdx: b.idx,
+        endPrice: b.price,
+        bars: barsCnt,
+        pct: pctMove,
+        mom: pctMove / barsCnt,
+      });
+    }
+    if (!legs.length) return null;
+    const prevN = legs.slice(-numSwings);
+    const avgPrev = prevN.reduce((s, x) => s + x.mom, 0) / prevN.length;
+    const upLegs = prevN.filter((x) => x.type === "SH");
+    const dnLegs = prevN.filter((x) => x.type === "SL");
+    const avgUp = upLegs.length ? upLegs.reduce((s, x) => s + x.mom, 0) / upLegs.length : 0;
+    const avgDn = dnLegs.length ? dnLegs.reduce((s, x) => s + x.mom, 0) / dnLegs.length : 0;
+    const lastSw = swings[swings.length - 1];
+    const curBars = Math.max(1, bo5mIdx - lastSw.idx);
+    const curPct = Math.abs(c5mBars[bo5mIdx].c - lastSw.price) / lastSw.price * 100;
+    const curMom = curPct / curBars;
+    const relMom = avgPrev > 0 ? (curMom / avgPrev) : 1.0;
+    return { prev5: prevN, avgPrev, avgUp, avgDn, curMom, curBars, curPct, relMom };
   }
 
   // Draw TTF Reversal markers (all visible up to asOfTs) and ONLY 1 Target line if valid on asOf day
@@ -1254,8 +1346,47 @@ function draw() {
       ctx.fill();
     }
 
-    // Reversal / BOF badge
+    // Relative Momentum tag on top of breakout candle + previous 5 swing momentum values
     const isSelected = targetSig && targetSig.tRev === s.tRev && targetSig.levelPrice === s.levelPrice;
+    const bo5mIdx = DATA.c5m.findIndex((b) => b.t >= s.tTouch);
+    if (bo5mIdx >= 0 && touchX >= PAD.left && touchX <= PAD.left + plotW) {
+      const momInfo = computeBreakoutMomentum(DATA.c5m, bo5mIdx, 2);
+      if (momInfo) {
+        const boBarIdx = bars.findIndex((b) => b.t >= s.tTouch);
+        const boTopY = boBarIdx >= 0 ? (yForPrice(bars[boBarIdx].h) - 22) : (markerY - 22);
+        const isLongSig = s.kind === "highest";
+        const ctrlRatio = isLongSig
+          ? (momInfo.avgDn > 0 ? momInfo.avgUp / momInfo.avgDn : 1.0)
+          : (momInfo.avgUp > 0 ? momInfo.avgDn / momInfo.avgUp : 1.0);
+        const mLbl = `MOM ${momInfo.relMom.toFixed(1)}x | CTRL ${ctrlRatio.toFixed(1)}x`;
+        ctx.font = "bold 9px -apple-system, sans-serif";
+        const mw = ctx.measureText(mLbl).width + 8;
+        ctx.fillStyle = "rgba(19, 23, 34, 0.9)";
+        ctx.fillRect(touchX - mw / 2, boTopY - 11, mw, 13);
+        ctx.strokeStyle = momInfo.relMom >= 1.2 ? "#26a69a" : (momInfo.relMom >= 0.8 ? "#f5c542" : "#ef5350");
+        ctx.lineWidth = 1;
+        ctx.strokeRect(touchX - mw / 2, boTopY - 11, mw, 13);
+        ctx.fillStyle = "#e0e3eb";
+        ctx.fillText(mLbl, touchX - mw / 2 + 4, boTopY - 1);
+
+        if (isSelected) {
+          momInfo.prev5.forEach((leg, idx) => {
+            const sx = findPivotX(DATA.c5m[leg.endIdx].t);
+            if (sx < PAD.left || sx > PAD.left + plotW) return;
+            const sy = yForPrice(leg.endPrice);
+            ctx.fillStyle = leg.type === "SH" ? "#ef5350" : "#26a69a";
+            ctx.beginPath();
+            ctx.arc(sx, sy, 3.5, 0, Math.PI * 2);
+            ctx.fill();
+            const swLbl = `S${idx + 1}:${leg.mom.toFixed(2)}%(${leg.bars}b)`;
+            ctx.font = "bold 9px -apple-system, sans-serif";
+            ctx.fillText(swLbl, sx - 18, leg.type === "SH" ? sy - 7 : sy + 13);
+          });
+        }
+      }
+    }
+
+    // Reversal / BOF badge
     const failTsUse = (currentTF === "c1m" && isSelected && _deepFailTs) ? _deepFailTs : s.tRev;
     const failX = findPivotX(failTsUse);
     const failBarIdx = bars.findIndex((b) => b.t >= failTsUse);

@@ -63,7 +63,13 @@ class ActivePosition:
     mom: MomentumMetrics
     order_id: str
     tr2: str = ""
+    tr5: str = ""
+    tr6: str = ""
+    b1_high: float = 0.0
+    b1_low: float = 0.0
     check_entry_bar_exit: bool = False
+    max_high_seen: float = 0.0
+    min_low_seen: float = 0.0
 
 
 @dataclass
@@ -95,6 +101,24 @@ class CompletedTrade:
     last_pb: float
     priority_score: float = 1.0
     tr2: str = ""
+    tr5: str = ""
+    tr6: str = ""
+    trend_label: str = ""
+    b1_high: float = 0.0
+    b1_low: float = 0.0
+    max_fav_pct: float = 0.0
+    min_adv_pct: float = 0.0
+    max_high_pct: float = 0.0
+    min_low_pct: float = 0.0
+
+
+def format_trend_label(tr_code: str) -> str:
+    """Convert internal swing trend code (`UP`/`DN`/`OTHER`/`INIT`) to plain label."""
+    if tr_code == "UP":
+        return "Up"
+    if tr_code == "DN":
+        return "Down"
+    return "Sideways"
 
 
 @dataclass
@@ -129,6 +153,15 @@ class BOFLiveTradingEngine:
         self.completed_trades: list[CompletedTrade] = []
         self._cur_day: date | None = None
 
+    def _on_5m_state(self, sym: str, c5: Candle, htf_state: SRState) -> None:
+        pass
+
+    def _on_1m_bar(self, sym: str, d_val: date, bar: Bar1m) -> None:
+        pass
+
+    def _on_trade_closed(self, trade: CompletedTrade) -> None:
+        pass
+
     def _init_symbols(self, symbols: list[str], warmup_end_before: date) -> None:
         for s in symbols:
             self.sym_states[s] = SymbolOnlineState(symbol=s, htf_eng=create_htf_engine(self.cfg.require_2h))
@@ -143,11 +176,15 @@ class BOFLiveTradingEngine:
                         st_obj.htf_state = st_obj.htf_eng.update(c5)
                         st_obj.candles_5m.append(c5)
                         st_obj.prev_c5 = c5
+                        if st_obj.htf_state is not None:
+                            self._on_5m_state(s, c5, st_obj.htf_state)
                 c5_end = st_obj.agg_5m.flush()
                 if c5_end is not None:
                     st_obj.htf_state = st_obj.htf_eng.update(c5_end)
                     st_obj.candles_5m.append(c5_end)
                     st_obj.prev_c5 = c5_end
+                    if st_obj.htf_state is not None:
+                        self._on_5m_state(s, c5_end, st_obj.htf_state)
 
     def _variant_allows(self, side: str, tr2: str, tr5: str, tr6: str) -> bool:
         if self.cfg.side != "ALL" and side != self.cfg.side:
@@ -401,6 +438,19 @@ class BOFLiveTradingEngine:
             2,
         )
         net = round(gross - fric, 2)
+        max_hi = pos.max_high_seen if pos.max_high_seen > 0 else max(pos.entry, exit_px)
+        min_lo = pos.min_low_seen if pos.min_low_seen > 0 else min(pos.entry, exit_px)
+        if pos.entry > 0:
+            max_high_pct = round((max_hi - pos.entry) / pos.entry * 100.0, 2)
+            min_low_pct = round((min_lo - pos.entry) / pos.entry * 100.0, 2)
+            if is_long:
+                max_fav_pct = round((max_hi - pos.entry) / pos.entry * 100.0, 2)
+                min_adv_pct = round((min_lo - pos.entry) / pos.entry * 100.0, 2)
+            else:
+                max_fav_pct = round((pos.entry - min_lo) / pos.entry * 100.0, 2)
+                min_adv_pct = round((pos.entry - max_hi) / pos.entry * 100.0, 2)
+        else:
+            max_high_pct = min_low_pct = max_fav_pct = min_adv_pct = 0.0
         self.completed_trades.append(CompletedTrade(
             symbol=pos.symbol,
             date=pos.d_val.isoformat(),
@@ -429,7 +479,17 @@ class BOFLiveTradingEngine:
             last_pb=round(pos.mom.last_pb, 3),
             priority_score=pos.mom.priority_score,
             tr2=pos.tr2,
+            tr5=pos.tr5,
+            tr6=pos.tr6,
+            trend_label=format_trend_label(pos.tr2),
+            b1_high=pos.b1_high,
+            b1_low=pos.b1_low,
+            max_fav_pct=max_fav_pct,
+            min_adv_pct=min_adv_pct,
+            max_high_pct=max_high_pct,
+            min_low_pct=min_low_pct,
         ))
+        self._on_trade_closed(self.completed_trades[-1])
 
     def _flush_day(self, last_bars: dict[str, Bar1m]) -> None:
         # Square off any lingering active position at last known bar
@@ -446,6 +506,8 @@ class BOFLiveTradingEngine:
                 st_obj.htf_state = st_obj.htf_eng.update(c5_end)
                 st_obj.candles_5m.append(c5_end)
                 st_obj.prev_c5 = c5_end
+                if st_obj.htf_state is not None:
+                    self._on_5m_state(st_obj.symbol, c5_end, st_obj.htf_state)
             st_obj.pending_list.clear()
             st_obj.pdf_pending.clear()
 
@@ -467,11 +529,14 @@ class BOFLiveTradingEngine:
             # 0) Close any completed 5m bars when bucket advances
             pdf_entries: list[tuple[PendingSignal, Bar1m]] = []
             for sym, bar in tick.items():
+                self._on_1m_bar(sym, d_val, bar)
                 st_obj = self.sym_states[sym]
                 c5 = st_obj.agg_5m.push_1m(bar.d_val, bar.m_idx, bar.open, bar.high, bar.low, bar.close, bar.volume)
                 if c5 is not None:
                     st_obj.htf_state = st_obj.htf_eng.update(c5)
                     st_obj.candles_5m.append(c5)
+                    if st_obj.htf_state is not None:
+                        self._on_5m_state(sym, c5, st_obj.htf_state)
                     if len(st_obj.candles_5m) > 800:
                         st_obj.candles_5m = st_obj.candles_5m[-400:]
                     if self.cfg.bof_rule == "pdf_strict":
@@ -498,6 +563,8 @@ class BOFLiveTradingEngine:
                 bar = tick.get(sym)
                 if bar is None or (bar.m_idx <= pos.in_min and not pos.check_entry_bar_exit):
                     continue
+                pos.max_high_seen = max(pos.max_high_seen, bar.high) if pos.max_high_seen > 0 else bar.high
+                pos.min_low_seen = min(pos.min_low_seen, bar.low) if pos.min_low_seen > 0 else bar.low
                 is_long = pos.side == "LONG"
                 if bar.m_idx >= eod_min_idx:
                     self._close_position(pos, hhmm, bar.close, "EOD")
@@ -614,7 +681,9 @@ class BOFLiveTradingEngine:
                     symbol=pend.symbol, d_val=pend.d_val, side=pend.side, bo_hhmm=pend.bo_hhmm,
                     fail_hhmm=pend.fail_hhmm, conf_hhmm=pend.conf_hhmm, in_hhmm=hhmm, in_min=bar.m_idx,
                     vrz=pend.vrz, entry=pend.entry, sl=pend.sl, tgt=pend.tgt, qty=qty, mom=pend.mom,
-                    order_id=oid, tr2=pend.tr2,
+                    order_id=oid, tr2=pend.tr2, tr5=pend.tr5, tr6=pend.tr6,
+                    b1_high=pend.b1_high, b1_low=pend.b1_low,
+                    max_high_seen=max(pend.entry, bar.high), min_low_seen=min(pend.entry, bar.low),
                 )
                 if pend.stage in ("PDF_ENTER", "WAIT_VRZ_BAND") and self.cfg.pdf_check_entry_bar_exit:
                     # Conservatively check SL/TP on the entry 1m bar (SL-first)

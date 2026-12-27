@@ -71,6 +71,23 @@ class LiveEngineConfig:
     kite_access_token: str = ""
     poll_interval_sec: float = 2.0
 
+    # OpenAlgo Bridge, Live FnO Universe, Rate-Limit, & EOD Notifications
+    openalgo_dir: str = r"C:\Guna\Antigravity\AlgoTrading-OpenAlgo\openalgo"
+    openalgo_env_path: str = r"C:\Guna\Antigravity\AlgoTrading-OpenAlgo\openalgo\.env"
+    openalgo_db_path: str = r"C:\Guna\Antigravity\AlgoTrading-OpenAlgo\openalgo\db\openalgo.db"
+    kite_username: str = "Gunaseelan"
+    kite_auto_login: bool = True
+    universe_source: str = "fno"     # "fno" | "ledger" | "custom"
+    fno_instruments_url: str = "https://api.kite.trade/instruments/NFO"
+    nse_instruments_url: str = "https://api.kite.trade/instruments/NSE"
+    live_state_dir: str = "output/live_paper"
+    ws_enabled: bool = True
+    ws_mode: str = "quote"
+    hist_rate_limit_sec: float = 0.36
+    quote_fallback_sec: float = 30.0
+    send_eod_email: bool = True
+    email_recipients: tuple[str, ...] | list[str] = ("guna7thirumal@gmail.com", "srikarthikeyan92@gmail.com")
+
     @classmethod
     def from_json(cls, path: str | Path) -> "LiveEngineConfig":
         raw = json.loads(Path(path).read_text(encoding="utf-8"))

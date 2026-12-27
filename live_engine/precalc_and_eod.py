@@ -1,0 +1,430 @@
+"""EOD Precalculation, Trade Chart Generation (First VRZ Day -> EOD), and Email Notification."""
+
+from __future__ import annotations
+
+import json
+import smtplib
+from datetime import date, datetime, timedelta
+from email.mime.base import MIMEBase
+from email.mime.multipart import MIMEMultipart
+from email.mime.text import MIMEText
+from email import encoders
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from htf_sr import Candle, HTFLevel, HTFSRConfig, SRState
+from live_engine.config import LiveEngineConfig
+from live_engine.engine import CompletedTrade, format_trend_label
+from live_engine.fno_universe import FnOInstrument, fetch_live_fno_universe
+from live_engine.indicators import (
+    Candle5mAggregator,
+    compute_trend,
+    create_htf_engine,
+    detect_confirmed_swings_2bar,
+    min_idx_to_dt,
+)
+from live_engine.kite_feed import Bar1m
+from live_engine.kite_realtime_feed import Kite5mCacheManager, KiteRateLimitedClient
+from live_engine.openalgo_kite_bridge import OpenAlgoKiteBridge
+from ttf_reversal.models import ReversalScenario, ReversalSignal, TTFState
+from visualizer import build_verification_html
+
+IST = ZoneInfo("Asia/Kolkata")
+
+
+def run_eod_precalc(
+    cfg: LiveEngineConfig,
+    target_date: date | None = None,
+    instruments: list[FnOInstrument] | None = None,
+    bridge: OpenAlgoKiteBridge | None = None,
+) -> dict:
+    """Refresh daily FnO list, sync 5m Kite bars up to 15:30 IST, and precalculate VRZ + swings + trends."""
+    d_val = target_date or datetime.now(IST).date()
+    state_dir = Path(cfg.live_state_dir)
+    state_dir.mkdir(parents=True, exist_ok=True)
+
+    br = bridge or OpenAlgoKiteBridge(
+        openalgo_dir=cfg.openalgo_dir,
+        env_path=cfg.openalgo_env_path,
+        db_path=cfg.openalgo_db_path,
+        username=cfg.kite_username,
+    )
+    ak, at = br.ensure_active_credentials(cfg.kite_api_key, cfg.kite_access_token, auto_login=cfg.kite_auto_login)
+    insts = instruments or fetch_live_fno_universe(
+        state_dir=state_dir,
+        nfo_url=cfg.fno_instruments_url,
+        nse_url=cfg.nse_instruments_url,
+        save_date=d_val,
+    )
+
+    client = KiteRateLimitedClient(ak, at, min_interval_sec=cfg.hist_rate_limit_sec)
+    cache_mgr = Kite5mCacheManager(client, state_dir / "cache_5m")
+
+    summary_rows: dict[str, dict] = {}
+    for idx, inst in enumerate(insts, start=1):
+        bars = cache_mgr.sync_symbol_5m(inst, d_val, warmup_calendar_days=int(cfg.warmup_days * 1.55) + 15)
+        if not bars:
+            continue
+        agg = Candle5mAggregator()
+        htf_eng = create_htf_engine(cfg.require_2h)
+        htf_st: SRState | None = None
+        c5_list: list[Candle] = []
+        last_d: date | None = None
+        for b in bars:
+            if last_d is not None and b.d_val != last_d:
+                c_end = agg.flush()
+                if c_end is not None:
+                    htf_st = htf_eng.update(c_end)
+                    c5_list.append(c_end)
+            last_d = b.d_val
+            c5 = agg.push_1m(b.d_val, b.m_idx, b.open, b.high, b.low, b.close, b.volume)
+            if c5 is not None:
+                htf_st = htf_eng.update(c5)
+                c5_list.append(c5)
+        c_end = agg.flush()
+        if c_end is not None:
+            htf_st = htf_eng.update(c_end)
+            c5_list.append(c_end)
+
+        if htf_st is None or not c5_list:
+            continue
+
+        last_px = c5_list[-1].close
+        i_last = len(c5_list) - 1
+        tr2 = compute_trend(c5_list, i_last, 2, cfg.lookback_bars)
+        tr5 = compute_trend(c5_list, i_last, 5, cfg.lookback_bars)
+        tr6 = compute_trend(c5_list, i_last, 6, cfg.lookback_bars)
+        swings = detect_confirmed_swings_2bar(c5_list, i_last, lookback=cfg.lookback_bars)[-6:]
+        hi_levels = [
+            {
+                "price": round(lv.price, 2),
+                "pivot_30m": lv.pivot_time_30m.strftime("%Y-%m-%d %H:%M"),
+                "confirmed_at": lv.confirmed_at.strftime("%Y-%m-%d %H:%M"),
+                "dist_pct": round((lv.price - last_px) / last_px * 100.0, 2) if last_px > 0 else 0.0,
+            }
+            for lv in htf_st.highest_levels[:3]
+        ]
+        lo_levels = [
+            {
+                "price": round(lv.price, 2),
+                "pivot_30m": lv.pivot_time_30m.strftime("%Y-%m-%d %H:%M"),
+                "confirmed_at": lv.confirmed_at.strftime("%Y-%m-%d %H:%M"),
+                "dist_pct": round((last_px - lv.price) / last_px * 100.0, 2) if last_px > 0 else 0.0,
+            }
+            for lv in htf_st.lowest_levels[:3]
+        ]
+        summary_rows[inst.symbol] = {
+            "last_close": round(last_px, 2),
+            "trend_2bar": format_trend_label(tr2),
+            "trend_codes": {"tr2": tr2, "tr5": tr5, "tr6": tr6},
+            "vrz_high": hi_levels,
+            "vrz_low": lo_levels,
+            "recent_swings": [
+                {"kind": typ, "time": c5_list[p].timestamp.strftime("%Y-%m-%d %H:%M"), "price": round(px, 2)}
+                for typ, p, px in swings
+            ],
+        }
+        if idx % 25 == 0 or idx == len(insts):
+            print(f"  [EOD Precalc] {idx}/{len(insts)} FnO stocks computed", flush=True)
+
+    payload = {
+        "as_of_date": d_val.isoformat(),
+        "generated_at_ist": datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S IST"),
+        "universe_count": len(insts),
+        "computed_count": len(summary_rows),
+        "symbols": summary_rows,
+    }
+    txt = json.dumps(payload, indent=2)
+    (state_dir / f"precalc_levels_{d_val.isoformat()}.json").write_text(txt, encoding="utf-8")
+    (state_dir / "precalc_levels_latest.json").write_text(txt, encoding="utf-8")
+    print(f"  [EOD Precalc] Saved precalculated VRZ/swings/trends for {len(summary_rows)} FnO stocks.", flush=True)
+    return payload
+
+
+def build_eod_trade_chart(
+    trade: CompletedTrade,
+    history_5m_states: list[tuple[Candle, SRState]],
+    trade_day_1m: list[Bar1m],
+    out_dir: str | Path,
+    cfg: LiveEngineConfig,
+) -> Path | None:
+    """Prepare HTML chart starting from the earliest active VRZ pivot day through end of trading day,
+    showing all VRZ lines, 5m swing points, trade entry/SL/target/exit markers, and trend note."""
+    if not history_5m_states:
+        return None
+    td = date.fromisoformat(trade.date)
+    day_pairs = [(c, st) for c, st in history_5m_states if c.timestamp.date() == td]
+    if not day_pairs:
+        return None
+
+    # Find the earliest VRZ line origin date across active VRZ levels on trade day
+    st_ref = day_pairs[-1][1]
+    all_lvs: list[HTFLevel] = [*st_ref.highest_levels[:3], *st_ref.lowest_levels[:3]]
+    for c, st in day_pairs:
+        if c.timestamp.strftime("%H:%M") == trade.fail_time:
+            all_lvs.extend(st.highest_levels[:3])
+            all_lvs.extend(st.lowest_levels[:3])
+            break
+    earliest_vrz_day = min((lv.pivot_time_30m.date() for lv in all_lvs), default=td)
+    # Include at least 1 prior trading day if VRZ formed intraday
+    prior_days = sorted({c.timestamp.date() for c, _ in history_5m_states if c.timestamp.date() < td})
+    if earliest_vrz_day >= td and prior_days:
+        earliest_vrz_day = prior_days[-1]
+
+    sliced = [(c, st) for c, st in history_5m_states if earliest_vrz_day <= c.timestamp.date() <= td]
+    if not sliced:
+        sliced = history_5m_states[-200:]
+    plot_c = [c for c, _ in sliced]
+    plot_s = [st for _, st in sliced]
+
+    b1_candle = b2_candle = None
+    b2_idx = None
+    b2_lv = None
+    for idx, (c5, st) in enumerate(sliced):
+        if c5.timestamp.date() != td:
+            continue
+        hm = c5.timestamp.strftime("%H:%M")
+        if hm == trade.bo_time:
+            b1_candle = c5
+        elif hm == trade.fail_time:
+            b2_candle = c5
+            b2_idx = idx
+            pool = st.highest_levels if trade.side == "SHORT" else st.lowest_levels
+            if pool:
+                b2_lv = min(pool, key=lambda lv: abs(lv.price - trade.vrz))
+
+    plot_t: list[TTFState] = []
+    for idx, c5 in enumerate(plot_c):
+        sigs = ()
+        if idx == b2_idx and b1_candle is not None and b2_candle is not None and b2_lv is not None:
+            sigs = (
+                ReversalSignal(
+                    level=b2_lv,
+                    scenario=ReversalScenario.BOF_STRICT,
+                    touch_time=b1_candle.timestamp,
+                    reversal_time=b2_candle.timestamp,
+                    reversed_candle_high=b2_candle.high,
+                    reversed_candle_low=b2_candle.low,
+                    target_price=trade.tgt,
+                    target_pivot_time=None,
+                    target_confirmed_at=None,
+                    breakout_candle_high=b1_candle.high,
+                    breakout_candle_low=b1_candle.low,
+                    breakout_candle_close=b1_candle.close,
+                    reversed_candle_close=b2_candle.close,
+                ),
+            )
+        plot_t.append(TTFState(as_of=c5.timestamp + timedelta(minutes=5), new_signals=sigs))
+
+    plot_1m = [
+        Candle(
+            timestamp=min_idx_to_dt(b.d_val, b.m_idx),
+            open=b.open,
+            high=b.high,
+            low=b.low,
+            close=b.close,
+            volume=b.volume,
+        )
+        for b in sorted(trade_day_1m, key=lambda x: x.m_idx)
+    ]
+
+    swings_raw = detect_confirmed_swings_2bar(plot_c, len(plot_c) - 1, lookback=len(plot_c))
+    swing_points = [
+        {"t": int(plot_c[p_idx].timestamp.timestamp()), "kind": typ, "price": round(px, 2)}
+        for typ, p_idx, px in swings_raw
+    ]
+
+    trend_lbl = trade.trend_label or format_trend_label(trade.tr2)
+    trend_note = (
+        f"Trend: {trend_lbl} (2b:{trade.tr2 or '-'} 5b:{trade.tr5 or '-'} 6b:{trade.tr6 or '-'})"
+        f" | VRZ Start: {earliest_vrz_day.isoformat()}"
+        f" | Max/Min: {trade.max_fav_pct:+.2f}% / {trade.min_adv_pct:+.2f}%"
+    )
+    htf_cfg = HTFSRConfig.v3_bof_preset(regime_method="none", require_2h_confirmation=cfg.require_2h)
+
+    safe_in = trade.in_time.replace(":", "")
+    chart_path = Path(out_dir) / trade.date / f"{trade.symbol}_{safe_in}.html"
+    chart_path.parent.mkdir(parents=True, exist_ok=True)
+
+    def _hhmm_ts(hhmm_val: str) -> int | None:
+        if not hhmm_val or hhmm_val == "-":
+            return None
+        hh, mm = map(int, hhmm_val.split(":"))
+        return int(datetime(td.year, td.month, td.day, hh, mm, tzinfo=IST).timestamp())
+
+    out_map = {"TP": "WIN", "TP_FIX": "WIN", "SL": "LOSS", "EOD": "EOD_EXIT"}
+    trade_overlay = {
+        "ts": int(b2_candle.timestamp.timestamp()) if b2_candle else _hhmm_ts(trade.fail_time),
+        "entry": trade.entry,
+        "sl": trade.sl,
+        "tgt": trade.tgt,
+        "dir": trade.side,
+        "inTs": _hhmm_ts(trade.in_time),
+        "outTs": _hhmm_ts(trade.out_time),
+        "out": out_map.get(trade.outcome, trade.outcome),
+    }
+
+    build_verification_html(
+        f"{trade.symbol} ({trade.date} · {trend_lbl})",
+        plot_c,
+        plot_s,
+        htf_cfg,
+        chart_path,
+        ttf_states=plot_t,
+        candles_1m=plot_1m,
+        swing_points=swing_points,
+        trend_note=trend_note,
+        trade_overlay=trade_overlay,
+    )
+    return chart_path
+
+
+def send_live_paper_eod_email(
+    cfg: LiveEngineConfig,
+    trades: list[CompletedTrade],
+    chart_paths: list[Path],
+    target_date: date,
+    universe_count: int = 0,
+    equity_after: float | None = None,
+    bridge: OpenAlgoKiteBridge | None = None,
+    dry_run: bool = False,
+) -> bool:
+    """Send EOD Paper Trading notification + attached HTML charts to configured recipients."""
+    state_dir = Path(cfg.live_state_dir)
+    reports_dir = state_dir / "reports"
+    reports_dir.mkdir(parents=True, exist_ok=True)
+
+    taken = [t for t in trades if t.slot_status == "TAKEN"]
+    total_gross = round(sum(t.gross for t in taken), 2)
+    total_fric = round(sum(t.fric for t in taken), 2)
+    total_net = round(sum(t.net for t in taken), 2)
+    wins = sum(1 for t in taken if t.net > 0)
+    d_str = target_date.isoformat()
+
+    subject = (
+        f"[BOF 30m Paper · Kite] {d_str} | Trades: {len(taken)} | "
+        f"Net PnL: {'+' if total_net >= 0 else ''}Rs.{total_net:,.2f}"
+    )
+
+    rows_html = []
+    txt_lines = [
+        f"BOF 30m VRZ Kite Paper Trading EOD Report — {d_str}",
+        f"Strategy: PDF-Strict SHORT | 0.1%-0.2% VRZ Band | Extreme SL | 3R Target | Cutoff 14:00 | EOD {cfg.eod_time}",
+        f"FnO Universe: {universe_count} stocks | Taken: {len(taken)} | Wins: {wins} | Net PnL: Rs.{total_net:,.2f}",
+        "",
+    ]
+    for t in taken:
+        trend_lbl = t.trend_label or format_trend_label(t.tr2)
+        net_col = "#16a34a" if t.net >= 0 else "#dc2626"
+        rows_html.append(
+            f"<tr>"
+            f"<td><b>{t.symbol}</b></td>"
+            f"<td>{t.side}</td>"
+            f"<td>{trend_lbl}</td>"
+            f"<td>{t.in_time}</td>"
+            f"<td>{t.out_time}</td>"
+            f"<td>{t.entry:.2f}</td>"
+            f"<td>{t.sl:.2f}</td>"
+            f"<td>{t.tgt:.2f}</td>"
+            f"<td>{t.exit_px:.2f}</td>"
+            f"<td><b>{t.max_fav_pct:+.2f}%</b> / {t.min_adv_pct:+.2f}%<br><small style='color:#6b7280;'>Px Low/High: {t.min_low_pct:+.2f}%..{t.max_high_pct:+.2f}%</small></td>"
+            f"<td>{t.qty}</td>"
+            f"<td>{t.outcome} ({t.r_val:+.2f}R)</td>"
+            f"<td style='color:{net_col};font-weight:700;'>Rs.{t.net:,.2f}</td>"
+            f"</tr>"
+        )
+        txt_lines.append(
+            f"- {t.symbol} [{t.side} | Trend: {trend_lbl}] | Entry {t.entry:.2f} @ {t.in_time} | "
+            f"Exit {t.exit_px:.2f} @ {t.out_time} | SL {t.sl:.2f} | Target {t.tgt:.2f} | "
+            f"Max Fav/Min Adv: {t.max_fav_pct:+.2f}% / {t.min_adv_pct:+.2f}% | "
+            f"Outcome {t.outcome} ({t.r_val:+.2f}R) | Net Rs.{t.net:,.2f}"
+        )
+
+    if not taken:
+        rows_html.append("<tr><td colspan='13' style='text-align:center;padding:16px;color:#6b7280;'>No qualifying SHORT BOF (0.1%-0.2% VRZ band) trades triggered today.</td></tr>")
+        txt_lines.append("No qualifying trades triggered today.")
+
+    eq_line = f"<p><b>Active Compounding Equity:</b> Rs.{equity_after:,.2f}</p>" if equity_after is not None else ""
+    html_body = f"""<!doctype html>
+<html><body style="font-family:Segoe UI,Arial,sans-serif;color:#111827;background:#f9fafb;padding:16px;">
+<div style="max-width:1100px;margin:0 auto;background:#ffffff;border:1px solid #e5e7eb;border-radius:8px;padding:18px;">
+  <h2 style="margin:0 0 6px;">BOF 30m VRZ Kite Paper Trading — EOD Report ({d_str})</h2>
+  <p style="color:#4b5563;font-size:13px;margin:0 0 12px;">
+    Preset: <b>3M Opt (SHORT, 3R, 14:00 Cutoff, Extreme SL)</b> + <b>Near-VRZ Band (0.1%–0.2%)</b> · Feed: <b>Zerodha Kite Live (Zero Yahoo)</b> · Universe: <b>{universe_count} FnO Stocks</b>
+  </p>
+  <p style="font-size:13px;">
+    <b>Taken:</b> {len(taken)} &nbsp;|&nbsp; <b>Wins:</b> {wins} &nbsp;|&nbsp;
+    <b>Gross:</b> Rs.{total_gross:,.2f} &nbsp;|&nbsp; <b>Friction:</b> Rs.{total_fric:,.2f} &nbsp;|&nbsp;
+    <b>Net PnL:</b> <span style="color:{'#16a34a' if total_net >= 0 else '#dc2626'};font-weight:700;">Rs.{total_net:,.2f}</span>
+  </p>
+  {eq_line}
+  <table style="width:100%;border-collapse:collapse;font-size:12px;margin-top:10px;">
+    <thead>
+      <tr style="background:#111827;color:#ffffff;text-align:left;">
+        <th style="padding:7px;">Stock</th><th>Side</th><th>Trend</th><th>Entry Time</th><th>Exit Time</th>
+        <th>Entry</th><th>SL</th><th>Target</th><th>Exit</th>
+        <th>Max / Min % Before Close</th><th>Qty</th><th>Outcome</th><th>Net PnL</th>
+      </tr>
+    </thead>
+    <tbody>
+      {"".join(rows_html)}
+    </tbody>
+  </table>
+  <p style="font-size:12px;color:#4b5563;margin-top:12px;">
+    Attached HTML Charts ({len(chart_paths)}): start from each stock's first active VRZ pivot day through 15:30 IST close with VRZ lines, 5m swing points (SH/SL), trend classification, and entry/SL/target markers.
+  </p>
+</div>
+</body></html>"""
+
+    text_body = "\n".join(txt_lines)
+    (reports_dir / f"eod_report_{d_str}.html").write_text(html_body, encoding="utf-8")
+    (reports_dir / f"eod_report_{d_str}.txt").write_text(text_body, encoding="utf-8")
+
+    recipients = list(cfg.email_recipients) if cfg.email_recipients else ["guna7thirumal@gmail.com", "srikarthikeyan92@gmail.com"]
+    if dry_run or not cfg.send_eod_email:
+        print(f"  [EOD Email] Saved offline reports to {reports_dir} (dry_run={dry_run}).", flush=True)
+        return True
+
+    br = bridge or OpenAlgoKiteBridge(
+        openalgo_dir=cfg.openalgo_dir,
+        env_path=cfg.openalgo_env_path,
+        db_path=cfg.openalgo_db_path,
+        username=cfg.kite_username,
+    )
+    smtp_cfg = br.load_smtp_settings()
+    if not smtp_cfg.user or not smtp_cfg.password:
+        print("  [EOD Email] SMTP credentials missing; offline report saved.", flush=True)
+        return False
+
+    msg = MIMEMultipart("mixed")
+    msg["From"] = smtp_cfg.sender
+    msg["To"] = ", ".join(recipients)
+    msg["Subject"] = subject
+    msg["Date"] = datetime.now(IST).strftime("%a, %d %b %Y %H:%M:%S +0530")
+
+    alt = MIMEMultipart("alternative")
+    alt.attach(MIMEText(text_body, "plain", "utf-8"))
+    alt.attach(MIMEText(html_body, "html", "utf-8"))
+    msg.attach(alt)
+
+    for cp in chart_paths:
+        if cp.exists():
+            part = MIMEBase("text", "html")
+            part.set_payload(cp.read_bytes())
+            encoders.encode_base64(part)
+            part.add_header("Content-Disposition", f'attachment; filename="{cp.name}"')
+            msg.attach(part)
+
+    try:
+        server = smtplib.SMTP(smtp_cfg.host, smtp_cfg.port, timeout=20)
+        server.ehlo()
+        server.starttls()
+        server.ehlo()
+        server.login(smtp_cfg.user, smtp_cfg.password)
+        server.sendmail(smtp_cfg.user, recipients, msg.as_string())
+        server.quit()
+        print(f"  [EOD Email] Sent report + {len(chart_paths)} chart(s) to {', '.join(recipients)}.", flush=True)
+        return True
+    except Exception as exc:
+        print(f"  [EOD Email] SMTP failed ({exc}); offline report archived at {reports_dir}.", flush=True)
+        return False
