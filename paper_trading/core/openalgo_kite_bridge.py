@@ -244,13 +244,39 @@ class OpenAlgoKiteBridge:
         raise RuntimeError("Kite session token is missing/expired and auto_login is disabled.")
 
     def load_zerodha_websocket_class(self):
-        """Load OpenAlgo's `ZerodhaWebSocket` streaming client."""
+        """Load OpenAlgo's `ZerodhaWebSocket` streaming client (with lean shims if OpenAlgo utils/db absent)."""
+        import logging
+        import threading
+        import types
+
         ws_file = self.openalgo_dir / "broker" / "zerodha" / "streaming" / "zerodha_websocket.py"
         if not ws_file.exists():
             raise FileNotFoundError(f"OpenAlgo ZerodhaWebSocket not found at {ws_file}")
         oa_str = str(self.openalgo_dir)
         if oa_str not in sys.path:
             sys.path.insert(0, oa_str)
+
+        # Provide lean stdlib shims when deployed without full OpenAlgo utils/database packages
+        if not (self.openalgo_dir / "utils").exists():
+            utils_pkg = types.ModuleType("utils")
+            utils_log = types.ModuleType("utils.logging")
+            utils_log.get_logger = lambda name: logging.getLogger(name)
+            utils_rt = types.ModuleType("utils.runtime")
+            utils_rt.original = lambda mod_name: threading if mod_name == "threading" else __import__(mod_name)
+            utils_pkg.logging = utils_log
+            utils_pkg.runtime = utils_rt
+            sys.modules.setdefault("utils", utils_pkg)
+            sys.modules.setdefault("utils.logging", utils_log)
+            sys.modules.setdefault("utils.runtime", utils_rt)
+
+        if not (self.openalgo_dir / "database").exists():
+            db_pkg = types.ModuleType("database")
+            auth_db = types.ModuleType("database.auth_db")
+            auth_db.get_auth_token = lambda user_id=None, bypass_cache=False: ":".join(self.read_token_from_db())
+            db_pkg.auth_db = auth_db
+            sys.modules.setdefault("database", db_pkg)
+            sys.modules.setdefault("database.auth_db", auth_db)
+
         spec = importlib.util.spec_from_file_location("openalgo_zerodha_ws", str(ws_file))
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
