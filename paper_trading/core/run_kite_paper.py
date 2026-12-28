@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import gc
 import json
 import subprocess
 import sys
@@ -48,12 +49,55 @@ class ChartingLiveEngine(BOFLiveTradingEngine):
         eod_h, eod_m = map(int, self.cfg.eod_time.split(":"))
         self._eod_min_idx = (eod_h - 9) * 60 + (eod_m - 15)
 
+    def _init_symbols(self, symbols: list[str], warmup_end_before: date) -> None:
+        """Memory-lean per-symbol warmup (fits easily inside 1 GB RAM on t3.micro)."""
+        from datetime import timedelta
+        from live_engine.engine import SymbolOnlineState
+        from live_engine.indicators import create_htf_engine
+
+        has_cache_mgr = hasattr(self.feed, "cache_mgr")
+        end_incl = warmup_end_before - timedelta(days=1)
+        warm_cal = int(self.cfg.warmup_days * 1.55) + 15
+
+        for idx, s in enumerate(symbols, start=1):
+            st_obj = SymbolOnlineState(symbol=s, htf_eng=create_htf_engine(self.cfg.require_2h))
+            self.sym_states[s] = st_obj
+            if has_cache_mgr and s in getattr(self.feed, "inst_by_sym", {}):
+                bars = self.feed.cache_mgr.sync_symbol_5m(
+                    self.feed.inst_by_sym[s], end_incl, warmup_calendar_days=warm_cal
+                )
+                bars_by_day: dict[date, list[Bar1m]] = {}
+                for b in bars:
+                    if b.d_val < warmup_end_before:
+                        bars_by_day.setdefault(b.d_val, []).append(b)
+            else:
+                bars_by_day = self.feed.load_warmup_1m([s], warmup_end_before, self.cfg.warmup_days).get(s, {})
+
+            for d_val in sorted(bars_by_day.keys()):
+                for b in bars_by_day[d_val]:
+                    c5 = st_obj.agg_5m.push_1m(b.d_val, b.m_idx, b.open, b.high, b.low, b.close, b.volume)
+                    if c5 is not None:
+                        st_obj.htf_state = st_obj.htf_eng.update(c5)
+                        st_obj.candles_5m.append(c5)
+                        st_obj.prev_c5 = c5
+                c5_end = st_obj.agg_5m.flush()
+                if c5_end is not None:
+                    st_obj.htf_state = st_obj.htf_eng.update(c5_end)
+                    st_obj.candles_5m.append(c5_end)
+                    st_obj.prev_c5 = c5_end
+                if len(st_obj.candles_5m) > 800:
+                    st_obj.candles_5m = st_obj.candles_5m[-400:]
+
+            if idx % 25 == 0 or idx == len(symbols):
+                gc.collect()
+                print(f"  [KiteWarmup] Primed {idx}/{len(symbols)} stocks", flush=True)
+
     def _on_5m_state(self, sym: str, c5: Candle, htf_state: SRState) -> None:
-        hist = self.history_5m_states.setdefault(sym, [])
-        if not hist or hist[-1][0].timestamp != c5.timestamp:
-            hist.append((c5, htf_state))
-            if len(hist) > 4000:
-                self.history_5m_states[sym] = hist[-3000:]
+        # Only retain today's intraday 5m states in RAM; EOD chart rebuilds prior days from cache_5m on disk
+        if self._cur_day is not None and c5.timestamp.date() == self._cur_day:
+            hist = self.history_5m_states.setdefault(sym, [])
+            if not hist or hist[-1][0].timestamp != c5.timestamp:
+                hist.append((c5, htf_state))
 
     def _on_1m_bar(self, sym: str, d_val: date, bar: Bar1m) -> None:
         self.day_1m_bars.setdefault((sym, d_val), []).append(bar)
@@ -289,9 +333,38 @@ def main() -> None:
     charts_dir = Path(cfg.live_state_dir) / "charts"
     chart_paths: list[Path] = []
     for t in taken:
+        hist_pairs = eng.history_5m_states.get(t.symbol, [])
+        # Reconstruct prior warmup 5m SRStates from cache_5m on disk if not kept in RAM
+        if hist_pairs and all(c.timestamp.date() == run_d for c, _ in hist_pairs) and hasattr(feed, "cache_mgr"):
+            from datetime import timedelta
+            from live_engine.indicators import Candle5mAggregator, create_htf_engine
+            inst = getattr(feed, "inst_by_sym", {}).get(t.symbol)
+            if inst is not None:
+                warm_bars = feed.cache_mgr.sync_symbol_5m(inst, run_d - timedelta(days=1), warmup_calendar_days=int(cfg.warmup_days * 1.55) + 15)
+                agg_tmp = Candle5mAggregator()
+                htf_tmp = create_htf_engine(cfg.require_2h)
+                rebuilt = []
+                last_d_tmp = None
+                for b in warm_bars:
+                    if last_d_tmp is not None and b.d_val != last_d_tmp:
+                        ce = agg_tmp.flush()
+                        if ce is not None:
+                            st_tmp = htf_tmp.update(ce)
+                            rebuilt.append((ce, st_tmp))
+                    last_d_tmp = b.d_val
+                    c5_tmp = agg_tmp.push_1m(b.d_val, b.m_idx, b.open, b.high, b.low, b.close, b.volume)
+                    if c5_tmp is not None:
+                        st_tmp = htf_tmp.update(c5_tmp)
+                        rebuilt.append((c5_tmp, st_tmp))
+                ce = agg_tmp.flush()
+                if ce is not None:
+                    st_tmp = htf_tmp.update(ce)
+                    rebuilt.append((ce, st_tmp))
+                hist_pairs = rebuilt + hist_pairs
+
         cp = build_eod_trade_chart(
             t,
-            eng.history_5m_states.get(t.symbol, []),
+            hist_pairs,
             eng.day_1m_bars.get((t.symbol, run_d), []),
             charts_dir,
             cfg,
