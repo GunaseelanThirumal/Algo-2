@@ -213,7 +213,8 @@ def deploy_to_ec2(ip: str, key_pem: Path) -> None:
         "/home/ubuntu/Algo-2/.venv/bin/pip install --upgrade pip; "
         "/home/ubuntu/Algo-2/.venv/bin/pip install pandas pyarrow requests websocket-client cryptography python-dotenv boto3; "
         "sudo cp /home/ubuntu/Algo-2/paper_trading/deploy/bof-kite-paper.service /etc/systemd/system/bof-kite-paper.service; "
-        "sudo systemctl daemon-reload && sudo systemctl enable bof-kite-paper.service; "
+        "sudo cp /home/ubuntu/Algo-2/paper_trading/deploy/bof-monitor.service /etc/systemd/system/bof-monitor.service; "
+        "sudo systemctl daemon-reload && sudo systemctl enable bof-kite-paper.service bof-monitor.service; "
         "echo DEPLOY_DONE"
     )
     _ssh(ip, key_pem, setup_cmd)

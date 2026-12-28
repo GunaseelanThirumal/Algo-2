@@ -1,0 +1,14 @@
+[Unit]
+Description=BOF 30m Live Paper Trading Web Monitor (Port 5000)
+After=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/home/ubuntu/Algo-2
+ExecStart=/home/ubuntu/Algo-2/.venv/bin/python paper_trading/core/monitor_dashboard.py --port 5000
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
