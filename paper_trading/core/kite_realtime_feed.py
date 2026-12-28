@@ -160,42 +160,48 @@ class KiteRateLimitedClient:
 
 
 class Kite5mCacheManager:
-    """Maintains incremental per-symbol 5m parquet cache purely from Kite Historical API."""
+    """Maintains incremental per-symbol parquet caches (30m for VRZ + recent 5m for swings/speed)."""
 
-    def __init__(self, client: KiteRateLimitedClient, cache_dir: str | Path) -> None:
+    def __init__(self, client: KiteRateLimitedClient, cache_dir: str | Path, interval: str = "5minute", chunk_days: int = 95) -> None:
         self.client = client
         self.cache_dir = Path(cache_dir)
+        self.interval = interval
+        self.chunk_days = chunk_days
         self.cache_dir.mkdir(parents=True, exist_ok=True)
 
     def _sym_path(self, sym: str) -> Path:
         safe = sym.replace("&", "_AND_")
         return self.cache_dir / f"{safe}.parquet"
 
-    def sync_symbol_5m(
-        self, inst: FnOInstrument, end_date_inclusive: date, warmup_calendar_days: int = 380
+    def sync_symbol(
+        self,
+        inst: FnOInstrument,
+        end_date_inclusive: date,
+        warmup_calendar_days: int = 14,
+        start_override: date | None = None,
     ) -> list[Bar1m]:
-        """Incrementally fetch missing 5m bars from Kite up to `end_date_inclusive`."""
+        """Incrementally fetch missing bars (`5minute` or `30minute`) up to `end_date_inclusive`."""
         p = self._sym_path(inst.symbol)
         existing_df = pd.read_parquet(p) if p.exists() else pd.DataFrame()
+        min_keep_d = start_override if start_override is not None else (end_date_inclusive - timedelta(days=warmup_calendar_days))
+        min_keep_str = min_keep_d.isoformat()
+
         last_cached_d: date | None = None
         if not existing_df.empty:
-            last_cached_d = date.fromisoformat(str(existing_df["d_str"].max()))
+            existing_df = existing_df[existing_df["d_str"] >= min_keep_str]
+            if not existing_df.empty:
+                last_cached_d = date.fromisoformat(str(existing_df["d_str"].max()))
 
-        target_start = (
-            (last_cached_d + timedelta(days=1))
-            if last_cached_d is not None
-            else (end_date_inclusive - timedelta(days=warmup_calendar_days))
-        )
-
+        target_start = (last_cached_d + timedelta(days=1)) if last_cached_d is not None else min_keep_d
         new_rows: list[dict] = []
         if target_start <= end_date_inclusive:
             cur = target_start
             while cur <= end_date_inclusive:
-                chunk_end = min(end_date_inclusive, cur + timedelta(days=95))
+                chunk_end = min(end_date_inclusive, cur + timedelta(days=self.chunk_days))
                 dt_from = datetime(cur.year, cur.month, cur.day, 9, 15, 0, tzinfo=IST)
                 dt_to = datetime(chunk_end.year, chunk_end.month, chunk_end.day, 15, 30, 0, tzinfo=IST)
                 try:
-                    bars = self.client.fetch_candles(inst.symbol, inst.instrument_token, "5minute", dt_from, dt_to)
+                    bars = self.client.fetch_candles(inst.symbol, inst.instrument_token, self.interval, dt_from, dt_to)
                     for b in bars:
                         new_rows.append({
                             "d_str": b.d_val.isoformat(),
@@ -214,6 +220,7 @@ class Kite5mCacheManager:
             new_df = pd.DataFrame(new_rows)
             merged = pd.concat([existing_df, new_df], ignore_index=True) if not existing_df.empty else new_df
             merged = merged.drop_duplicates(subset=["d_str", "m_idx"], keep="last").sort_values(["d_str", "m_idx"])
+            merged = merged[merged["d_str"] >= min_keep_str]
             merged.to_parquet(p, index=False)
             df_use = merged
         else:
@@ -221,14 +228,35 @@ class Kite5mCacheManager:
 
         if df_use.empty:
             return []
-        min_keep = (end_date_inclusive - timedelta(days=warmup_calendar_days + 15)).isoformat()
-        sub = df_use[(df_use["d_str"] >= min_keep) & (df_use["d_str"] <= end_date_inclusive.isoformat())]
+        sub = df_use[(df_use["d_str"] >= min_keep_str) & (df_use["d_str"] <= end_date_inclusive.isoformat())]
         out: list[Bar1m] = []
         for r in sub.itertuples(index=False):
             d_val = date.fromisoformat(r.d_str)
             mi = int(r.m_idx)
             out.append(Bar1m(inst.symbol, d_val, mi, min_idx_to_hhmm(mi), float(r.open), float(r.high), float(r.low), float(r.close), float(r.volume)))
         return out
+
+    def sync_symbol_5m(
+        self, inst: FnOInstrument, end_date_inclusive: date, warmup_calendar_days: int = 14
+    ) -> list[Bar1m]:
+        return self.sync_symbol(inst, end_date_inclusive, warmup_calendar_days=warmup_calendar_days)
+
+
+def sync_symbol_30m_and_recent_5m(
+    inst: FnOInstrument,
+    cache_30m: Kite5mCacheManager,
+    cache_5m: Kite5mCacheManager,
+    end_date_inclusive: date,
+    warmup_30m_days: int = 90,
+    warmup_5m_days: int = 7,
+) -> tuple[list[Bar1m], list[Bar1m]]:
+    """Fetch 90d of 30m bars (1 Kite call) for VRZ + last 7 trading days of 5m bars (1 Kite call) for swings/speed."""
+    cal_30m = int(warmup_30m_days * 1.55) + 10
+    cal_5m = int(warmup_5m_days * 1.7) + 4
+    split_5m_start = end_date_inclusive - timedelta(days=cal_5m)
+    bars_30m = cache_30m.sync_symbol(inst, split_5m_start - timedelta(days=1), warmup_calendar_days=cal_30m)
+    bars_5m = cache_5m.sync_symbol(inst, end_date_inclusive, warmup_calendar_days=cal_5m, start_override=split_5m_start)
+    return bars_30m, bars_5m
 
 
 class KiteRealtimeFeed(MarketDataFeed):
@@ -256,7 +284,8 @@ class KiteRealtimeFeed(MarketDataFeed):
         self.api_key = ak
         self.access_token = at
         self.client = KiteRateLimitedClient(ak, at, min_interval_sec=cfg.hist_rate_limit_sec)
-        self.cache_mgr = Kite5mCacheManager(self.client, Path(cfg.live_state_dir) / "cache_5m")
+        self.cache_mgr = Kite5mCacheManager(self.client, Path(cfg.live_state_dir) / "cache_5m", interval="5minute", chunk_days=95)
+        self.cache_30m_mgr = Kite5mCacheManager(self.client, Path(cfg.live_state_dir) / "cache_30m", interval="30minute", chunk_days=190)
 
         # Thread-safe live 1m bar accumulator: {(date, m_idx): {sym: [o,h,l,c,vol]}}
         self._lock = threading.Lock()
@@ -498,7 +527,9 @@ class KiteHistoricalReplayFeed(MarketDataFeed):
             cfg.kite_api_key, cfg.kite_access_token, auto_login=cfg.kite_auto_login
         )
         self.client = KiteRateLimitedClient(ak, at, min_interval_sec=cfg.hist_rate_limit_sec)
-        self.cache_5m = Kite5mCacheManager(self.client, Path(cfg.live_state_dir) / "cache_5m")
+        self.cache_5m = Kite5mCacheManager(self.client, Path(cfg.live_state_dir) / "cache_5m", interval="5minute", chunk_days=95)
+        self.cache_30m_mgr = Kite5mCacheManager(self.client, Path(cfg.live_state_dir) / "cache_30m", interval="30minute", chunk_days=190)
+        self.cache_mgr = self.cache_5m
         self.replay_1m_dir = Path(cfg.live_state_dir) / "cache_1m_replay"
         self.replay_1m_dir.mkdir(parents=True, exist_ok=True)
 

@@ -64,6 +64,8 @@ class LiveEngineConfig:
     min_risk_pct: float = 0.0
     lookback_bars: int = 300
     warmup_days: int = 250
+    warmup_30m_days: int = 90        # Trading days of 30m bars for VRZ warmup in live paper mode
+    warmup_5m_days: int = 7          # Recent trading days of 5m bars for swings & speed (lookback=300)
 
     # Data & Kite Connect Paths / Credentials
     m1_dir: str = r"c:\Guna\Antigravity\AlgoTrading-OpenAlgo\data\research_fresh_cache"

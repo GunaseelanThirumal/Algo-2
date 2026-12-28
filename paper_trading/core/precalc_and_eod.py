@@ -25,7 +25,11 @@ from live_engine.indicators import (
     min_idx_to_dt,
 )
 from live_engine.kite_feed import Bar1m
-from paper_trading.core.kite_realtime_feed import Kite5mCacheManager, KiteRateLimitedClient
+from paper_trading.core.kite_realtime_feed import (
+    Kite5mCacheManager,
+    KiteRateLimitedClient,
+    sync_symbol_30m_and_recent_5m,
+)
 from paper_trading.core.openalgo_kite_bridge import OpenAlgoKiteBridge
 from ttf_reversal.models import ReversalScenario, ReversalSignal, TTFState
 from visualizer import build_verification_html
@@ -61,20 +65,27 @@ def run_eod_precalc(
     )
 
     client = KiteRateLimitedClient(ak, at, min_interval_sec=cfg.hist_rate_limit_sec)
-    cache_mgr = Kite5mCacheManager(client, state_dir / "cache_5m")
+    cache_30m = Kite5mCacheManager(client, state_dir / "cache_30m", interval="30minute", chunk_days=190)
+    cache_5m = Kite5mCacheManager(client, state_dir / "cache_5m", interval="5minute", chunk_days=95)
 
     summary_rows: dict[str, dict] = {}
     precalc_states: dict[str, SymbolOnlineState] = {}
     for idx, inst in enumerate(insts, start=1):
-        bars = cache_mgr.sync_symbol_5m(inst, d_val, warmup_calendar_days=int(cfg.warmup_days * 1.55) + 15)
-        if not bars:
+        bars_30m, bars_5m = sync_symbol_30m_and_recent_5m(
+            inst, cache_30m, cache_5m, d_val,
+            warmup_30m_days=cfg.warmup_30m_days, warmup_5m_days=cfg.warmup_5m_days,
+        )
+        if not bars_30m and not bars_5m:
             continue
         agg = Candle5mAggregator()
         htf_eng = create_htf_engine(cfg.require_2h)
         htf_st: SRState | None = None
         c5_list: list[Candle] = []
+        for b30 in bars_30m:
+            c30 = Candle(min_idx_to_dt(b30.d_val, b30.m_idx), b30.open, b30.high, b30.low, b30.close, b30.volume)
+            htf_st = htf_eng.update(c30)
         last_d: date | None = None
-        for b in bars:
+        for b in bars_5m:
             if last_d is not None and b.d_val != last_d:
                 c_end = agg.flush()
                 if c_end is not None:

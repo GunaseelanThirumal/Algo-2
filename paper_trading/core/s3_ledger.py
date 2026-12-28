@@ -125,8 +125,10 @@ def hydrate_cache_5m_from_s3(
 ) -> int:
     """Download `cache_5m/*.parquet` from S3 if local cache is empty/sparse (e.g., fresh EC2)."""
     cdir = Path(cache_dir)
+    cdir30 = cdir.parent / "cache_30m"
     cdir.mkdir(parents=True, exist_ok=True)
-    if len(list(cdir.glob("*.parquet"))) >= min_local_files:
+    cdir30.mkdir(parents=True, exist_ok=True)
+    if len(list(cdir.glob("*.parquet"))) >= min_local_files and len(list(cdir30.glob("*.parquet"))) >= min_local_files:
         return 0
     s3 = _s3_client(region)
     prefix = f"{strategy_prefix}/cache_5m/"
@@ -137,19 +139,20 @@ def hydrate_cache_5m_from_s3(
             print("  [S3] Hydrated fast boot snapshot precalc_states_latest.pkl", flush=True)
         except Exception:
             pass
-    paginator = s3.get_paginator("list_objects_v2")
     downloaded = 0
-    for page in paginator.paginate(Bucket=bucket, Prefix=prefix):
-        for obj in page.get("Contents", []):
-            key = obj["Key"]
-            if not key.endswith(".parquet"):
-                continue
-            dst = cdir / Path(key).name
-            if not dst.exists():
-                s3.download_file(bucket, key, str(dst))
-                downloaded += 1
+    for sub_pfx, target_dir in ((f"{strategy_prefix}/cache_5m/", cdir), (f"{strategy_prefix}/cache_30m/", cdir30)):
+        paginator = s3.get_paginator("list_objects_v2")
+        for page in paginator.paginate(Bucket=bucket, Prefix=sub_pfx):
+            for obj in page.get("Contents", []):
+                key = obj["Key"]
+                if not key.endswith(".parquet"):
+                    continue
+                dst = target_dir / Path(key).name
+                if not dst.exists():
+                    s3.download_file(bucket, key, str(dst))
+                    downloaded += 1
     if downloaded:
-        print(f"  [S3] Hydrated {downloaded} 5m cache files from s3://{bucket}/{prefix}", flush=True)
+        print(f"  [S3] Hydrated {downloaded} cache files from s3://{bucket}/{strategy_prefix}/", flush=True)
     return downloaded
 
 
@@ -164,14 +167,15 @@ def sync_cache_5m_to_s3(
     if not cdir.exists():
         return 0
     s3 = _s3_client(region)
-    prefix = f"{strategy_prefix}/cache_5m/"
     uploaded = 0
-    for fp in sorted(cdir.glob("*.parquet")):
-        s3.upload_file(str(fp), bucket, f"{prefix}{fp.name}")
-        uploaded += 1
+    for sub_pfx, src_dir in ((f"{strategy_prefix}/cache_5m/", cdir), (f"{strategy_prefix}/cache_30m/", cdir.parent / "cache_30m")):
+        if src_dir.exists():
+            for fp in sorted(src_dir.glob("*.parquet")):
+                s3.upload_file(str(fp), bucket, f"{sub_pfx}{fp.name}")
+                uploaded += 1
     pkl_lp = cdir.parent / "precalc_states_latest.pkl"
     if pkl_lp.exists():
-        s3.upload_file(str(pkl_lp), bucket, f"{prefix}precalc_states_latest.pkl")
+        s3.upload_file(str(pkl_lp), bucket, f"{strategy_prefix}/cache_5m/precalc_states_latest.pkl")
         uploaded += 1
-    print(f"  [S3] Synced {uploaded} 5m cache files to s3://{bucket}/{prefix}", flush=True)
+    print(f"  [S3] Synced {uploaded} cache files (30m+5m+snapshot) to s3://{bucket}/{strategy_prefix}/", flush=True)
     return uploaded

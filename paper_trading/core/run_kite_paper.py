@@ -24,7 +24,11 @@ from live_engine.config import LiveEngineConfig
 from live_engine.engine import ActivePosition, BOFLiveTradingEngine, CompletedTrade
 from paper_trading.core.fno_universe import fetch_live_fno_universe, load_cached_fno_universe
 from live_engine.kite_feed import Bar1m
-from paper_trading.core.kite_realtime_feed import KiteHistoricalReplayFeed, KiteRealtimeFeed
+from paper_trading.core.kite_realtime_feed import (
+    KiteHistoricalReplayFeed,
+    KiteRealtimeFeed,
+    sync_symbol_30m_and_recent_5m,
+)
 from paper_trading.core.openalgo_kite_bridge import OpenAlgoKiteBridge
 from paper_trading.core.precalc_and_eod import (
     apply_real_kite_order_charges,
@@ -105,19 +109,27 @@ class ChartingLiveEngine(BOFLiveTradingEngine):
             except Exception as exc:
                 print(f"  [KiteWarmup] Fast snapshot skipped ({exc}); falling back to full stream.", flush=True)
 
-        has_cache_mgr = hasattr(self.feed, "cache_mgr")
+        has_30m_mgr = hasattr(self.feed, "cache_30m_mgr") and hasattr(self.feed, "cache_mgr")
         end_incl = warmup_end_before - timedelta(days=1)
-        warm_cal = int(self.cfg.warmup_days * 1.55) + 15
 
         for idx, s in enumerate(symbols, start=1):
             st_obj = SymbolOnlineState(symbol=s, htf_eng=create_htf_engine(self.cfg.require_2h))
             self.sym_states[s] = st_obj
-            if has_cache_mgr and s in getattr(self.feed, "inst_by_sym", {}):
-                bars = self.feed.cache_mgr.sync_symbol_5m(
-                    self.feed.inst_by_sym[s], end_incl, warmup_calendar_days=warm_cal
+            if has_30m_mgr and s in getattr(self.feed, "inst_by_sym", {}):
+                bars_30m, bars_5m = sync_symbol_30m_and_recent_5m(
+                    self.feed.inst_by_sym[s],
+                    self.feed.cache_30m_mgr,
+                    self.feed.cache_mgr,
+                    end_incl,
+                    warmup_30m_days=self.cfg.warmup_30m_days,
+                    warmup_5m_days=self.cfg.warmup_5m_days,
                 )
+                from live_engine.indicators import min_idx_to_dt
+                for b30 in bars_30m:
+                    c30 = Candle(min_idx_to_dt(b30.d_val, b30.m_idx), b30.open, b30.high, b30.low, b30.close, b30.volume)
+                    st_obj.htf_state = st_obj.htf_eng.update(c30)
                 bars_by_day: dict[date, list[Bar1m]] = {}
-                for b in bars:
+                for b in bars_5m:
                     if b.d_val < warmup_end_before:
                         bars_by_day.setdefault(b.d_val, []).append(b)
             else:
@@ -140,7 +152,7 @@ class ChartingLiveEngine(BOFLiveTradingEngine):
 
             if idx % 25 == 0 or idx == len(symbols):
                 gc.collect()
-                print(f"  [KiteWarmup] Primed {idx}/{len(symbols)} stocks", flush=True)
+                print(f"  [KiteWarmup] Primed {idx}/{len(symbols)} stocks (30m={self.cfg.warmup_30m_days}d + 5m={self.cfg.warmup_5m_days}d)", flush=True)
 
     def _on_5m_state(self, sym: str, c5: Candle, htf_state: SRState) -> None:
         # Only retain today's intraday 5m states in RAM; EOD chart rebuilds prior days from cache_5m on disk
@@ -387,12 +399,18 @@ def main() -> None:
     for t in taken:
         hist_pairs = eng.history_5m_states.get(t.symbol, [])
         # Reconstruct prior warmup 5m SRStates from cache_5m on disk if not kept in RAM
-        if hist_pairs and all(c.timestamp.date() == run_d for c, _ in hist_pairs) and hasattr(feed, "cache_mgr"):
+        if hist_pairs and all(c.timestamp.date() == run_d for c, _ in hist_pairs) and hasattr(feed, "client"):
             from datetime import timedelta
             from live_engine.indicators import Candle5mAggregator, create_htf_engine
             inst = getattr(feed, "inst_by_sym", {}).get(t.symbol)
             if inst is not None:
-                warm_bars = feed.cache_mgr.sync_symbol_5m(inst, run_d - timedelta(days=1), warmup_calendar_days=int(cfg.warmup_days * 1.55) + 15)
+                # Reconstruct full 5m bars from earliest VRZ pivot day (up to 90d) for complete trade chart
+                st_last = eng.sym_states[t.symbol].htf_state
+                lvs = [*(st_last.highest_levels[:3] if st_last else ()), *(st_last.lowest_levels[:3] if st_last else ())]
+                first_d = min((lv.pivot_time_30m.date() for lv in lvs), default=run_d - timedelta(days=10))
+                dt_from = datetime(first_d.year, first_d.month, first_d.day, 9, 15, 0, tzinfo=IST)
+                dt_to = datetime(run_d.year, run_d.month, run_d.day, 15, 30, 0, tzinfo=IST) - timedelta(days=1)
+                warm_bars = feed.client.fetch_candles(t.symbol, inst.instrument_token, "5minute", dt_from, dt_to) if first_d < run_d else []
                 agg_tmp = Candle5mAggregator()
                 htf_tmp = create_htf_engine(cfg.require_2h)
                 rebuilt = []
