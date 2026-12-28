@@ -32,7 +32,12 @@ from paper_trading.core.precalc_and_eod import (
     send_engine_live_email,
     send_live_paper_eod_email,
 )
-from paper_trading.core.s3_ledger import hydrate_from_s3, sync_to_s3
+from paper_trading.core.s3_ledger import (
+    hydrate_cache_5m_from_s3,
+    hydrate_from_s3,
+    sync_cache_5m_to_s3,
+    sync_to_s3,
+)
 
 IST = ZoneInfo("Asia/Kolkata")
 DEFAULT_PRESET = "paper_trading/presets/pdf_strict_3m_opt_vrz_band_paper.json"
@@ -311,6 +316,8 @@ def main() -> None:
     if args.task == "session":
         if cfg.s3_enabled:
             hydrate_from_s3(cfg.live_state_dir, mode=cfg.mode, bucket=cfg.s3_bucket, strategy_prefix=cfg.s3_strategy_prefix)
+            if cfg.s3_sync_cache:
+                hydrate_cache_5m_from_s3(Path(cfg.live_state_dir) / "cache_5m", bucket=cfg.s3_bucket, strategy_prefix=cfg.s3_strategy_prefix)
         cfg.capital = _load_and_init_equity(cfg, run_d)
         feed = KiteRealtimeFeed(cfg, instruments, bridge=bridge)
         eng = ChartingLiveEngine(cfg, feed)
@@ -396,6 +403,8 @@ def main() -> None:
                 bucket=cfg.s3_bucket, strategy_prefix=cfg.s3_strategy_prefix,
                 chart_paths=chart_paths,
             )
+            if cfg.s3_sync_cache:
+                sync_cache_5m_to_s3(Path(cfg.live_state_dir) / "cache_5m", bucket=cfg.s3_bucket, strategy_prefix=cfg.s3_strategy_prefix)
         if cfg.auto_shutdown_after_eod:
             _trigger_auto_shutdown()
 

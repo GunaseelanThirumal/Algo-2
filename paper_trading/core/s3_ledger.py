@@ -114,3 +114,53 @@ def sync_to_s3(
 
     print(f"  [S3] Synced {uploaded} file(s) to s3://{bucket}/{strategy_prefix}/{sub}/", flush=True)
     return True
+
+
+def hydrate_cache_5m_from_s3(
+    cache_dir: str | Path,
+    bucket: str = DEFAULT_BUCKET,
+    strategy_prefix: str = DEFAULT_PREFIX,
+    region: str = "ap-south-1",
+    min_local_files: int = 50,
+) -> int:
+    """Download `cache_5m/*.parquet` from S3 if local cache is empty/sparse (e.g., fresh EC2)."""
+    cdir = Path(cache_dir)
+    cdir.mkdir(parents=True, exist_ok=True)
+    if len(list(cdir.glob("*.parquet"))) >= min_local_files:
+        return 0
+    s3 = _s3_client(region)
+    prefix = f"{strategy_prefix}/cache_5m/"
+    paginator = s3.get_paginator("list_objects_v2")
+    downloaded = 0
+    for page in paginator.paginate(Bucket=bucket, Prefix=prefix):
+        for obj in page.get("Contents", []):
+            key = obj["Key"]
+            if not key.endswith(".parquet"):
+                continue
+            dst = cdir / Path(key).name
+            if not dst.exists():
+                s3.download_file(bucket, key, str(dst))
+                downloaded += 1
+    if downloaded:
+        print(f"  [S3] Hydrated {downloaded} 5m cache files from s3://{bucket}/{prefix}", flush=True)
+    return downloaded
+
+
+def sync_cache_5m_to_s3(
+    cache_dir: str | Path,
+    bucket: str = DEFAULT_BUCKET,
+    strategy_prefix: str = DEFAULT_PREFIX,
+    region: str = "ap-south-1",
+) -> int:
+    """Upload updated `cache_5m/*.parquet` files to S3 after EOD precalc."""
+    cdir = Path(cache_dir)
+    if not cdir.exists():
+        return 0
+    s3 = _s3_client(region)
+    prefix = f"{strategy_prefix}/cache_5m/"
+    uploaded = 0
+    for fp in sorted(cdir.glob("*.parquet")):
+        s3.upload_file(str(fp), bucket, f"{prefix}{fp.name}")
+        uploaded += 1
+    print(f"  [S3] Synced {uploaded} 5m cache files to s3://{bucket}/{prefix}", flush=True)
+    return uploaded
