@@ -349,7 +349,10 @@ class KiteRealtimeFeed(MarketDataFeed):
         self._ws_client.start()
         if self._ws_client.wait_for_connection(timeout=12.0):
             mode = getattr(WSCls, "MODE_QUOTE", "quote")
-            self._ws_client.subscribe(tokens, mode=mode)
+            if hasattr(self._ws_client, "subscribe_tokens"):
+                self._ws_client.subscribe_tokens(tokens, mode=mode)
+            else:
+                self._ws_client.subscribe(tokens, mode=mode)
             print(f"  [KiteWS] Subscribed {len(tokens)} FnO tokens in `{mode}` mode (0 REST polling).", flush=True)
         else:
             print("  [KiteWS] Connection timeout; batch /quote fallback active.", flush=True)
