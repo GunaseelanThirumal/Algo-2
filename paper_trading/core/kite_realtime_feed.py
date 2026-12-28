@@ -294,6 +294,7 @@ class KiteRealtimeFeed(MarketDataFeed):
         self._last_ltp: dict[str, float] = {}
         self._last_ws_tick_ts: float = 0.0
         self._ws_client = None
+        self.in_backfill: bool = False
         self._on_live_tick: Callable[[str, float, datetime], None] | None = None
 
     def set_tick_callback(self, cb: Callable[[str, float, datetime], None] | None) -> None:
@@ -420,7 +421,6 @@ class KiteRealtimeFeed(MarketDataFeed):
         self, symbols: list[str], start_date: date, end_date: date
     ) -> Iterator[tuple[date, int, str, dict[str, Bar1m]]]:
         tokens = [self.inst_by_sym[s].instrument_token for s in symbols if s in self.inst_by_sym]
-        self._start_websocket(tokens)
         last_emitted_m = -1
         last_quote_poll = 0.0
 
@@ -428,9 +428,16 @@ class KiteRealtimeFeed(MarketDataFeed):
             now_init = datetime.now(IST)
             cur_closed_init = (now_init.hour * 60 + now_init.minute) - (9 * 60 + 15) - 1
             if now_init.date() == start_date and cur_closed_init >= 0:
-                for tup in self._backfill_today_if_late(symbols, start_date, min(374, cur_closed_init)):
-                    last_emitted_m = tup[1]
-                    yield tup
+                self.in_backfill = True
+                try:
+                    for tup in self._backfill_today_if_late(symbols, start_date, min(374, cur_closed_init)):
+                        last_emitted_m = tup[1]
+                        yield tup
+                finally:
+                    self.in_backfill = False
+
+            # Start WebSocket only after backfill finishes so live ticks never race historical replay
+            self._start_websocket(tokens)
 
             while True:
                 now = datetime.now(IST)

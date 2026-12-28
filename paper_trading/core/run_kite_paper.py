@@ -164,6 +164,16 @@ class ChartingLiveEngine(BOFLiveTradingEngine):
     def _on_1m_bar(self, sym: str, d_val: date, bar: Bar1m) -> None:
         self.day_1m_bars.setdefault((sym, d_val), []).append(bar)
 
+    def _detect_pdf_strict_on_5m_close(self, st_obj, c5: Candle, hhmm: str):
+        sig, h_out = super()._detect_pdf_strict_on_5m_close(st_obj, c5, hhmm)
+        if sig is not None and not getattr(self.feed, "in_backfill", False):
+            print(
+                f"  [BAND WATCH] {st_obj.symbol} {hhmm} VRZ={sig.vrz:.2f} "
+                f"band=[{sig.near_lo:.2f}..{sig.near_hi:.2f}] SL={sig.sl:.2f}",
+                flush=True,
+            )
+        return sig, h_out
+
     def _on_trade_closed(self, trade: CompletedTrade) -> None:
         if trade.slot_status == "TAKEN":
             if self.cfg.compound_yearly:

@@ -88,6 +88,7 @@ class LiveEngineConfig:
     ws_enabled: bool = True
     ws_mode: str = "quote"
     tick_band_execution: bool = True
+    allow_backfill_trades: bool = False  # False = mid-day backfill only rebuilds 5m/30m/VRZ state (never places past orders)
     hist_rate_limit_sec: float = 0.36
     quote_fallback_sec: float = 30.0
     send_live_startup_email: bool = True

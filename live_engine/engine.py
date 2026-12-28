@@ -656,6 +656,8 @@ class BOFLiveTradingEngine:
                 st_obj.pending_list = keep_p
 
             entry_candidates.sort(key=lambda x: x[0].mom.priority_score, reverse=True)
+            if getattr(self.feed, "in_backfill", False) and not self.cfg.allow_backfill_trades:
+                entry_candidates = []
             for pend, bar in entry_candidates:
                 if self.cfg.max_concurrent > 0 and len(self.active_positions) >= self.cfg.max_concurrent:
                     self.completed_trades.append(CompletedTrade(
