@@ -130,6 +130,13 @@ def hydrate_cache_5m_from_s3(
         return 0
     s3 = _s3_client(region)
     prefix = f"{strategy_prefix}/cache_5m/"
+    pkl_lp = cdir.parent / "precalc_states_latest.pkl"
+    if not pkl_lp.exists():
+        try:
+            s3.download_file(bucket, f"{strategy_prefix}/cache_5m/precalc_states_latest.pkl", str(pkl_lp))
+            print("  [S3] Hydrated fast boot snapshot precalc_states_latest.pkl", flush=True)
+        except Exception:
+            pass
     paginator = s3.get_paginator("list_objects_v2")
     downloaded = 0
     for page in paginator.paginate(Bucket=bucket, Prefix=prefix):
@@ -161,6 +168,10 @@ def sync_cache_5m_to_s3(
     uploaded = 0
     for fp in sorted(cdir.glob("*.parquet")):
         s3.upload_file(str(fp), bucket, f"{prefix}{fp.name}")
+        uploaded += 1
+    pkl_lp = cdir.parent / "precalc_states_latest.pkl"
+    if pkl_lp.exists():
+        s3.upload_file(str(pkl_lp), bucket, f"{prefix}precalc_states_latest.pkl")
         uploaded += 1
     print(f"  [S3] Synced {uploaded} 5m cache files to s3://{bucket}/{prefix}", flush=True)
     return uploaded

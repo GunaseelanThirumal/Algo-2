@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import pickle
 import smtplib
 from datetime import date, datetime, timedelta
 from email.mime.base import MIMEBase
@@ -14,7 +15,7 @@ from zoneinfo import ZoneInfo
 
 from htf_sr import Candle, HTFLevel, HTFSRConfig, SRState
 from live_engine.config import LiveEngineConfig
-from live_engine.engine import CompletedTrade, format_trend_label
+from live_engine.engine import CompletedTrade, SymbolOnlineState, format_trend_label
 from paper_trading.core.fno_universe import FnOInstrument, fetch_live_fno_universe
 from live_engine.indicators import (
     Candle5mAggregator,
@@ -63,6 +64,7 @@ def run_eod_precalc(
     cache_mgr = Kite5mCacheManager(client, state_dir / "cache_5m")
 
     summary_rows: dict[str, dict] = {}
+    precalc_states: dict[str, SymbolOnlineState] = {}
     for idx, inst in enumerate(insts, start=1):
         bars = cache_mgr.sync_symbol_5m(inst, d_val, warmup_calendar_days=int(cfg.warmup_days * 1.55) + 15)
         if not bars:
@@ -90,6 +92,15 @@ def run_eod_precalc(
 
         if htf_st is None or not c5_list:
             continue
+
+        precalc_states[inst.symbol] = SymbolOnlineState(
+            symbol=inst.symbol,
+            agg_5m=Candle5mAggregator(),
+            htf_eng=htf_eng,
+            htf_state=htf_st,
+            candles_5m=c5_list[-400:],
+            prev_c5=c5_list[-1],
+        )
 
         last_px = c5_list[-1].close
         i_last = len(c5_list) - 1
@@ -139,7 +150,9 @@ def run_eod_precalc(
     txt = json.dumps(payload, indent=2)
     (state_dir / f"precalc_levels_{d_val.isoformat()}.json").write_text(txt, encoding="utf-8")
     (state_dir / "precalc_levels_latest.json").write_text(txt, encoding="utf-8")
-    print(f"  [EOD Precalc] Saved precalculated VRZ/swings/trends for {len(summary_rows)} FnO stocks.", flush=True)
+    with open(state_dir / "precalc_states_latest.pkl", "wb") as pfh:
+        pickle.dump({"as_of_date": d_val.isoformat(), "states": precalc_states}, pfh, protocol=pickle.HIGHEST_PROTOCOL)
+    print(f"  [EOD Precalc] Saved precalculated VRZ/swings/trends + fast boot snapshot for {len(summary_rows)} stocks.", flush=True)
     return payload
 
 

@@ -19,6 +19,7 @@ class LiveEngineConfig:
     # Capital & Sizing
     capital: float = 100000.0
     leverage: float = 4.5
+    use_kite_dynamic_leverage: bool = False  # True = query Kite POST /margins/orders per stock (falls back to leverage)
     sizing_mode: str = "full"        # "full" (capital*leverage) | "risk1" (1% risk cap)
     risk_pct: float = 0.01
     max_concurrent: int = 1          # 0 = unlimited

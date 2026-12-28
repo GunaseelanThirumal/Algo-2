@@ -34,6 +34,7 @@
   "warmup_days": 250,
   "capital": 100000.0,
   "leverage": 4.5,
+  "use_kite_dynamic_leverage": true,
   "sizing_mode": "full",
   "risk_pct": 0.01,
   "max_concurrent": 1,

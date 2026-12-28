@@ -128,6 +128,36 @@ class KiteRateLimitedClient:
             raise RuntimeError(f"Kite /charges/orders failed: {data}")
         return data.get("data", [])
 
+    def fetch_batch_leverages(self, symbols: list[str], chunk_size: int = 50) -> dict[str, float]:
+        """Batch query Zerodha Kite `POST /margins/orders` for exact per-stock MIS leverage multipliers."""
+        out: dict[str, float] = {}
+        for i in range(0, len(symbols), chunk_size):
+            batch = [s.strip().upper() for s in symbols[i : i + chunk_size] if s.strip()]
+            if not batch:
+                continue
+            payload = [
+                {
+                    "exchange": "NSE",
+                    "tradingsymbol": s,
+                    "transaction_type": "BUY",
+                    "variety": "regular",
+                    "product": "MIS",
+                    "order_type": "MARKET",
+                    "quantity": 1,
+                    "price": 0,
+                }
+                for s in batch
+            ]
+            self._pace()
+            resp = self._session.post(f"{KITE_API_BASE}/margins/orders", json=payload, timeout=10)
+            resp.raise_for_status()
+            for item in resp.json().get("data", []):
+                sym = str(item.get("tradingsymbol", "")).upper()
+                lev = float(item.get("leverage") or 0.0)
+                if sym and lev > 0:
+                    out[sym] = round(lev, 2)
+        return out
+
 
 class Kite5mCacheManager:
     """Maintains incremental per-symbol 5m parquet cache purely from Kite Historical API."""

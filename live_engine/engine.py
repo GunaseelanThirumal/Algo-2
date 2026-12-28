@@ -152,6 +152,7 @@ class BOFLiveTradingEngine:
         self.active_positions: dict[str, ActivePosition] = {}
         self.completed_trades: list[CompletedTrade] = []
         self._cur_day: date | None = None
+        self.stock_leverage_cache: dict[str, float] = {}
 
     def _on_5m_state(self, sym: str, c5: Candle, htf_state: SRState) -> None:
         pass
@@ -234,11 +235,12 @@ class BOFLiveTradingEngine:
         if self.cfg.fixed_target_pct > 0:
             return round(fill_px * (1.0 + self.cfg.fixed_target_pct / 100.0) if is_long else fill_px * (1.0 - self.cfg.fixed_target_pct / 100.0), 2)
         return round(fill_px + self.cfg.reward_r * risk_ps if is_long else fill_px - self.cfg.reward_r * risk_ps, 2)
-    def _compute_qty(self, entry: float, sl: float, side: str) -> int:
+    def _compute_qty(self, entry: float, sl: float, side: str, symbol: str = "") -> int:
         risk_ps = (entry - sl) if side == "LONG" else (sl - entry)
         if risk_ps <= 0 or entry <= 0:
             return 0
-        max_qty = int((self.cfg.capital * self.cfg.leverage) // entry)
+        lev = self.stock_leverage_cache.get(symbol, self.cfg.leverage) if symbol else self.cfg.leverage
+        max_qty = int((self.cfg.capital * lev) // entry)
         if self.cfg.sizing_mode == "full":
             return max_qty
         return min(max_qty, int((self.cfg.capital * self.cfg.risk_pct) // max(1e-6, risk_ps)))
@@ -672,7 +674,7 @@ class BOFLiveTradingEngine:
                     continue
 
                 is_long = pend.side == "LONG"
-                qty = self._compute_qty(pend.entry, pend.sl, pend.side)
+                qty = self._compute_qty(pend.entry, pend.sl, pend.side, symbol=pend.symbol)
                 if qty <= 0:
                     continue
 

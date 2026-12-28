@@ -6,6 +6,7 @@ import argparse
 import csv
 import gc
 import json
+import pickle
 import subprocess
 import sys
 import threading
@@ -55,10 +56,54 @@ class ChartingLiveEngine(BOFLiveTradingEngine):
         self._eod_min_idx = (eod_h - 9) * 60 + (eod_m - 15)
 
     def _init_symbols(self, symbols: list[str], warmup_end_before: date) -> None:
-        """Memory-lean per-symbol warmup (fits easily inside 1 GB RAM on t3.micro)."""
+        """Fast precalc snapshot boot (~2s) or memory-lean per-symbol warmup."""
         from datetime import timedelta
         from live_engine.engine import SymbolOnlineState
         from live_engine.indicators import create_htf_engine
+
+        if self.cfg.use_kite_dynamic_leverage and hasattr(self.feed, "client") and hasattr(self.feed.client, "fetch_batch_leverages"):
+            try:
+                self.stock_leverage_cache = self.feed.client.fetch_batch_leverages(symbols)
+                sample = ", ".join(f"{s}:{self.stock_leverage_cache[s]}x" for s in symbols[:4] if s in self.stock_leverage_cache)
+                print(f"  [KiteMargin] Loaded dynamic MIS leverage for {len(self.stock_leverage_cache)} stocks ({sample})", flush=True)
+            except Exception as exc:
+                print(f"  [KiteMargin] Fallback to {self.cfg.leverage}x ({exc})", flush=True)
+
+        # Fast-boot path: reuse EOD-precalculated SymbolOnlineState snapshot if <10 days old and symbols covered
+        pkl_p = Path(self.cfg.live_state_dir) / "precalc_states_latest.pkl"
+        if pkl_p.exists():
+            try:
+                snap = pickle.loads(pkl_p.read_bytes())
+                as_of_d = date.fromisoformat(str(snap.get("as_of_date", "")))
+                states_map = snap.get("states", {})
+                # Only use directly when snapshot is up-to-date right before today (or latest gap <= 4 days)
+                if (warmup_end_before - as_of_d).days in (1, 2, 3, 4) and all(s in states_map for s in symbols):
+                    has_cache_mgr = hasattr(self.feed, "cache_mgr")
+                    end_incl = warmup_end_before - timedelta(days=1)
+                    for s in symbols:
+                        st_obj = states_map[s]
+                        if has_cache_mgr and as_of_d < end_incl and s in getattr(self.feed, "inst_by_sym", {}):
+                            delta_bars = self.feed.cache_mgr.sync_symbol_5m(
+                                self.feed.inst_by_sym[s], end_incl, warmup_calendar_days=(end_incl - as_of_d).days + 2
+                            )
+                            for b in delta_bars:
+                                if as_of_d < b.d_val <= end_incl:
+                                    c5 = st_obj.agg_5m.push_1m(b.d_val, b.m_idx, b.open, b.high, b.low, b.close, b.volume)
+                                    if c5 is not None:
+                                        st_obj.htf_state = st_obj.htf_eng.update(c5)
+                                        st_obj.candles_5m.append(c5)
+                                        st_obj.prev_c5 = c5
+                            ce = st_obj.agg_5m.flush()
+                            if ce is not None:
+                                st_obj.htf_state = st_obj.htf_eng.update(ce)
+                                st_obj.candles_5m.append(ce)
+                                st_obj.prev_c5 = ce
+                        st_obj.candles_5m = st_obj.candles_5m[-400:]
+                        self.sym_states[s] = st_obj
+                    print(f"  [KiteWarmup] Fast-loaded {len(symbols)} precalc states (as_of={as_of_d}) in <2s!", flush=True)
+                    return
+            except Exception as exc:
+                print(f"  [KiteWarmup] Fast snapshot skipped ({exc}); falling back to full stream.", flush=True)
 
         has_cache_mgr = hasattr(self.feed, "cache_mgr")
         end_incl = warmup_end_before - timedelta(days=1)
@@ -186,7 +231,7 @@ class ChartingLiveEngine(BOFLiveTradingEngine):
                     tgt_px = self._resolve_pdf_target(st_obj.candles_5m, pend.side, fill_px, risk_ps)
                     if tgt_px is None:
                         continue
-                    qty = self._compute_qty(fill_px, pend.sl, pend.side)
+                    qty = self._compute_qty(fill_px, pend.sl, pend.side, symbol=sym)
                     if qty <= 0:
                         continue
                     oid = self.feed.place_order(sym, "BUY" if is_long else "SELL", qty, order_type="MARKET", tag="BOF30M_TICK")
