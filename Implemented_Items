@@ -137,3 +137,5 @@
 - **Reports & Local Storage Cleanup Tab (`paper_trading/core/daily_sim_ui.py`, `2026-12-30`):**
   - Moved generated HTML reports, CSVs, and trade charts into a dedicated **Reports & Cleanup** tab displaying file name, type, IST generation timestamp, file size, per-file **Delete**, and bulk cleanup actions (`Clean Reports & CSVs`, `Clean Trade Charts`, `Clean 1m Day Cache`, `Clean All Market Caches`, `Clean Everything`, preserving `saved_rules.json`).
   - Verified `/api/artifacts` reporting `9` report/chart items and `15.4 MB` total local storage (`2.81 MB` 1m day cache, `12.26 MB` 30m+5m warmup cache).
+- **Save As New Rule Validation (`paper_trading/core/daily_sim_ui.py`, `2026-12-30`):**
+  - Replaced `prompt()` with an inline **Custom rule name** input + **Save As New Rule** button and `_validate_custom_rule_name()`, rejecting empty, duplicate, and Live Strategy names (`Live Strategy`, `Live EC2`, etc.) on both frontend and `POST /api/presets` (`400`).

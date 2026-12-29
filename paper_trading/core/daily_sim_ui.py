@@ -213,6 +213,23 @@ class TaskRunnerState:
 STATE = TaskRunnerState()
 
 
+def _validate_custom_rule_name(name: str) -> tuple[bool, str]:
+    clean = " ".join(name.strip().split())
+    if not clean:
+        return False, "Please enter a custom rule name."
+    low = clean.lower()
+    if (
+        "live strategy" in low
+        or "live ec2" in low
+        or low in {"live", "ec2", "ec2 paper", "live paper"}
+    ):
+        return False, "Cannot save using the Live Strategy name. Please enter a different custom name."
+    for p in _load_all_presets():
+        if " ".join(str(p.get("name", "")).strip().lower().split()) == low:
+            return False, f"A rule named '{clean}' already exists. Please choose a new name."
+    return True, clean
+
+
 def _dir_stats(path: Path) -> tuple[int, int]:
     if not path.exists():
         return 0, 0
@@ -406,10 +423,12 @@ HTML_UI = """<!doctype html>
         <h3>Simulation Parameters</h3>
         <div style="margin-bottom:8px;">
           <label>Saved Strategy Rule (Default = Live EC2 Strategy)</label>
-          <div style="display:flex;gap:6px;">
-            <select id="preset_select" onchange="applySelectedPreset()" style="flex:1;"></select>
-            <button class="btn" type="button" onclick="saveCurrentRule()" title="Save current parameters as a reusable preset">Save Rule</button>
+          <select id="preset_select" onchange="applySelectedPreset()"></select>
+          <div style="display:flex;gap:6px;margin-top:6px;">
+            <input id="new_rule_name" placeholder="Custom rule name (not Live Strategy)..." style="flex:1;">
+            <button class="btn" type="button" onclick="saveCurrentRule()">Save As New Rule</button>
           </div>
+          <div id="rule_save_msg" style="font-size:11px;margin-top:4px;display:none;"></div>
         </div>
         <div class="row">
           <div><label>Date Mode</label>
@@ -636,10 +655,25 @@ function applySelectedPreset() {
   updateTargetInputs();
 }
 async function saveCurrentRule() {
-  const name = prompt('Enter a name for this strategy rule preset:');
-  if (!name || !name.trim()) return;
+  const nameEl = document.getElementById('new_rule_name');
+  const msgEl = document.getElementById('rule_save_msg');
+  const name = (nameEl.value || '').trim();
+  const showMsg = (txt, isErr) => {
+    msgEl.textContent = txt;
+    msgEl.style.color = isErr ? '#f87171' : '#4ade80';
+    msgEl.style.display = 'block';
+  };
+  if (!name) {
+    showMsg('Please enter a custom rule name.', true);
+    return;
+  }
+  const low = name.toLowerCase().replace(/\s+/g, ' ');
+  if (low.includes('live strategy') || low.includes('live ec2') || ['live', 'ec2', 'ec2 paper', 'live paper'].includes(low)) {
+    showMsg('Cannot save using the Live Strategy name. Please choose a custom name.', true);
+    return;
+  }
   const rule = {
-    name: name.trim(),
+    name,
     universe_source: document.getElementById('universe_source').value,
     side: document.getElementById('side').value,
     variant: document.getElementById('variant').value,
@@ -664,7 +698,13 @@ async function saveCurrentRule() {
   };
   const r = await fetch('/api/presets', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(rule) });
   const d = await r.json();
-  if (d.ok) await loadPresets(d.id);
+  if (d.ok) {
+    nameEl.value = '';
+    showMsg(`Saved new rule: "${name}"`, false);
+    await loadPresets(d.id);
+  } else {
+    showMsg(d.msg || 'Could not save rule.', true);
+  }
 }
 async function runDailySim() {
   const slRule = document.getElementById('sl_rule').value;
@@ -863,6 +903,10 @@ class DailySimUIHandler(BaseHTTPRequestHandler):
             self._send_json(200, {"ok": ok, "msg": msg})
             return
         if parsed.path == "/api/presets":
+            ok, msg_or_clean = _validate_custom_rule_name(str(body.get("name", "")))
+            if not ok:
+                self._send_json(400, {"ok": False, "msg": msg_or_clean})
+                return
             OUT_DIR.mkdir(parents=True, exist_ok=True)
             existing = []
             if SAVED_RULES_PATH.exists():
@@ -872,6 +916,7 @@ class DailySimUIHandler(BaseHTTPRequestHandler):
                     existing = []
             rid = f"custom_{int(time.time())}"
             body["id"] = rid
+            body["name"] = msg_or_clean
             existing.append(body)
             SAVED_RULES_PATH.write_text(json.dumps(existing, indent=2), encoding="utf-8")
             self._send_json(200, {"ok": True, "id": rid})
