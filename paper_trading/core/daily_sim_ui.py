@@ -667,7 +667,7 @@ async function saveCurrentRule() {
     showMsg('Please enter a custom rule name.', true);
     return;
   }
-  const low = name.toLowerCase().replace(/\s+/g, ' ');
+  const low = name.toLowerCase().replace(/\\s+/g, ' ');
   if (low.includes('live strategy') || low.includes('live ec2') || ['live', 'ec2', 'ec2 paper', 'live paper'].includes(low)) {
     showMsg('Cannot save using the Live Strategy name. Please choose a custom name.', true);
     return;
