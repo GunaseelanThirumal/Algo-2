@@ -173,10 +173,14 @@ class SafeKiteIntervalCache:
             fetched_any = False
             # Allow 4-day calendar slack at leading edge (weekends/holidays) before re-fetching
             if start_d.isoformat() < cov_lo and start_d < min_cached - timedelta(days=4):
-                new_rows.extend(self._fetch_span(inst, start_d, min_cached - timedelta(days=1)))
+                fetch_hi = min(end_d, min_cached - timedelta(days=1))
+                if start_d <= fetch_hi:
+                    new_rows.extend(self._fetch_span(inst, start_d, fetch_hi))
                 fetched_any = True
             if end_d.isoformat() > cov_hi and end_d > max_cached:
-                new_rows.extend(self._fetch_span(inst, max_cached + timedelta(days=1), end_d))
+                fetch_lo = max(start_d, max_cached + timedelta(days=1))
+                if fetch_lo <= end_d:
+                    new_rows.extend(self._fetch_span(inst, fetch_lo, end_d))
                 fetched_any = True
             if fetched_any:
                 self._checked[inst.symbol] = [min(cov_lo, start_d.isoformat()), max(cov_hi, end_d.isoformat())]
@@ -322,14 +326,17 @@ class DailyKite1mFeed(MarketDataFeed):
             self._day_fetch_stats[cur_d] = {"source": "local_cache", "downloaded": 0, "rows": len(df)}
             return df
 
-        # Check legacy local m1_bars_YYYY.parquet first if Kite client unavailable or date is old
-        if self.client is None:
+        # Prefer local m1_bars_YYYY.parquet when available for historical dates (avoids Kite API calls)
+        if not self.refresh_1m:
             local_df = self._load_local_m1_parquet_day(missing_syms, cur_d)
             if not local_df.empty:
                 df = pd.concat([df, local_df], ignore_index=True) if not df.empty else local_df
                 df = df.drop_duplicates(subset=["symbol", "m_idx"], keep="last")
                 df.to_parquet(day_pq, index=False)
                 self._day_fetch_stats[cur_d] = {"source": "local_m1_dir", "downloaded": 0, "rows": len(df)}
+                return df
+
+        if self.client is None:
             return df
 
         # Probe up to 3 liquid symbols first so NSE market holidays skip in ~1s instead of 222 API calls
