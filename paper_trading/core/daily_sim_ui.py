@@ -36,6 +36,87 @@ from live_engine.config import LiveEngineConfig
 IST = ZoneInfo("Asia/Kolkata")
 DEFAULT_PRESET = ROOT / "paper_trading" / "presets" / "pdf_strict_3m_opt_vrz_band_paper.json"
 OUT_DIR = ROOT / "output" / "daily_sim"
+SAVED_RULES_PATH = OUT_DIR / "saved_rules.json"
+
+
+def _cfg_to_ui_rule(cfg: LiveEngineConfig, name: str, rule_id: str, compare_ec2: bool = True) -> dict:
+    if cfg.pdf_sl_mode == "extreme":
+        sl_rule = "extreme"
+    elif cfg.sl_anchor == "vrz":
+        sl_rule = "vrz_pct"
+    else:
+        sl_rule = "bo_pct"
+
+    if cfg.target_mode == "swing_prev":
+        tgt_ui_mode = "swing_prev"
+        tgt_val = cfg.reward_r
+    elif cfg.fixed_target_pct > 0:
+        tgt_ui_mode = "fixed_pct"
+        tgt_val = cfg.fixed_target_pct
+    else:
+        tgt_ui_mode = "r_mult"
+        tgt_val = cfg.reward_r
+
+    return {
+        "id": rule_id,
+        "name": name,
+        "universe_source": cfg.universe_source,
+        "side": cfg.side,
+        "variant": cfg.variant,
+        "vrz_min_pct": round(cfg.entry_vrz_min_pct * 100.0, 4),
+        "vrz_max_pct": round(cfg.entry_vrz_max_pct * 100.0, 4),
+        "sl_rule": sl_rule,
+        "sl_pct": cfg.sl_pct,
+        "target_ui_mode": tgt_ui_mode,
+        "target_val": tgt_val,
+        "swing_min_pct": cfg.target_swing_min_pct,
+        "swing_max_pct": cfg.target_swing_max_pct,
+        "min_risk_pct": cfg.min_risk_pct,
+        "min_breakout_speed": cfg.min_breakout_speed,
+        "cutoff_time": cfg.cutoff_time,
+        "eod_time": cfg.eod_time,
+        "capital": cfg.capital,
+        "max_concurrent": cfg.max_concurrent,
+        "use_kite_dynamic_leverage": cfg.use_kite_dynamic_leverage,
+        "compound_yearly": cfg.compound_yearly,
+        "use_kite_charges": True,
+        "compare_ec2": compare_ec2,
+    }
+
+
+def _load_all_presets() -> list[dict]:
+    live_cfg = LiveEngineConfig.from_json(DEFAULT_PRESET)
+    presets = [
+        _cfg_to_ui_rule(live_cfg, "Live Strategy (EC2 Paper — 3M Opt 3R + 0.1%-0.2% VRZ)", "live_ec2", compare_ec2=True),
+        {
+            **_cfg_to_ui_rule(live_cfg, "VRZ Line + 0.50% Fixed SL (SHORT, 3R)", "vrz_sl_05pct", compare_ec2=False),
+            "sl_rule": "vrz_pct",
+            "sl_pct": 0.50,
+        },
+        {
+            **_cfg_to_ui_rule(live_cfg, "All-Sides Fixed 3.0% Target (15:00 Cutoff)", "all_fixed_3pct", compare_ec2=False),
+            "side": "ALL",
+            "target_ui_mode": "fixed_pct",
+            "target_val": 3.0,
+            "cutoff_time": "15:00",
+        },
+        {
+            **_cfg_to_ui_rule(live_cfg, "All-Sides Previous 5m Swing Target (0.7%-4.0%)", "all_swing_prev", compare_ec2=False),
+            "side": "ALL",
+            "target_ui_mode": "swing_prev",
+            "swing_min_pct": 0.7,
+            "swing_max_pct": 4.0,
+            "cutoff_time": "15:00",
+        },
+    ]
+    if SAVED_RULES_PATH.exists():
+        try:
+            custom = json.loads(SAVED_RULES_PATH.read_text(encoding="utf-8"))
+            if isinstance(custom, list):
+                presets.extend(custom)
+        except Exception:
+            pass
+    return presets
 
 
 class TaskRunnerState:
@@ -217,6 +298,13 @@ HTML_UI = """<!doctype html>
     <div class="grid">
       <div class="card">
         <h3>Simulation Parameters</h3>
+        <div style="margin-bottom:8px;">
+          <label>Saved Strategy Rule (Default = Live EC2 Strategy)</label>
+          <div style="display:flex;gap:6px;">
+            <select id="preset_select" onchange="applySelectedPreset()" style="flex:1;"></select>
+            <button class="btn" type="button" onclick="saveCurrentRule()" title="Save current parameters as a reusable preset">Save Rule</button>
+          </div>
+        </div>
         <div class="row">
           <div><label>Date Mode</label>
             <select id="date_mode" onchange="toggleDateMode()">
@@ -249,8 +337,28 @@ HTML_UI = """<!doctype html>
           <div><label>VRZ Band Max %</label><input type="number" step="0.01" id="vrz_max" value="0.20"></div>
         </div>
         <div class="row">
-          <div><label>SL Mode</label><select id="pdf_sl_mode"><option value="extreme">extreme</option><option value="anchor_pct">anchor_pct</option></select></div>
-          <div><label>Reward R (0 = Fixed%)</label><input type="number" step="0.5" id="reward_r" value="3.0"></div>
+          <div><label>Stop-Loss Rule</label>
+            <select id="sl_rule" onchange="updateSlLabel()">
+              <option value="extreme">Extreme Candle (Live Default)</option>
+              <option value="vrz_pct">VRZ Line + Fixed %</option>
+              <option value="bo_pct">Breakout Candle + Fixed %</option>
+            </select>
+          </div>
+          <div><label id="sl_pct_lbl">SL Buffer (%)</label><input type="number" step="0.05" id="sl_pct" value="0.00"></div>
+        </div>
+        <div class="row">
+          <div><label>Target Type (Convertible)</label>
+            <select id="target_ui_mode" onchange="updateTargetInputs()">
+              <option value="r_mult">Risk Multiple (R)</option>
+              <option value="fixed_pct">Fixed Target (%)</option>
+              <option value="swing_prev">Previous 5m Swing</option>
+            </select>
+          </div>
+          <div id="tgt_val_box"><label id="tgt_val_lbl">Reward Multiple (R)</label><input type="number" step="0.25" id="target_val" value="3.0"></div>
+        </div>
+        <div id="swing_box" class="row" style="display:none;">
+          <div><label>Swing Target Min %</label><input type="number" step="0.1" id="swing_min_pct" value="0.7"></div>
+          <div><label>Swing Target Max %</label><input type="number" step="0.1" id="swing_max_pct" value="4.0"></div>
         </div>
         <div class="row">
           <div><label>Min Risk %</label><input type="number" step="0.05" id="min_risk_pct" value="0.50"></div>
@@ -264,9 +372,9 @@ HTML_UI = """<!doctype html>
           <div><label>Capital (Rs)</label><input type="number" step="1000" id="capital" value="100000"></div>
           <div><label>Max Concurrent</label><input type="number" id="max_concurrent" value="1"></div>
         </div>
-        <div class="row">
-          <div><label>Warmup Mode</label><select id="warmup_mode"><option value="30m_5m">30m_5m (90d+7d EC2)</option><option value="full_5m">full_5m (250d)</option></select></div>
-          <div><label>Fixed Target %</label><input type="number" step="0.5" id="fixed_target_pct" value="0.0"></div>
+        <div style="margin-bottom:8px;">
+          <label>Warmup Mode</label>
+          <select id="warmup_mode"><option value="30m_5m">30m_5m (90d+7d EC2)</option><option value="full_5m">full_5m (250d)</option></select>
         </div>
         <div class="chks">
           <label><input type="checkbox" id="use_kite_dynamic_leverage" checked> Dynamic Kite Lev</label>
@@ -351,7 +459,102 @@ function toggleDateMode() {
   document.getElementById('single_box').style.display = m === 'single' ? 'block' : 'none';
   document.getElementById('range_box').style.display = m === 'range' ? 'grid' : 'none';
 }
+function updateSlLabel() {
+  const r = document.getElementById('sl_rule').value;
+  document.getElementById('sl_pct_lbl').textContent = r === 'vrz_pct' ? 'Fixed SL % from VRZ' : (r === 'bo_pct' ? 'Fixed SL % from BO' : 'Extra SL Buffer (%)');
+}
+function updateTargetInputs() {
+  const tm = document.getElementById('target_ui_mode').value;
+  const valBox = document.getElementById('tgt_val_box');
+  const swBox = document.getElementById('swing_box');
+  const lbl = document.getElementById('tgt_val_lbl');
+  if (tm === 'swing_prev') {
+    valBox.style.display = 'none';
+    swBox.style.display = 'grid';
+  } else {
+    valBox.style.display = 'block';
+    swBox.style.display = 'none';
+    lbl.textContent = tm === 'fixed_pct' ? 'Fixed Target Move (%)' : 'Reward Multiple (R)';
+  }
+}
+let PRESETS = [];
+async function loadPresets(selectId = 'live_ec2') {
+  const r = await fetch('/api/presets');
+  const d = await r.json();
+  PRESETS = d.presets || [];
+  const sel = document.getElementById('preset_select');
+  sel.innerHTML = PRESETS.map(p => `<option value="${p.id}">${p.name}</option>`).join('');
+  sel.value = PRESETS.some(p => p.id === selectId) ? selectId : (PRESETS[0]?.id || 'live_ec2');
+  applySelectedPreset();
+}
+function applySelectedPreset() {
+  const id = document.getElementById('preset_select').value;
+  const p = PRESETS.find(x => x.id === id);
+  if (!p) return;
+  document.getElementById('universe_source').value = p.universe_source || 'fno_n100';
+  document.getElementById('side').value = p.side || 'SHORT';
+  document.getElementById('variant').value = p.variant || 'all';
+  document.getElementById('vrz_min').value = p.vrz_min_pct ?? 0.10;
+  document.getElementById('vrz_max').value = p.vrz_max_pct ?? 0.20;
+  document.getElementById('sl_rule').value = p.sl_rule || 'extreme';
+  document.getElementById('sl_pct').value = p.sl_pct ?? 0.0;
+  document.getElementById('target_ui_mode').value = p.target_ui_mode || 'r_mult';
+  document.getElementById('target_val').value = p.target_val ?? 3.0;
+  document.getElementById('swing_min_pct').value = p.swing_min_pct ?? 0.7;
+  document.getElementById('swing_max_pct').value = p.swing_max_pct ?? 4.0;
+  document.getElementById('min_risk_pct').value = p.min_risk_pct ?? 0.50;
+  document.getElementById('min_breakout_speed').value = p.min_breakout_speed ?? 0.70;
+  document.getElementById('cutoff_time').value = p.cutoff_time || '14:00';
+  document.getElementById('eod_time').value = p.eod_time || '15:10';
+  document.getElementById('capital').value = p.capital ?? 100000;
+  document.getElementById('max_concurrent').value = p.max_concurrent ?? 1;
+  document.getElementById('use_kite_dynamic_leverage').checked = p.use_kite_dynamic_leverage !== false;
+  document.getElementById('compound_yearly').checked = p.compound_yearly !== false;
+  document.getElementById('use_kite_charges').checked = p.use_kite_charges !== false;
+  document.getElementById('compare_ec2').checked = p.compare_ec2 !== false;
+  updateSlLabel();
+  updateTargetInputs();
+}
+async function saveCurrentRule() {
+  const name = prompt('Enter a name for this strategy rule preset:');
+  if (!name || !name.trim()) return;
+  const rule = {
+    name: name.trim(),
+    universe_source: document.getElementById('universe_source').value,
+    side: document.getElementById('side').value,
+    variant: document.getElementById('variant').value,
+    vrz_min_pct: parseFloat(document.getElementById('vrz_min').value),
+    vrz_max_pct: parseFloat(document.getElementById('vrz_max').value),
+    sl_rule: document.getElementById('sl_rule').value,
+    sl_pct: parseFloat(document.getElementById('sl_pct').value),
+    target_ui_mode: document.getElementById('target_ui_mode').value,
+    target_val: parseFloat(document.getElementById('target_val').value),
+    swing_min_pct: parseFloat(document.getElementById('swing_min_pct').value),
+    swing_max_pct: parseFloat(document.getElementById('swing_max_pct').value),
+    min_risk_pct: parseFloat(document.getElementById('min_risk_pct').value),
+    min_breakout_speed: parseFloat(document.getElementById('min_breakout_speed').value),
+    cutoff_time: document.getElementById('cutoff_time').value,
+    eod_time: document.getElementById('eod_time').value,
+    capital: parseFloat(document.getElementById('capital').value),
+    max_concurrent: parseInt(document.getElementById('max_concurrent').value, 10),
+    use_kite_dynamic_leverage: document.getElementById('use_kite_dynamic_leverage').checked,
+    compound_yearly: document.getElementById('compound_yearly').checked,
+    use_kite_charges: document.getElementById('use_kite_charges').checked,
+    compare_ec2: document.getElementById('compare_ec2').checked,
+  };
+  const r = await fetch('/api/presets', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(rule) });
+  const d = await r.json();
+  if (d.ok) await loadPresets(d.id);
+}
 async function runDailySim() {
+  const slRule = document.getElementById('sl_rule').value;
+  const pdf_sl_mode = slRule === 'extreme' ? 'extreme' : 'anchor_pct';
+  const sl_anchor = slRule === 'vrz_pct' ? 'vrz' : 'bo';
+  const tgtModeUi = document.getElementById('target_ui_mode').value;
+  const tgtVal = parseFloat(document.getElementById('target_val').value) || 0;
+  const target_mode = tgtModeUi === 'swing_prev' ? 'swing_prev' : 'fixed_or_r';
+  const fixed_target_pct = tgtModeUi === 'fixed_pct' ? tgtVal : 0.0;
+  const reward_r = tgtModeUi === 'r_mult' ? tgtVal : 3.0;
   const payload = {
     date_mode: document.getElementById('date_mode').value,
     single_date: document.getElementById('single_date').value,
@@ -363,9 +566,14 @@ async function runDailySim() {
     variant: document.getElementById('variant').value,
     vrz_min_pct: parseFloat(document.getElementById('vrz_min').value) / 100.0,
     vrz_max_pct: parseFloat(document.getElementById('vrz_max').value) / 100.0,
-    pdf_sl_mode: document.getElementById('pdf_sl_mode').value,
-    reward_r: parseFloat(document.getElementById('reward_r').value),
-    fixed_target_pct: parseFloat(document.getElementById('fixed_target_pct').value),
+    pdf_sl_mode,
+    sl_anchor,
+    sl_pct: parseFloat(document.getElementById('sl_pct').value) || 0.0,
+    target_mode,
+    reward_r,
+    fixed_target_pct,
+    swing_min_pct: parseFloat(document.getElementById('swing_min_pct').value) || 0.7,
+    swing_max_pct: parseFloat(document.getElementById('swing_max_pct').value) || 4.0,
     min_risk_pct: parseFloat(document.getElementById('min_risk_pct').value),
     min_breakout_speed: parseFloat(document.getElementById('min_breakout_speed').value),
     cutoff_time: document.getElementById('cutoff_time').value,
@@ -434,6 +642,7 @@ async function refreshArtifacts() {
   } catch (e) {}
 }
 setInterval(() => { pollStatus(); refreshArtifacts(); }, 1500);
+loadPresets('live_ec2');
 pollStatus(); refreshArtifacts();
 </script>
 </body></html>"""
@@ -471,6 +680,9 @@ class DailySimUIHandler(BaseHTTPRequestHandler):
             cfg = LiveEngineConfig.from_json(DEFAULT_PRESET)
             self._send_json(200, _fetch_ec2_snapshot(cfg))
             return
+        if parsed.path == "/api/presets":
+            self._send_json(200, {"presets": _load_all_presets()})
+            return
         if parsed.path.startswith("/files/"):
             rel = parsed.path[len("/files/") :].lstrip("/")
             target = (OUT_DIR / rel).resolve()
@@ -501,6 +713,20 @@ class DailySimUIHandler(BaseHTTPRequestHandler):
             ok, msg = STATE.start_ledger_server()
             self._send_json(200, {"ok": ok, "msg": msg})
             return
+        if parsed.path == "/api/presets":
+            OUT_DIR.mkdir(parents=True, exist_ok=True)
+            existing = []
+            if SAVED_RULES_PATH.exists():
+                try:
+                    existing = json.loads(SAVED_RULES_PATH.read_text(encoding="utf-8"))
+                except Exception:
+                    existing = []
+            rid = f"custom_{int(time.time())}"
+            body["id"] = rid
+            existing.append(body)
+            SAVED_RULES_PATH.write_text(json.dumps(existing, indent=2), encoding="utf-8")
+            self._send_json(200, {"ok": True, "id": rid})
+            return
         if parsed.path == "/api/run_sim":
             cmd = [sys.executable, "paper_trading/core/daily_simulator.py"]
             if body.get("date_mode") == "single":
@@ -514,8 +740,13 @@ class DailySimUIHandler(BaseHTTPRequestHandler):
                 "--entry-vrz-min-pct", str(body.get("vrz_min_pct", 0.001)),
                 "--entry-vrz-max-pct", str(body.get("vrz_max_pct", 0.002)),
                 "--pdf-sl-mode", str(body.get("pdf_sl_mode", "extreme")),
+                "--sl-anchor", str(body.get("sl_anchor", "bo")),
+                "--sl-pct", str(body.get("sl_pct", 0.0)),
+                "--target-mode", str(body.get("target_mode", "fixed_or_r")),
                 "--reward-r", str(body.get("reward_r", 3.0)),
                 "--fixed-target-pct", str(body.get("fixed_target_pct", 0.0)),
+                "--target-swing-min-pct", str(body.get("swing_min_pct", 0.7)),
+                "--target-swing-max-pct", str(body.get("swing_max_pct", 4.0)),
                 "--min-risk-pct", str(body.get("min_risk_pct", 0.5)),
                 "--min-breakout-speed", str(body.get("min_breakout_speed", 0.7)),
                 "--cutoff-time", str(body.get("cutoff_time", "14:00")),

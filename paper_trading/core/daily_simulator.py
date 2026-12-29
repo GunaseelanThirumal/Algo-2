@@ -949,6 +949,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--pdf-max-bof-per-level", type=int, default=None)
     p.add_argument("--pdf-check-entry-bar-exit", action=argparse.BooleanOptionalAction, default=None)
     p.add_argument("--target-mode", choices=["fixed_or_r", "swing_prev"], default=None)
+    p.add_argument("--target-swing-min-pct", type=float, default=None)
+    p.add_argument("--target-swing-max-pct", type=float, default=None)
     p.add_argument("--fixed-target-pct", type=float, default=None)
     p.add_argument("--reward-r", type=float, default=None)
     p.add_argument("--min-risk-pct", type=float, default=None)
@@ -977,7 +979,7 @@ def _apply_cli_overrides(cfg: LiveEngineConfig, args: argparse.Namespace) -> Liv
         "max_concurrent", "compound_yearly", "bof_rule", "variant", "side", "require_2h",
         "entry_offset_pct", "entry_vrz_min_pct", "entry_vrz_max_pct", "sl_anchor", "sl_pct",
         "pdf_sl_mode", "pdf_max_bem_pct", "pdf_max_bof_per_level", "pdf_check_entry_bar_exit",
-        "target_mode", "fixed_target_pct", "reward_r", "min_risk_pct", "min_trend_control",
+        "target_mode", "target_swing_min_pct", "target_swing_max_pct", "fixed_target_pct", "reward_r", "min_risk_pct", "min_trend_control",
         "min_breakout_speed", "max_breakout_speed", "min_ext_ratio", "max_pullback_pct",
         "start_time", "cutoff_time", "eod_time", "warmup_days", "warmup_30m_days", "warmup_5m_days",
     )
