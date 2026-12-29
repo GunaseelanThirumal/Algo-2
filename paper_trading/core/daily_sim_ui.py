@@ -144,7 +144,7 @@ class TaskRunnerState:
         est_mb = round((warm_bars + m1_bars) * 160 / (1024 * 1024), 1)
         return {
             "held": True,
-            "label": f"RAM: Holding {key[0]}..{key[1]} ({len(key[4])} stocks, {m1_bars:,} 1m bars, ~{est_mb} MB)",
+            "label": f"RAM: Holding {key[0]}..{key[1]} ({len(key[-1])} stocks, {m1_bars:,} 1m bars, ~{est_mb} MB)",
             "est_mb": est_mb,
         }
 

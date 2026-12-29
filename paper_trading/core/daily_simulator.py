@@ -18,6 +18,7 @@ Features:
 from __future__ import annotations
 
 import argparse
+import copy as copy_mod
 import csv
 import gc
 import io
@@ -528,6 +529,14 @@ class DailySimulatorEngine(BOFLiveTradingEngine):
                     print(f"  [KiteMargin] Fallback to fixed {self.cfg.leverage}x ({exc})", flush=True)
 
         t0 = time_mod.time()
+        if ram_ref is not None and ram_ref.get("primed_states") and not self.record_charts:
+            primed_map = ram_ref["primed_states"]
+            if all(s in primed_map for s in symbols):
+                for sym in symbols:
+                    self.sym_states[sym] = copy_mod.deepcopy(primed_map[sym])
+                print(f"  [Warmup] Cloned {len(symbols)}/{len(symbols)} pre-primed states from RAM ({time_mod.time() - t0:.2f}s)", flush=True)
+                return
+
         for idx, sym in enumerate(symbols, start=1):
             st_obj = SymbolOnlineState(symbol=sym, htf_eng=create_htf_engine(self.cfg.require_2h))
             self.sym_states[sym] = st_obj
@@ -568,6 +577,9 @@ class DailySimulatorEngine(BOFLiveTradingEngine):
                         f"  [Warmup] Primed {idx}/{len(symbols)} stocks ({self.feed.warmup_mode}, {time_mod.time() - t0:.1f}s)",
                         flush=True,
                     )
+
+        if ram_ref is not None and not self.record_charts:
+            ram_ref["primed_states"] = {s: copy_mod.deepcopy(self.sym_states[s]) for s in symbols}
 
     def _on_5m_state(self, sym: str, c5: Candle, htf_state: SRState) -> None:
         if self.record_charts:
@@ -1116,7 +1128,7 @@ def run_simulation(args: argparse.Namespace, ram_holder: dict | None = None) -> 
         fallback_replay_dir=Path(cfg.live_state_dir) / "cache_1m_replay",
     )
     if ram_holder is not None:
-        ram_key = (start_d.isoformat(), end_d.isoformat(), cfg.universe_source, args.warmup_mode, tuple(symbols))
+        ram_key = (start_d.isoformat(), end_d.isoformat(), cfg.universe_source, args.warmup_mode, cfg.require_2h, tuple(symbols))
         was_hit = ram_holder.get("key") == ram_key and not args.refresh_1m
         feed: DailyKite1mFeed = RamPinnedFeed(base_feed, ram_holder, ram_key)
         if was_hit:
