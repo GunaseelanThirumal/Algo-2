@@ -1,0 +1,588 @@
+"""Local Web UI for Daily Strategy Simulator, EC2 Parity Checker & Reusable Tools Hub.
+
+Starts a zero-dependency local HTTP server (`http://127.0.0.1:8780/`) where you can:
+1. Run `paper_trading/core/daily_simulator.py` for any single date or date range with
+   configurable strategy/execution/sizing parameters and live streaming console output.
+2. View generated HTML reports, CSV ledgers, EC2 S3 parity status, and TradingView charts.
+3. Launch or run reusable workspace tools (`live_engine/ledger_server.py`,
+   `live_engine/run_engine.py`, EC2 S3 ledger viewer, `eod-prep`, and `pytest tests/`).
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import io
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+import webbrowser
+from collections import deque
+from datetime import datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+from zoneinfo import ZoneInfo
+
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from live_engine.config import LiveEngineConfig
+
+IST = ZoneInfo("Asia/Kolkata")
+DEFAULT_PRESET = ROOT / "paper_trading" / "presets" / "pdf_strict_3m_opt_vrz_band_paper.json"
+OUT_DIR = ROOT / "output" / "daily_sim"
+
+
+class TaskRunnerState:
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.proc: subprocess.Popen | None = None
+        self.running: bool = False
+        self.task_name: str = ""
+        self.started_at: str = ""
+        self.exit_code: int | None = None
+        self.logs: deque[str] = deque(maxlen=1500)
+        self.ledger_proc: subprocess.Popen | None = None
+
+    def start_job(self, name: str, cmd: list[str]) -> tuple[bool, str]:
+        with self.lock:
+            if self.running and self.proc is not None and self.proc.poll() is None:
+                return False, f"Job '{self.task_name}' is already running."
+            self.running = True
+            self.task_name = name
+            self.started_at = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S IST")
+            self.exit_code = None
+            self.logs.clear()
+            self.logs.append(f"$ {' '.join(cmd)}")
+
+        def _reader() -> None:
+            try:
+                env = dict(os.environ)
+                env["PYTHONUNBUFFERED"] = "1"
+                proc = subprocess.Popen(
+                    cmd,
+                    cwd=str(ROOT),
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    bufsize=1,
+                    env=env,
+                )
+                with self.lock:
+                    self.proc = proc
+                assert proc.stdout is not None
+                for line in proc.stdout:
+                    with self.lock:
+                        self.logs.append(line.rstrip("\r\n"))
+                rc = proc.wait()
+                with self.lock:
+                    self.exit_code = rc
+                    self.running = False
+                    self.logs.append(f"[DONE] Exit code={rc}")
+            except Exception as exc:
+                with self.lock:
+                    self.exit_code = -1
+                    self.running = False
+                    self.logs.append(f"[ERROR] {exc}")
+
+        threading.Thread(target=_reader, daemon=True).start()
+        return True, "Started"
+
+    def stop_job(self) -> tuple[bool, str]:
+        with self.lock:
+            if self.proc is not None and self.proc.poll() is None:
+                self.proc.terminate()
+                self.logs.append("[STOPPED] Terminated by user.")
+                self.running = False
+                return True, "Stopped"
+            return False, "No active job."
+
+    def start_ledger_server(self) -> tuple[bool, str]:
+        with self.lock:
+            if self.ledger_proc is not None and self.ledger_proc.poll() is None:
+                return True, "Already running on http://127.0.0.1:8765/"
+            self.ledger_proc = subprocess.Popen(
+                [sys.executable, "live_engine/ledger_server.py"],
+                cwd=str(ROOT),
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            return True, "Started on http://127.0.0.1:8765/"
+
+    def snapshot(self) -> dict:
+        with self.lock:
+            return {
+                "running": self.running,
+                "task_name": self.task_name,
+                "started_at": self.started_at,
+                "exit_code": self.exit_code,
+                "logs": list(self.logs),
+                "ledger_running": self.ledger_proc is not None and self.ledger_proc.poll() is None,
+            }
+
+
+STATE = TaskRunnerState()
+
+
+def _list_sim_artifacts() -> dict:
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    reports = sorted((p.name for p in OUT_DIR.glob("sim_report_*.html")), reverse=True)
+    csvs = sorted((p.name for p in OUT_DIR.glob("sim_trades_*.csv")), reverse=True)
+    charts: list[str] = []
+    cdir = OUT_DIR / "charts"
+    if cdir.exists():
+        charts = sorted(
+            (str(p.relative_to(OUT_DIR)).replace("\\", "/") for p in cdir.rglob("*.html")),
+            reverse=True,
+        )
+    return {"reports": reports[:30], "csvs": csvs[:30], "charts": charts[:50]}
+
+
+def _fetch_ec2_snapshot(cfg: LiveEngineConfig) -> dict:
+    try:
+        import boto3
+        from botocore.config import Config as BotoConfig
+
+        s3 = boto3.client("s3", region_name="ap-south-1", config=BotoConfig(connect_timeout=5, read_timeout=10, retries={"max_attempts": 2}))
+        pfx = f"{cfg.s3_strategy_prefix}/paper"
+        state_obj = json.loads(s3.get_object(Bucket=cfg.s3_bucket, Key=f"{pfx}/state.json")["Body"].read().decode("utf-8"))
+        ledger_raw = s3.get_object(Bucket=cfg.s3_bucket, Key=f"{pfx}/ledger.csv")["Body"].read().decode("utf-8")
+        rows = list(csv.DictReader(io.StringIO(ledger_raw)))
+        last_d = state_obj.get("last_date", "")
+        eod_txt = ""
+        if last_d:
+            try:
+                eod_txt = s3.get_object(Bucket=cfg.s3_bucket, Key=f"{pfx}/daily/{last_d}/eod_report_{last_d}.txt")["Body"].read().decode("utf-8")
+            except Exception:
+                pass
+        return {"ok": True, "state": state_obj, "trades": rows[-30:], "eod_txt": eod_txt}
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+HTML_UI = """<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BOF 30m Daily Simulator &amp; Tools Hub</title>
+<style>
+  :root { --bg:#0b1120; --panel:#111827; --border:#1f2937; --text:#e5e7eb; --muted:#9ca3af; --accent:#2563eb; --ok:#16a34a; --err:#dc2626; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:Segoe UI,system-ui,sans-serif; background:var(--bg); color:var(--text); padding:16px; }
+  .wrap { max-width:1360px; margin:0 auto; }
+  .hdr { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; margin-bottom:14px; }
+  h1 { font-size:20px; margin:0; }
+  .tabs { display:flex; gap:8px; margin-bottom:14px; }
+  .tab { background:var(--panel); border:1px solid var(--border); color:var(--text); padding:8px 14px; border-radius:8px; cursor:pointer; font-weight:600; font-size:13px; }
+  .tab.active { background:var(--accent); border-color:var(--accent); color:#fff; }
+  .grid { display:grid; grid-template-columns: 380px 1fr; gap:14px; }
+  @media (max-width: 980px) { .grid { grid-template-columns:1fr; } }
+  .card { background:var(--panel); border:1px solid var(--border); border-radius:10px; padding:14px; margin-bottom:14px; }
+  .card h3 { margin:0 0 10px; font-size:14px; color:#f9fafb; border-bottom:1px solid var(--border); padding-bottom:6px; }
+  .row { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:8px; }
+  label { display:block; font-size:11px; color:var(--muted); margin-bottom:3px; }
+  input, select { width:100%; background:#030712; color:var(--text); border:1px solid #374151; border-radius:6px; padding:6px 8px; font-size:12px; }
+  .chks { display:grid; grid-template-columns:1fr 1fr; gap:6px; margin:8px 0; font-size:12px; }
+  .chks label { display:flex; align-items:center; gap:6px; color:var(--text); font-size:12px; margin:0; cursor:pointer; }
+  .chks input { width:auto; }
+  .btn { background:#1f2937; color:#fff; border:1px solid #374151; border-radius:7px; padding:8px 12px; cursor:pointer; font-size:12px; font-weight:600; text-decoration:none; display:inline-block; }
+  .btn.primary { background:var(--accent); border-color:var(--accent); }
+  .btn.danger { background:var(--err); border-color:var(--err); }
+  .btn.ok { background:var(--ok); border-color:var(--ok); }
+  .btn:disabled { opacity:.5; cursor:not-allowed; }
+  #console { background:#020617; border:1px solid var(--border); border-radius:8px; padding:10px; height:320px; overflow-y:auto; font-family:Consolas,monospace; font-size:12px; line-height:1.45; white-space:pre-wrap; }
+  .list-links a { display:inline-block; margin:3px 6px 3px 0; padding:4px 8px; background:#030712; border:1px solid #374151; border-radius:6px; color:#93c5fd; font-size:12px; text-decoration:none; }
+  .list-links a:hover { border-color:#60a5fa; }
+  .tool-grid { display:grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap:12px; }
+  pre.box { background:#020617; border:1px solid var(--border); border-radius:8px; padding:10px; font-size:12px; overflow-x:auto; white-space:pre-wrap; }
+</style></head><body><div class="wrap">
+  <div class="hdr">
+    <h1>BOF 30m Daily Simulator &amp; Strategy Tools Hub</h1>
+    <div style="font-size:12px;color:var(--muted);">
+      <span id="statusBadge">Idle</span> &nbsp;|&nbsp;
+      <a class="btn" href="http://13.206.150.21:5000/" target="_blank">EC2 Live Monitor</a>
+    </div>
+  </div>
+  <div class="tabs">
+    <button class="tab active" onclick="showTab('sim', this)">Daily Simulator &amp; EC2 Parity</button>
+    <button class="tab" onclick="showTab('tools', this)">Reusable Scripts &amp; EC2 S3</button>
+  </div>
+
+  <div id="tab-sim">
+    <div class="grid">
+      <div class="card">
+        <h3>Simulation Parameters</h3>
+        <div class="row">
+          <div><label>Date Mode</label>
+            <select id="date_mode" onchange="toggleDateMode()">
+              <option value="single">Single Date</option>
+              <option value="range" selected>Date Range</option>
+            </select>
+          </div>
+          <div><label>Universe</label>
+            <select id="universe_source">
+              <option value="fno_n100" selected>FnO + Nifty 100</option>
+              <option value="fno">FnO Only</option>
+              <option value="ec2_s3">EC2 S3 Snapshot</option>
+            </select>
+          </div>
+        </div>
+        <div id="single_box" style="display:none;margin-bottom:8px;">
+          <label>Date</label><input type="date" id="single_date">
+        </div>
+        <div id="range_box" class="row">
+          <div><label>Start Date</label><input type="date" id="start_date"></div>
+          <div><label>End Date</label><input type="date" id="end_date"></div>
+        </div>
+        <div style="margin-bottom:8px;"><label>Symbols (optional comma-separated, blank = full universe)</label><input id="symbols" placeholder="e.g. YESBANK,HDFCAMC"></div>
+        <div class="row">
+          <div><label>Side</label><select id="side"><option value="SHORT">SHORT</option><option value="ALL">ALL</option><option value="LONG">LONG</option></select></div>
+          <div><label>Variant</label><select id="variant"><option value="all">all</option><option value="a2">a2</option><option value="a5">a5</option><option value="a6">a6</option><option value="pdf_regime">pdf_regime</option></select></div>
+        </div>
+        <div class="row">
+          <div><label>VRZ Band Min %</label><input type="number" step="0.01" id="vrz_min" value="0.10"></div>
+          <div><label>VRZ Band Max %</label><input type="number" step="0.01" id="vrz_max" value="0.20"></div>
+        </div>
+        <div class="row">
+          <div><label>SL Mode</label><select id="pdf_sl_mode"><option value="extreme">extreme</option><option value="anchor_pct">anchor_pct</option></select></div>
+          <div><label>Reward R (0 = Fixed%)</label><input type="number" step="0.5" id="reward_r" value="3.0"></div>
+        </div>
+        <div class="row">
+          <div><label>Min Risk %</label><input type="number" step="0.05" id="min_risk_pct" value="0.50"></div>
+          <div><label>Min Speed (x)</label><input type="number" step="0.1" id="min_breakout_speed" value="0.70"></div>
+        </div>
+        <div class="row">
+          <div><label>Cutoff Time</label><input id="cutoff_time" value="14:00"></div>
+          <div><label>EOD Time</label><input id="eod_time" value="15:10"></div>
+        </div>
+        <div class="row">
+          <div><label>Capital (Rs)</label><input type="number" step="1000" id="capital" value="100000"></div>
+          <div><label>Max Concurrent</label><input type="number" id="max_concurrent" value="1"></div>
+        </div>
+        <div class="row">
+          <div><label>Warmup Mode</label><select id="warmup_mode"><option value="30m_5m">30m_5m (90d+7d EC2)</option><option value="full_5m">full_5m (250d)</option></select></div>
+          <div><label>Fixed Target %</label><input type="number" step="0.5" id="fixed_target_pct" value="0.0"></div>
+        </div>
+        <div class="chks">
+          <label><input type="checkbox" id="use_kite_dynamic_leverage" checked> Dynamic Kite Lev</label>
+          <label><input type="checkbox" id="compound_yearly" checked> Compound Yearly</label>
+          <label><input type="checkbox" id="use_kite_charges" checked> Real Kite Charges</label>
+          <label><input type="checkbox" id="compare_ec2" checked> Compare EC2 S3</label>
+          <label><input type="checkbox" id="check_consistency"> Backtest Consistency</label>
+          <label><input type="checkbox" id="charts"> Generate Charts</label>
+          <label><input type="checkbox" id="refresh_1m"> Refresh 1m Cache</label>
+          <label><input type="checkbox" id="offline"> Offline Cache Only</label>
+        </div>
+        <div style="display:flex;gap:8px;margin-top:10px;">
+          <button class="btn primary" id="runBtn" onclick="runDailySim()" style="flex:1;">Run Daily Simulation</button>
+          <button class="btn danger" onclick="stopJob()">Stop</button>
+        </div>
+      </div>
+
+      <div>
+        <div class="card">
+          <h3>Live Execution Console</h3>
+          <div id="console">Ready. Configure date or range and click "Run Daily Simulation".</div>
+        </div>
+        <div class="card">
+          <h3>Generated Reports, Ledgers &amp; Charts (<code>output/daily_sim/</code>)</h3>
+          <div style="margin-bottom:6px;font-size:12px;color:var(--muted);">HTML Reports:</div>
+          <div class="list-links" id="reportsList"></div>
+          <div style="margin:8px 0 6px;font-size:12px;color:var(--muted);">CSV Trade Files:</div>
+          <div class="list-links" id="csvsList"></div>
+          <div style="margin:8px 0 6px;font-size:12px;color:var(--muted);">Trade Charts:</div>
+          <div class="list-links" id="chartsList"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="tab-tools" style="display:none;">
+    <div class="tool-grid">
+      <div class="card">
+        <h3>10Y Micro-Cache Ledger Server</h3>
+        <p style="font-size:12px;color:var(--muted);">Starts <code>live_engine/ledger_server.py</code> (port 8765) for 10-year strategy exploration &amp; charts.</p>
+        <button class="btn primary" onclick="startLedger()">Start / Open Ledger UI (:8765)</button>
+      </div>
+      <div class="card">
+        <h3>Backtest Engine (<code>live_engine/run_engine.py</code>)</h3>
+        <div class="row">
+          <div><label>Start Date</label><input type="date" id="bt_start" value="2026-11-01"></div>
+          <div><label>End Date</label><input type="date" id="bt_end" value="2026-12-01"></div>
+        </div>
+        <button class="btn primary" onclick="runTool('backtest')">Run Backtest (Parquet)</button>
+      </div>
+      <div class="card">
+        <h3>EC2 Paper S3 Snapshot &amp; EOD Precalc</h3>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button class="btn ok" onclick="loadEc2Snapshot()">Fetch EC2 S3 Ledger</button>
+          <button class="btn" onclick="runTool('eod_prep')">Run Local EOD Precalc</button>
+          <button class="btn" onclick="runTool('pytest')">Run Causal Tests (pytest)</button>
+        </div>
+      </div>
+    </div>
+    <div class="card">
+      <h3>Tool Output / EC2 S3 Snapshot</h3>
+      <pre class="box" id="ec2Box">Click "Fetch EC2 S3 Ledger" or run any tool above.</pre>
+    </div>
+  </div>
+</div>
+
+<script>
+const todayIso = new Date(Date.now() + 5.5*3600*1000).toISOString().slice(0,10);
+const yestIso = new Date(Date.now() + 5.5*3600*1000 - 86400*1000).toISOString().slice(0,10);
+document.getElementById('single_date').value = todayIso;
+document.getElementById('start_date').value = yestIso;
+document.getElementById('end_date').value = todayIso;
+
+function showTab(name, el) {
+  document.getElementById('tab-sim').style.display = name === 'sim' ? 'block' : 'none';
+  document.getElementById('tab-tools').style.display = name === 'tools' ? 'block' : 'none';
+  document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
+  if (el) el.classList.add('active');
+}
+function toggleDateMode() {
+  const m = document.getElementById('date_mode').value;
+  document.getElementById('single_box').style.display = m === 'single' ? 'block' : 'none';
+  document.getElementById('range_box').style.display = m === 'range' ? 'grid' : 'none';
+}
+async function runDailySim() {
+  const payload = {
+    date_mode: document.getElementById('date_mode').value,
+    single_date: document.getElementById('single_date').value,
+    start_date: document.getElementById('start_date').value,
+    end_date: document.getElementById('end_date').value,
+    universe_source: document.getElementById('universe_source').value,
+    symbols: document.getElementById('symbols').value,
+    side: document.getElementById('side').value,
+    variant: document.getElementById('variant').value,
+    vrz_min_pct: parseFloat(document.getElementById('vrz_min').value) / 100.0,
+    vrz_max_pct: parseFloat(document.getElementById('vrz_max').value) / 100.0,
+    pdf_sl_mode: document.getElementById('pdf_sl_mode').value,
+    reward_r: parseFloat(document.getElementById('reward_r').value),
+    fixed_target_pct: parseFloat(document.getElementById('fixed_target_pct').value),
+    min_risk_pct: parseFloat(document.getElementById('min_risk_pct').value),
+    min_breakout_speed: parseFloat(document.getElementById('min_breakout_speed').value),
+    cutoff_time: document.getElementById('cutoff_time').value,
+    eod_time: document.getElementById('eod_time').value,
+    capital: parseFloat(document.getElementById('capital').value),
+    max_concurrent: parseInt(document.getElementById('max_concurrent').value, 10),
+    warmup_mode: document.getElementById('warmup_mode').value,
+    use_kite_dynamic_leverage: document.getElementById('use_kite_dynamic_leverage').checked,
+    compound_yearly: document.getElementById('compound_yearly').checked,
+    use_kite_charges: document.getElementById('use_kite_charges').checked,
+    compare_ec2: document.getElementById('compare_ec2').checked,
+    check_consistency: document.getElementById('check_consistency').checked,
+    charts: document.getElementById('charts').checked,
+    refresh_1m: document.getElementById('refresh_1m').checked,
+    offline: document.getElementById('offline').checked,
+  };
+  const r = await fetch('/api/run_sim', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload) });
+  const d = await r.json();
+  if (!d.ok) alert(d.msg);
+  pollStatus();
+}
+async function runTool(kind) {
+  const payload = { kind, bt_start: document.getElementById('bt_start').value, bt_end: document.getElementById('bt_end').value };
+  const r = await fetch('/api/run_tool', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload) });
+  const d = await r.json();
+  if (!d.ok) alert(d.msg);
+  else { showTab('sim', document.querySelectorAll('.tab')[0]); pollStatus(); }
+}
+async function stopJob() { await fetch('/api/stop', { method:'POST' }); pollStatus(); }
+async function startLedger() {
+  const r = await fetch('/api/start_ledger', { method:'POST' });
+  const d = await r.json();
+  if (d.ok) window.open('http://127.0.0.1:8765/', '_blank');
+  else alert(d.msg);
+}
+async function loadEc2Snapshot() {
+  document.getElementById('ec2Box').textContent = 'Fetching EC2 S3 ledger...';
+  const r = await fetch('/api/ec2_s3');
+  const d = await r.json();
+  if (!d.ok) { document.getElementById('ec2Box').textContent = 'Error: ' + d.error; return; }
+  document.getElementById('ec2Box').textContent =
+    '=== EC2 state.json ===\\n' + JSON.stringify(d.state, null, 2) +
+    '\\n\\n=== Latest EOD Report ===\\n' + (d.eod_txt || '(none)') +
+    '\\n\\n=== Recent Ledger Rows ===\\n' + JSON.stringify(d.trades, null, 2);
+}
+async function pollStatus() {
+  try {
+    const r = await fetch('/api/status');
+    const d = await r.json();
+    const sb = document.getElementById('statusBadge');
+    sb.textContent = d.running ? ('RUNNING: ' + d.task_name) : (d.exit_code !== null ? ('Last: ' + d.task_name + ' (exit=' + d.exit_code + ')') : 'Idle');
+    sb.style.color = d.running ? '#60a5fa' : (d.exit_code === 0 ? '#4ade80' : '#9ca3af');
+    document.getElementById('runBtn').disabled = d.running;
+    const c = document.getElementById('console');
+    c.textContent = d.logs.join('\\n') || 'Ready.';
+    c.scrollTop = c.scrollHeight;
+  } catch (e) {}
+}
+async function refreshArtifacts() {
+  try {
+    const r = await fetch('/api/artifacts');
+    const d = await r.json();
+    document.getElementById('reportsList').innerHTML = d.reports.map(f => `<a href="/files/${f}" target="_blank">${f}</a>`).join('') || '<span style="color:#6b7280;font-size:12px;">None yet</span>';
+    document.getElementById('csvsList').innerHTML = d.csvs.map(f => `<a href="/files/${f}" target="_blank">${f}</a>`).join('') || '<span style="color:#6b7280;font-size:12px;">None yet</span>';
+    document.getElementById('chartsList').innerHTML = d.charts.map(f => `<a href="/files/${f}" target="_blank">${f}</a>`).join('') || '<span style="color:#6b7280;font-size:12px;">None yet</span>';
+  } catch (e) {}
+}
+setInterval(() => { pollStatus(); refreshArtifacts(); }, 1500);
+pollStatus(); refreshArtifacts();
+</script>
+</body></html>"""
+
+
+class DailySimUIHandler(BaseHTTPRequestHandler):
+    def log_message(self, fmt: str, *args) -> None:
+        return
+
+    def _send_json(self, code: int, obj: dict) -> None:
+        raw = json.dumps(obj).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def do_GET(self) -> None:
+        parsed = urlparse(self.path)
+        if parsed.path == "/":
+            body = HTML_UI.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if parsed.path == "/api/status":
+            self._send_json(200, STATE.snapshot())
+            return
+        if parsed.path == "/api/artifacts":
+            self._send_json(200, _list_sim_artifacts())
+            return
+        if parsed.path == "/api/ec2_s3":
+            cfg = LiveEngineConfig.from_json(DEFAULT_PRESET)
+            self._send_json(200, _fetch_ec2_snapshot(cfg))
+            return
+        if parsed.path.startswith("/files/"):
+            rel = parsed.path[len("/files/") :].lstrip("/")
+            target = (OUT_DIR / rel).resolve()
+            if not str(target).startswith(str(OUT_DIR.resolve())) or not target.is_file():
+                self.send_error(404)
+                return
+            ctype = "text/html; charset=utf-8" if target.suffix == ".html" else "text/csv; charset=utf-8"
+            raw = target.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+            return
+        self.send_error(404)
+
+    def do_POST(self) -> None:
+        parsed = urlparse(self.path)
+        length = int(self.headers.get("Content-Length", "0") or 0)
+        raw = self.rfile.read(length).decode("utf-8") if length > 0 else "{}"
+        body = json.loads(raw) if raw.strip() else {}
+
+        if parsed.path == "/api/stop":
+            ok, msg = STATE.stop_job()
+            self._send_json(200, {"ok": ok, "msg": msg})
+            return
+        if parsed.path == "/api/start_ledger":
+            ok, msg = STATE.start_ledger_server()
+            self._send_json(200, {"ok": ok, "msg": msg})
+            return
+        if parsed.path == "/api/run_sim":
+            cmd = [sys.executable, "paper_trading/core/daily_simulator.py"]
+            if body.get("date_mode") == "single":
+                cmd += ["--date", str(body.get("single_date", ""))]
+            else:
+                cmd += ["--start-date", str(body.get("start_date", "")), "--end-date", str(body.get("end_date", ""))]
+            cmd += [
+                "--universe-source", str(body.get("universe_source", "fno_n100")),
+                "--side", str(body.get("side", "SHORT")),
+                "--variant", str(body.get("variant", "all")),
+                "--entry-vrz-min-pct", str(body.get("vrz_min_pct", 0.001)),
+                "--entry-vrz-max-pct", str(body.get("vrz_max_pct", 0.002)),
+                "--pdf-sl-mode", str(body.get("pdf_sl_mode", "extreme")),
+                "--reward-r", str(body.get("reward_r", 3.0)),
+                "--fixed-target-pct", str(body.get("fixed_target_pct", 0.0)),
+                "--min-risk-pct", str(body.get("min_risk_pct", 0.5)),
+                "--min-breakout-speed", str(body.get("min_breakout_speed", 0.7)),
+                "--cutoff-time", str(body.get("cutoff_time", "14:00")),
+                "--eod-time", str(body.get("eod_time", "15:10")),
+                "--capital", str(body.get("capital", 100000.0)),
+                "--max-concurrent", str(body.get("max_concurrent", 1)),
+                "--warmup-mode", str(body.get("warmup_mode", "30m_5m")),
+            ]
+            if str(body.get("symbols", "")).strip():
+                cmd += ["--symbols", str(body["symbols"]).strip()]
+            cmd.append("--use-kite-dynamic-leverage" if body.get("use_kite_dynamic_leverage", True) else "--no-use-kite-dynamic-leverage")
+            cmd.append("--compound-yearly" if body.get("compound_yearly", True) else "--no-compound-yearly")
+            cmd.append("--use-kite-charges" if body.get("use_kite_charges", True) else "--no-use-kite-charges")
+            cmd.append("--compare-ec2" if body.get("compare_ec2", True) else "--no-compare-ec2")
+            cmd.append("--check-backtest-consistency" if body.get("check_consistency", True) else "--no-check-backtest-consistency")
+            if body.get("charts"):
+                cmd.append("--charts")
+            if body.get("refresh_1m"):
+                cmd.append("--refresh-1m")
+            if body.get("offline"):
+                cmd.append("--offline")
+            ok, msg = STATE.start_job("Daily Simulator", cmd)
+            self._send_json(200, {"ok": ok, "msg": msg})
+            return
+
+        if parsed.path == "/api/run_tool":
+            kind = body.get("kind")
+            if kind == "backtest":
+                cmd = [
+                    sys.executable, "live_engine/run_engine.py",
+                    "--config", "paper_trading/presets/pdf_strict_3m_opt_vrz_band_paper.json",
+                    "--start-date", str(body.get("bt_start", "2026-11-01")),
+                    "--end-date", str(body.get("bt_end", "2026-12-01")),
+                ]
+                ok, msg = STATE.start_job("Backtest Engine (run_engine.py)", cmd)
+            elif kind == "eod_prep":
+                cmd = [sys.executable, "paper_trading/core/run_kite_paper.py", "--task", "eod-prep"]
+                ok, msg = STATE.start_job("EOD Precalc", cmd)
+            elif kind == "pytest":
+                cmd = [sys.executable, "-m", "pytest", "-q", "tests"]
+                ok, msg = STATE.start_job("Causal Tests (pytest)", cmd)
+            else:
+                ok, msg = False, f"Unknown tool: {kind}"
+            self._send_json(200, {"ok": ok, "msg": msg})
+            return
+
+        self.send_error(404)
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(description="Local Web UI for Daily Simulator & Strategy Tools")
+    p.add_argument("--host", default="127.0.0.1")
+    p.add_argument("--port", type=int, default=8780)
+    p.add_argument("--no-browser", action="store_true", default=False)
+    args = p.parse_args()
+
+    srv = ThreadingHTTPServer((args.host, args.port), DailySimUIHandler)
+    url = f"http://{args.host}:{args.port}/"
+    print(f"[DailySimUI] Listening on {url}", flush=True)
+    if not args.no_browser:
+        threading.Timer(0.8, lambda: webbrowser.open(url)).start()
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        print("\n[DailySimUI] Shutting down...", flush=True)
+        srv.server_close()
+
+
+if __name__ == "__main__":
+    main()
