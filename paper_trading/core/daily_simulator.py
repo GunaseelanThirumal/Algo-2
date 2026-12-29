@@ -61,6 +61,7 @@ from paper_trading.core.fno_universe import (
 from paper_trading.core.kite_realtime_feed import KiteRateLimitedClient
 from paper_trading.core.openalgo_kite_bridge import OpenAlgoKiteBridge
 from paper_trading.core.precalc_and_eod import (
+    annotate_band_watches,
     apply_real_kite_order_charges,
     build_eod_trade_chart,
 )
@@ -470,6 +471,7 @@ class DailySimulatorEngine(BOFLiveTradingEngine):
         self._day_trade_start_idx = 0
         self.history_5m_states: dict[str, list[tuple[Candle, SRState]]] = {}
         self.day_1m_bars: dict[tuple[str, date], list[Bar1m]] = {}
+        self._watch_syms_by_day: dict[date, set[str]] = {}
         self.band_watches: list[dict] = []
         self.daily_equity_log: list[dict] = []
 
@@ -538,16 +540,19 @@ class DailySimulatorEngine(BOFLiveTradingEngine):
             if self.cfg.compound_yearly:
                 self.cfg.capital = self._base_capital
                 self._day_start_equity = self._base_capital
-        if self.record_charts:
+        if self.record_charts or sym in self._watch_syms_by_day.get(d_val, ()):
             self.day_1m_bars.setdefault((sym, d_val), []).append(bar)
 
     def _detect_pdf_strict_on_5m_close(self, st_obj: SymbolOnlineState, c5: Candle, hhmm: str):
         sig, h_out = super()._detect_pdf_strict_on_5m_close(st_obj, c5, hhmm)
         if sig is not None:
+            self._watch_syms_by_day.setdefault(sig.d_val, set()).add(st_obj.symbol)
             self.band_watches.append({
                 "date": sig.d_val.isoformat(),
                 "symbol": st_obj.symbol,
                 "time": hhmm,
+                "bo_time": sig.bo_hhmm,
+                "fail_close_min": (int(hhmm[:2]) * 60 + int(hhmm[3:])) - (9 * 60 + 15),
                 "side": sig.side,
                 "vrz": sig.vrz,
                 "near_lo": sig.near_lo,
@@ -850,9 +855,10 @@ def _write_html_report(
 
     watch_rows = "".join(
         f"<tr><td>{w['date']}</td><td>{w['time']}</td><td><b>{w['symbol']}</b></td><td>{w['side']}</td><td>{w['trend']}</td>"
-        f"<td>{w['vrz']:.2f}</td><td>{w['near_lo']:.2f}..{w['near_hi']:.2f}</td><td>{w['sl']:.2f}</td><td>{w['rel_mom']:.2f}x</td></tr>"
+        f"<td>{w['vrz']:.2f}</td><td>{w['near_lo']:.2f}..{w['near_hi']:.2f}</td><td>{w['sl']:.2f}</td><td>{w['rel_mom']:.2f}x</td>"
+        f"<td><b>{w.get('status','-')}</b></td><td>{w.get('reason','-')}</td></tr>"
         for w in band_watches
-    ) or "<tr><td colspan='9' style='text-align:center;color:#6b7280;padding:10px;'>No 5m BOF band watches triggered.</td></tr>"
+    ) or "<tr><td colspan='11' style='text-align:center;color:#6b7280;padding:10px;'>No 5m BOF band watches triggered.</td></tr>"
 
     html = f"""<!doctype html>
 <html><head><meta charset="utf-8"><title>Daily Simulator Report {start_d}..{end_d}</title>
@@ -883,8 +889,8 @@ def _write_html_report(
   <table><thead><tr><th>Date</th><th>Start Equity</th><th>Taken</th><th>Skipped</th><th>Gross</th><th>Friction</th><th>Net PnL</th><th>End Equity</th></tr></thead><tbody>{day_rows}</tbody></table>
   <h3>Local Sim vs EC2 Live Paper Parity</h3>
   <table><thead><tr><th>Date</th><th>Stock</th><th>Side</th><th>Status</th><th>Notes</th></tr></thead><tbody>{parity_rows}</tbody></table>
-  <h3>All Qualifying 5m BOF Band Watches ({len(band_watches)})</h3>
-  <table><thead><tr><th>Date</th><th>Time</th><th>Stock</th><th>Side</th><th>Trend</th><th>VRZ</th><th>Band</th><th>SL</th><th>Speed</th></tr></thead><tbody>{watch_rows}</tbody></table>
+  <h3>All Qualifying 5m BOF Band Watches &amp; Skip Reasons ({len(band_watches)})</h3>
+  <table><thead><tr><th>Date</th><th>Time</th><th>Stock</th><th>Side</th><th>Trend</th><th>VRZ</th><th>Band</th><th>SL</th><th>Speed</th><th>Status</th><th>Reason</th></tr></thead><tbody>{watch_rows}</tbody></table>
 </div></body></html>"""
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(html, encoding="utf-8")
@@ -1121,6 +1127,7 @@ def main() -> None:
     else:
         print(f"\n0 trades in range {start_d}..{end_d} (no trade CSV rows written).", flush=True)
 
+    annotate_band_watches(eng.band_watches, trades, eng.day_1m_bars, cfg)
     html_path = out_dir / f"sim_report_{tag}.html"
     _write_html_report(html_path, cfg, start_d, end_d, len(symbols), taken, eng.daily_equity_log, eng.band_watches, parity, consistency_msg)
     print(f"Saved HTML report -> {html_path}", flush=True)

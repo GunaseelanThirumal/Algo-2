@@ -393,6 +393,74 @@ def apply_real_kite_order_charges(
     return totals
 
 
+def annotate_band_watches(
+    band_watches: list[dict],
+    trades: list[CompletedTrade],
+    day_1m_bars: dict[tuple[str, date], list[Bar1m]],
+    cfg: LiveEngineConfig,
+) -> list[dict]:
+    """Attach a plain-language Status / Skip Reason to every qualifying 5m BOF Band Watch."""
+    by_key = {(t.date, t.symbol, t.bo_time): t for t in trades}
+    cut_h, cut_m = map(int, cfg.cutoff_time.split(":"))
+    cut_min = (cut_h - 9) * 60 + (cut_m - 15)
+
+    for w in band_watches:
+        if w.get("reason"):
+            continue
+        d_str = w["date"]
+        sym = w["symbol"]
+        t_match = by_key.get((d_str, sym, w.get("bo_time", "")))
+        if t_match is not None:
+            if t_match.slot_status == "TAKEN":
+                w["status"] = "TAKEN"
+                w["reason"] = f"Entered @ {t_match.in_time} ({t_match.entry:.2f}) -> {t_match.outcome} ({t_match.r_val:+.2f}R)"
+            else:
+                w["status"] = "SKIPPED"
+                w["reason"] = f"Skipped: Max Concurrent ({cfg.max_concurrent}) already in trade at {t_match.in_time}"
+            continue
+
+        td = date.fromisoformat(d_str)
+        bars = sorted(
+            (b for b in day_1m_bars.get((sym, td), []) if w.get("fail_close_min", 0) <= b.m_idx < cut_min),
+            key=lambda x: x.m_idx,
+        )
+        is_long = w["side"] == "LONG"
+        lo, hi, sl = float(w["near_lo"]), float(w["near_hi"]), float(w["sl"])
+        reason = f"Expired at {cfg.cutoff_time} cutoff (price never reached band [{lo:.2f}..{hi:.2f}])"
+        status = "EXPIRED"
+        for b in bars:
+            if (is_long and b.low <= sl) or (not is_long and b.high >= sl):
+                status = "CANCELLED_SL"
+                px_hit = b.low if is_long else b.high
+                reason = f"Cancelled: SL ({sl:.2f}) hit at {b.hhmm} (px={px_hit:.2f}) before entering band"
+                break
+            fill_px = None
+            if lo <= b.open <= hi:
+                fill_px = round(b.open, 2)
+            elif max(b.low, lo) <= min(b.high, hi):
+                fill_px = hi if b.open > hi else lo
+            if fill_px is not None:
+                risk_ps = (fill_px - sl) if is_long else (sl - fill_px)
+                risk_pct = (risk_ps / fill_px * 100.0) if fill_px > 0 else 0.0
+                if risk_ps <= 0:
+                    status = "SKIPPED_RISK"
+                    reason = f"Skipped: Invalid risk <= 0 at {b.hhmm} (fill={fill_px:.2f}, SL={sl:.2f})"
+                elif cfg.min_risk_pct > 0 and risk_pct < cfg.min_risk_pct:
+                    status = "SKIPPED_RISK"
+                    reason = f"Skipped: Risk {risk_pct:.2f}% < Min Risk {cfg.min_risk_pct:.2f}% at {b.hhmm} (fill={fill_px:.2f}, SL={sl:.2f})"
+                else:
+                    status = "SKIPPED_OTHER"
+                    reason = f"Skipped at {b.hhmm} (target unavailable or max concurrent reached)"
+                break
+        if status == "EXPIRED" and bars:
+            ext_px = min(b.low for b in bars) if is_long else max(b.high for b in bars)
+            lbl = "min low" if is_long else "max high"
+            reason = f"Expired at {cfg.cutoff_time}: price never entered band [{lo:.2f}..{hi:.2f}] ({lbl} {ext_px:.2f})"
+        w["status"] = status
+        w["reason"] = reason
+    return band_watches
+
+
 def send_live_paper_eod_email(
     cfg: LiveEngineConfig,
     trades: list[CompletedTrade],
@@ -403,6 +471,7 @@ def send_live_paper_eod_email(
     bridge: OpenAlgoKiteBridge | None = None,
     dry_run: bool = False,
     charges_summary: dict | None = None,
+    band_watches: list[dict] | None = None,
 ) -> bool:
     """Send EOD Paper Trading notification + attached HTML charts to configured recipients."""
     state_dir = Path(cfg.live_state_dir)
@@ -459,6 +528,26 @@ def send_live_paper_eod_email(
         rows_html.append("<tr><td colspan='13' style='text-align:center;padding:16px;color:#6b7280;'>No qualifying SHORT BOF (0.1%-0.2% VRZ band) trades triggered today.</td></tr>")
         txt_lines.append("No qualifying trades triggered today.")
 
+    watch_section_html = ""
+    if band_watches:
+        w_rows = "".join(
+            f"<tr><td><b>{w['symbol']}</b></td><td>{w.get('time','-')}</td><td>{w['side']}</td><td>{w.get('trend','-')}</td>"
+            f"<td>{w['vrz']:.2f}</td><td>{w['near_lo']:.2f}..{w['near_hi']:.2f}</td><td>{w['sl']:.2f}</td>"
+            f"<td><b>{w.get('status','-')}</b></td><td>{w.get('reason','-')}</td></tr>"
+            for w in band_watches
+        )
+        watch_section_html = (
+            f"<h3 style='margin:16px 0 6px;font-size:14px;'>Qualifying 5m Breakouts (Band Watches) &amp; Skip Reasons ({len(band_watches)})</h3>"
+            f"<table style='width:100%;border-collapse:collapse;font-size:12px;'>"
+            f"<thead><tr style='background:#1f2937;color:#ffffff;text-align:left;'>"
+            f"<th style='padding:6px;'>Stock</th><th>Time</th><th>Side</th><th>Trend</th><th>VRZ</th><th>Band</th><th>SL</th><th>Status</th><th>Reason</th>"
+            f"</tr></thead><tbody>{w_rows}</tbody></table>"
+        )
+        txt_lines.append("")
+        txt_lines.append(f"Qualifying 5m Breakouts ({len(band_watches)}):")
+        for w in band_watches:
+            txt_lines.append(f"- {w['symbol']} ({w.get('time','-')}, {w['side']}): {w.get('status','-')} — {w.get('reason','-')}")
+
     eq_line = f"<p><b>Active Compounding Equity:</b> Rs.{equity_after:,.2f}</p>" if equity_after is not None else ""
     ch_line = ""
     if charges_summary:
@@ -499,6 +588,7 @@ def send_live_paper_eod_email(
       {"".join(rows_html)}
     </tbody>
   </table>
+  {watch_section_html}
   <p style="font-size:12px;color:#4b5563;margin-top:12px;">
     Attached HTML Charts ({len(chart_paths)}): start from each stock's first active VRZ pivot day through 15:30 IST close with VRZ lines, 5m swing points (SH/SL), trend classification, and entry/SL/target markers.
   </p>

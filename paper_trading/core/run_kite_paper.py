@@ -21,7 +21,7 @@ if str(ROOT) not in sys.path:
 
 from htf_sr import Candle, SRState
 from live_engine.config import LiveEngineConfig
-from live_engine.engine import ActivePosition, BOFLiveTradingEngine, CompletedTrade
+from live_engine.engine import ActivePosition, BOFLiveTradingEngine, CompletedTrade, format_trend_label
 from paper_trading.core.fno_universe import fetch_live_fno_universe, load_cached_fno_universe
 from live_engine.kite_feed import Bar1m
 from paper_trading.core.kite_realtime_feed import (
@@ -31,6 +31,7 @@ from paper_trading.core.kite_realtime_feed import (
 )
 from paper_trading.core.openalgo_kite_bridge import OpenAlgoKiteBridge
 from paper_trading.core.precalc_and_eod import (
+    annotate_band_watches,
     apply_real_kite_order_charges,
     build_eod_trade_chart,
     run_eod_precalc,
@@ -55,6 +56,7 @@ class ChartingLiveEngine(BOFLiveTradingEngine):
         super().__init__(cfg, feed)
         self.history_5m_states: dict[str, list[tuple[Candle, SRState]]] = {}
         self.day_1m_bars: dict[tuple[str, date], list[Bar1m]] = {}
+        self.band_watches: list[dict] = []
         self._trade_lock = threading.RLock()
         eod_h, eod_m = map(int, self.cfg.eod_time.split(":"))
         self._eod_min_idx = (eod_h - 9) * 60 + (eod_m - 15)
@@ -167,6 +169,19 @@ class ChartingLiveEngine(BOFLiveTradingEngine):
     def _detect_pdf_strict_on_5m_close(self, st_obj, c5: Candle, hhmm: str):
         sig, h_out = super()._detect_pdf_strict_on_5m_close(st_obj, c5, hhmm)
         if sig is not None and not getattr(self.feed, "in_backfill", False):
+            self.band_watches.append({
+                "date": sig.d_val.isoformat(),
+                "symbol": st_obj.symbol,
+                "time": hhmm,
+                "bo_time": sig.bo_hhmm,
+                "fail_close_min": (int(hhmm[:2]) * 60 + int(hhmm[3:])) - (9 * 60 + 15),
+                "side": sig.side,
+                "vrz": sig.vrz,
+                "near_lo": sig.near_lo,
+                "near_hi": sig.near_hi,
+                "sl": sig.sl,
+                "trend": format_trend_label(sig.tr2),
+            })
             print(
                 f"  [BAND WATCH] {st_obj.symbol} {hhmm} VRZ={sig.vrz:.2f} "
                 f"band=[{sig.near_lo:.2f}..{sig.near_hi:.2f}] SL={sig.sl:.2f}",
@@ -455,6 +470,7 @@ def main() -> None:
     if args.task == "session":
         _persist_session_results(cfg, run_d, taken, cfg.capital)
 
+    annotated_watches = annotate_band_watches(eng.band_watches, trades, eng.day_1m_bars, cfg)
     send_live_paper_eod_email(
         cfg,
         taken,
@@ -465,6 +481,7 @@ def main() -> None:
         bridge=bridge,
         dry_run=args.dry_run_email,
         charges_summary=charges_summary,
+        band_watches=annotated_watches,
     )
 
     if args.task == "session" and not args.skip_post_eod_prep:
