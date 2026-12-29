@@ -142,3 +142,6 @@
 - **EOD Band Watch Skip Reasons (`paper_trading/core/precalc_and_eod.py`, `run_kite_paper.py`, `daily_simulator.py`, `2026-12-30`):**
   - Added shared `annotate_band_watches()` helper and embedded a **Qualifying 5m Breakouts (Band Watches) & Skip Reasons** table into both the EC2 EOD email/HTML/TXT report and the local Daily Simulator HTML report (`TAKEN`, `SKIPPED`, `CANCELLED_SL`, `SKIPPED_RISK`, `EXPIRED`).
   - Verified on `2026-12-29` (`SHREECEM` `CANCELLED_SL`, `MFSL` `EXPIRED`, `MOTHERSON` `SKIPPED_RISK 0.38%`, `ANGELONE` `SKIPPED_RISK 0.27%`) in [sim_report_2026-12-29.html](output/daily_sim/sim_report_2026-12-29.html).
+- **Passive RAM Hold & Release (`paper_trading/core/daily_simulator.py`, `daily_sim_ui.py`, `2026-12-30`):**
+  - Added `RamPinnedFeed` + `run_simulation(args, ram_holder)` in `daily_simulator.py` and **Keep Data in RAM** checkbox + header **RAM Hold** indicator + **Release RAM** button (`POST /api/release_ram`) in `daily_sim_ui.py`.
+  - Verified end-to-end on `YESBANK` (`2026-12-28`): Run 1 pinned data in RAM, Run 2 reused `[RAM Cache]` with zero disk reads, and `release_ram()` freed it cleanly (`RAM: Empty`).

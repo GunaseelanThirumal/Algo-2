@@ -11,7 +11,9 @@ Starts a zero-dependency local HTTP server (`http://127.0.0.1:8780/`) where you 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import csv
+import gc
 import io
 import json
 import os
@@ -33,6 +35,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from live_engine.config import LiveEngineConfig
+from paper_trading.core.daily_simulator import build_arg_parser, run_simulation
 
 IST = ZoneInfo("Asia/Kolkata")
 DEFAULT_PRESET = ROOT / "paper_trading" / "presets" / "pdf_strict_3m_opt_vrz_band_paper.json"
@@ -130,6 +133,89 @@ class TaskRunnerState:
         self.exit_code: int | None = None
         self.logs: deque[str] = deque(maxlen=1500)
         self.ledger_proc: subprocess.Popen | None = None
+        self.ram_cache: dict = {}
+
+    def _ram_summary(self) -> dict:
+        key = self.ram_cache.get("key")
+        if not key:
+            return {"held": False, "label": "RAM: Empty", "est_mb": 0.0}
+        warm_bars = sum(len(v[0]) + len(v[1]) for v in self.ram_cache.get("warmup", {}).values())
+        m1_bars = sum(len(t[3]) for t in self.ram_cache.get("ticks", []))
+        est_mb = round((warm_bars + m1_bars) * 160 / (1024 * 1024), 1)
+        return {
+            "held": True,
+            "label": f"RAM: Holding {key[0]}..{key[1]} ({len(key[4])} stocks, {m1_bars:,} 1m bars, ~{est_mb} MB)",
+            "est_mb": est_mb,
+        }
+
+    def release_ram(self) -> dict:
+        with self.lock:
+            if self.running:
+                return {"ok": False, "msg": "Cannot release RAM while a simulation is running."}
+            self.ram_cache.clear()
+        gc.collect()
+        return {"ok": True, "msg": "RAM released."}
+
+    def start_inprocess_sim(self, cli_args: list[str]) -> tuple[bool, str]:
+        with self.lock:
+            if self.running and self.proc is not None and self.proc.poll() is None:
+                return False, f"Job '{self.task_name}' is already running."
+            if self.running:
+                return False, f"Job '{self.task_name}' is already running."
+            self.running = True
+            self.proc = None
+            self.task_name = "Daily Simulator (RAM)"
+            self.started_at = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S IST")
+            self.exit_code = None
+            self.logs.clear()
+            self.logs.append(f"$ python paper_trading/core/daily_simulator.py {' '.join(cli_args)}  [Keep in RAM]")
+
+        ui_state = self
+
+        class _LogStream(io.TextIOBase):
+            def __init__(self) -> None:
+                self._buf = ""
+
+            def write(self, s: str) -> int:
+                self._buf += s
+                while "\n" in self._buf:
+                    line, self._buf = self._buf.split("\n", 1)
+                    with ui_state.lock:
+                        ui_state.logs.append(line.rstrip("\r"))
+                return len(s)
+
+            def flush(self) -> None:
+                if self._buf:
+                    with ui_state.lock:
+                        ui_state.logs.append(self._buf.rstrip("\r"))
+                    self._buf = ""
+
+        def _worker() -> None:
+            stream = _LogStream()
+            rc = 0
+            try:
+                parsed = build_arg_parser().parse_args(cli_args)
+                with contextlib.redirect_stdout(stream), contextlib.redirect_stderr(stream):
+                    run_simulation(parsed, ram_holder=ui_state.ram_cache)
+                stream.flush()
+            except SystemExit as exc:
+                stream.flush()
+                rc = int(exc.code) if isinstance(exc.code, int) else 1
+                with ui_state.lock:
+                    ui_state.logs.append(f"[EXIT] {exc}")
+            except Exception as exc:
+                stream.flush()
+                rc = 1
+                with ui_state.lock:
+                    ui_state.logs.append(f"[ERROR] {exc}")
+            finally:
+                with ui_state.lock:
+                    ui_state.exit_code = rc
+                    ui_state.running = False
+                    ui_state.logs.append(f"[DONE] Exit code={rc} | {ui_state._ram_summary()['label']}")
+
+        threading.Thread(target=_worker, daemon=True).start()
+        return True, "Started in-process RAM simulation"
 
     def start_job(self, name: str, cmd: list[str]) -> tuple[bool, str]:
         with self.lock:
@@ -207,6 +293,7 @@ class TaskRunnerState:
                 "exit_code": self.exit_code,
                 "logs": list(self.logs),
                 "ledger_running": self.ledger_proc is not None and self.ledger_proc.poll() is None,
+                "ram": self._ram_summary(),
             }
 
 
@@ -406,8 +493,11 @@ HTML_UI = """<!doctype html>
 </style></head><body><div class="wrap">
   <div class="hdr">
     <h1>BOF 30m Daily Simulator &amp; Strategy Tools Hub</h1>
-    <div style="font-size:12px;color:var(--muted);">
-      <span id="statusBadge">Idle</span> &nbsp;|&nbsp;
+    <div style="font-size:12px;color:var(--muted);display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+      <span id="statusBadge">Idle</span>
+      <span>|</span>
+      <span id="ramBadge" style="color:#9ca3af;">RAM: Empty</span>
+      <button class="btn" id="releaseRamBtn" onclick="releaseRam()" style="padding:4px 9px;display:none;">Release RAM</button>
       <a class="btn" href="http://13.206.150.21:5000/" target="_blank">EC2 Live Monitor</a>
     </div>
   </div>
@@ -511,6 +601,7 @@ HTML_UI = """<!doctype html>
           <label><input type="checkbox" id="charts"> Generate Charts</label>
           <label><input type="checkbox" id="refresh_1m"> Refresh 1m Cache</label>
           <label><input type="checkbox" id="offline"> Offline Cache Only</label>
+          <label><input type="checkbox" id="keep_in_ram" checked> Keep Data in RAM</label>
         </div>
         <div style="display:flex;gap:8px;margin-top:10px;">
           <button class="btn primary" id="runBtn" onclick="runDailySim()" style="flex:1;">Run Daily Simulation</button>
@@ -762,6 +853,7 @@ async function runDailySim() {
     charts: document.getElementById('charts').checked,
     refresh_1m: document.getElementById('refresh_1m').checked,
     offline: document.getElementById('offline').checked,
+    keep_in_ram: document.getElementById('keep_in_ram').checked,
   };
   const r = await fetch('/api/run_sim', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload) });
   const d = await r.json();
@@ -776,6 +868,12 @@ async function runTool(kind) {
   else { showTab('sim', document.querySelectorAll('.tab')[0]); pollStatus(); }
 }
 async function stopJob() { await fetch('/api/stop', { method:'POST' }); pollStatus(); }
+async function releaseRam() {
+  const r = await fetch('/api/release_ram', { method:'POST' });
+  const d = await r.json();
+  if (!d.ok) alert(d.msg);
+  pollStatus();
+}
 async function startLedger() {
   const r = await fetch('/api/start_ledger', { method:'POST' });
   const d = await r.json();
@@ -800,6 +898,18 @@ async function pollStatus() {
     sb.textContent = d.running ? ('RUNNING: ' + d.task_name) : (d.exit_code !== null ? ('Last: ' + d.task_name + ' (exit=' + d.exit_code + ')') : 'Idle');
     sb.style.color = d.running ? '#60a5fa' : (d.exit_code === 0 ? '#4ade80' : '#9ca3af');
     document.getElementById('runBtn').disabled = d.running;
+    const rb = document.getElementById('ramBadge');
+    const rbtn = document.getElementById('releaseRamBtn');
+    if (d.ram && d.ram.held) {
+      rb.textContent = d.ram.label;
+      rb.style.color = '#fbbf24';
+      rbtn.style.display = 'inline-block';
+      rbtn.disabled = d.running;
+    } else {
+      rb.textContent = 'RAM: Empty';
+      rb.style.color = '#9ca3af';
+      rbtn.style.display = 'none';
+    }
     const c = document.getElementById('console');
     c.textContent = d.logs.join('\\n') || 'Ready.';
     c.scrollTop = c.scrollHeight;
@@ -915,6 +1025,9 @@ class DailySimUIHandler(BaseHTTPRequestHandler):
             ok, msg = _cleanup_artifacts(str(body.get("action", "")), str(body.get("rel_path", "")))
             self._send_json(200, {"ok": ok, "msg": msg})
             return
+        if parsed.path == "/api/release_ram":
+            self._send_json(200, STATE.release_ram())
+            return
         if parsed.path == "/api/presets":
             ok, msg_or_clean = _validate_custom_rule_name(str(body.get("name", "")))
             if not ok:
@@ -935,12 +1048,12 @@ class DailySimUIHandler(BaseHTTPRequestHandler):
             self._send_json(200, {"ok": True, "id": rid})
             return
         if parsed.path == "/api/run_sim":
-            cmd = [sys.executable, "paper_trading/core/daily_simulator.py"]
+            cli_args: list[str] = []
             if body.get("date_mode") == "single":
-                cmd += ["--date", str(body.get("single_date", ""))]
+                cli_args += ["--date", str(body.get("single_date", ""))]
             else:
-                cmd += ["--start-date", str(body.get("start_date", "")), "--end-date", str(body.get("end_date", ""))]
-            cmd += [
+                cli_args += ["--start-date", str(body.get("start_date", "")), "--end-date", str(body.get("end_date", ""))]
+            cli_args += [
                 "--universe-source", str(body.get("universe_source", "fno_n100")),
                 "--side", str(body.get("side", "SHORT")),
                 "--variant", str(body.get("variant", "all")),
@@ -963,19 +1076,22 @@ class DailySimUIHandler(BaseHTTPRequestHandler):
                 "--warmup-mode", str(body.get("warmup_mode", "30m_5m")),
             ]
             if str(body.get("symbols", "")).strip():
-                cmd += ["--symbols", str(body["symbols"]).strip()]
-            cmd.append("--use-kite-dynamic-leverage" if body.get("use_kite_dynamic_leverage", True) else "--no-use-kite-dynamic-leverage")
-            cmd.append("--compound-yearly" if body.get("compound_yearly", True) else "--no-compound-yearly")
-            cmd.append("--use-kite-charges" if body.get("use_kite_charges", True) else "--no-use-kite-charges")
-            cmd.append("--compare-ec2" if body.get("compare_ec2", True) else "--no-compare-ec2")
-            cmd.append("--check-backtest-consistency" if body.get("check_consistency", True) else "--no-check-backtest-consistency")
+                cli_args += ["--symbols", str(body["symbols"]).strip()]
+            cli_args.append("--use-kite-dynamic-leverage" if body.get("use_kite_dynamic_leverage", True) else "--no-use-kite-dynamic-leverage")
+            cli_args.append("--compound-yearly" if body.get("compound_yearly", True) else "--no-compound-yearly")
+            cli_args.append("--use-kite-charges" if body.get("use_kite_charges", True) else "--no-use-kite-charges")
+            cli_args.append("--compare-ec2" if body.get("compare_ec2", True) else "--no-compare-ec2")
+            cli_args.append("--check-backtest-consistency" if body.get("check_consistency", True) else "--no-check-backtest-consistency")
             if body.get("charts"):
-                cmd.append("--charts")
+                cli_args.append("--charts")
             if body.get("refresh_1m"):
-                cmd.append("--refresh-1m")
+                cli_args.append("--refresh-1m")
             if body.get("offline"):
-                cmd.append("--offline")
-            ok, msg = STATE.start_job("Daily Simulator", cmd)
+                cli_args.append("--offline")
+            if body.get("keep_in_ram", False):
+                ok, msg = STATE.start_inprocess_sim(cli_args)
+            else:
+                ok, msg = STATE.start_job("Daily Simulator", [sys.executable, "paper_trading/core/daily_simulator.py", *cli_args])
             self._send_json(200, {"ok": ok, "msg": msg})
             return
 

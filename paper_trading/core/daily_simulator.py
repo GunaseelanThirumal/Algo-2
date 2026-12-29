@@ -444,6 +444,42 @@ class DailyKite1mFeed(MarketDataFeed):
         return f"SIM-DAILY-{symbol}-{transaction_type}-{qty}"
 
 
+class RamPinnedFeed(DailyKite1mFeed):
+    """Wraps `DailyKite1mFeed` to hold warmup (30m+5m) and 1m ticks in RAM across repeated runs."""
+
+    def __init__(self, base_feed: DailyKite1mFeed, ram_holder: dict, cache_key: tuple) -> None:
+        self.__dict__.update(base_feed.__dict__)
+        self._ram = ram_holder
+        self._cache_key = cache_key
+        self._hit = ram_holder.get("key") == cache_key and not base_feed.refresh_1m
+        if not self._hit:
+            self._ram.clear()
+            self._ram["key"] = cache_key
+            self._ram["warmup"] = {}
+            self._ram["ticks"] = []
+            self._ram["leverage"] = {}
+
+    def load_warmup_30m_and_5m(self, sym: str, end_before: date) -> tuple[list[Bar1m], list[Bar1m]]:
+        if self._hit and sym in self._ram.get("warmup", {}):
+            return self._ram["warmup"][sym]
+        pair = super().load_warmup_30m_and_5m(sym, end_before)
+        self._ram.setdefault("warmup", {})[sym] = pair
+        return pair
+
+    def iter_minute_ticks(
+        self, symbols: list[str], start_date: date, end_date: date
+    ) -> Iterator[tuple[date, int, str, dict[str, Bar1m]]]:
+        if self._hit and self._ram.get("ticks"):
+            for tup in self._ram["ticks"]:
+                yield tup
+            return
+        ticks_buf: list[tuple[date, int, str, dict[str, Bar1m]]] = []
+        for tup in super().iter_minute_ticks(symbols, start_date, end_date):
+            ticks_buf.append(tup)
+            yield tup
+        self._ram["ticks"] = ticks_buf
+
+
 class DailySimulatorEngine(BOFLiveTradingEngine):
     """Exact `BOFLiveTradingEngine` (`live_engine/engine.py`) wired for local EC2-parity replay."""
 
@@ -476,13 +512,20 @@ class DailySimulatorEngine(BOFLiveTradingEngine):
         self.daily_equity_log: list[dict] = []
 
     def _init_symbols(self, symbols: list[str], warmup_end_before: date) -> None:
-        if self.cfg.use_kite_dynamic_leverage and self.feed.client is not None:
-            try:
-                self.stock_leverage_cache = self.feed.client.fetch_batch_leverages(symbols)
-                sample = ", ".join(f"{s}:{self.stock_leverage_cache[s]}x" for s in symbols[:4] if s in self.stock_leverage_cache)
-                print(f"  [KiteMargin] Loaded dynamic MIS leverage for {len(self.stock_leverage_cache)}/{len(symbols)} stocks ({sample})", flush=True)
-            except Exception as exc:
-                print(f"  [KiteMargin] Fallback to fixed {self.cfg.leverage}x ({exc})", flush=True)
+        ram_ref = getattr(self.feed, "_ram", None)
+        if self.cfg.use_kite_dynamic_leverage:
+            if ram_ref is not None and ram_ref.get("leverage"):
+                self.stock_leverage_cache = dict(ram_ref["leverage"])
+                print(f"  [KiteMargin] Reused RAM-pinned MIS leverage for {len(self.stock_leverage_cache)}/{len(symbols)} stocks", flush=True)
+            elif self.feed.client is not None:
+                try:
+                    self.stock_leverage_cache = self.feed.client.fetch_batch_leverages(symbols)
+                    if ram_ref is not None:
+                        ram_ref["leverage"] = dict(self.stock_leverage_cache)
+                    sample = ", ".join(f"{s}:{self.stock_leverage_cache[s]}x" for s in symbols[:4] if s in self.stock_leverage_cache)
+                    print(f"  [KiteMargin] Loaded dynamic MIS leverage for {len(self.stock_leverage_cache)}/{len(symbols)} stocks ({sample})", flush=True)
+                except Exception as exc:
+                    print(f"  [KiteMargin] Fallback to fixed {self.cfg.leverage}x ({exc})", flush=True)
 
         t0 = time_mod.time()
         for idx, sym in enumerate(symbols, start=1):
@@ -1000,6 +1043,10 @@ def _apply_cli_overrides(cfg: LiveEngineConfig, args: argparse.Namespace) -> Liv
 
 def main() -> None:
     args = build_arg_parser().parse_args()
+    run_simulation(args)
+
+
+def run_simulation(args: argparse.Namespace, ram_holder: dict | None = None) -> None:
     start_d, end_d = _parse_date_range(args)
 
     cfg_path = ROOT / args.config if not Path(args.config).is_absolute() else Path(args.config)
@@ -1059,7 +1106,7 @@ def main() -> None:
         flush=True,
     )
 
-    feed = DailyKite1mFeed(
+    base_feed = DailyKite1mFeed(
         cfg=cfg,
         instruments=instruments,
         client=client,
@@ -1068,6 +1115,14 @@ def main() -> None:
         refresh_1m=args.refresh_1m,
         fallback_replay_dir=Path(cfg.live_state_dir) / "cache_1m_replay",
     )
+    if ram_holder is not None:
+        ram_key = (start_d.isoformat(), end_d.isoformat(), cfg.universe_source, args.warmup_mode, tuple(symbols))
+        was_hit = ram_holder.get("key") == ram_key and not args.refresh_1m
+        feed: DailyKite1mFeed = RamPinnedFeed(base_feed, ram_holder, ram_key)
+        if was_hit:
+            print(f"  [RAM Cache] Reusing pinned in-memory data for {start_d}..{end_d} ({len(symbols)} stocks)", flush=True)
+    else:
+        feed = base_feed
     eng = DailySimulatorEngine(
         cfg=cfg,
         feed=feed,
