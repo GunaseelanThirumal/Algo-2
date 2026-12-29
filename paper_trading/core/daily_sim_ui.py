@@ -15,6 +15,7 @@ import csv
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -212,18 +213,115 @@ class TaskRunnerState:
 STATE = TaskRunnerState()
 
 
+def _dir_stats(path: Path) -> tuple[int, int]:
+    if not path.exists():
+        return 0, 0
+    files = [p for p in path.rglob("*") if p.is_file()]
+    return len(files), sum(p.stat().st_size for p in files)
+
+
 def _list_sim_artifacts() -> dict:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    reports = sorted((p.name for p in OUT_DIR.glob("sim_report_*.html")), reverse=True)
-    csvs = sorted((p.name for p in OUT_DIR.glob("sim_trades_*.csv")), reverse=True)
-    charts: list[str] = []
+    items: list[dict] = []
+    report_bytes = 0
+    report_cnt = 0
+
+    for p in sorted(
+        [*OUT_DIR.glob("sim_report_*.html"), *OUT_DIR.glob("sim_trades_*.csv"), *OUT_DIR.glob("ref_backtest_*.csv")],
+        key=lambda x: x.stat().st_mtime,
+        reverse=True,
+    ):
+        st = p.stat()
+        report_bytes += st.st_size
+        report_cnt += 1
+        kind = "HTML Report" if p.suffix == ".html" else "Trade CSV"
+        items.append({
+            "name": p.name,
+            "rel_path": p.name,
+            "kind": kind,
+            "generated_at": datetime.fromtimestamp(st.st_mtime, tz=IST).strftime("%Y-%m-%d %H:%M:%S IST"),
+            "size_bytes": st.st_size,
+        })
+
     cdir = OUT_DIR / "charts"
+    charts_cnt, charts_bytes = _dir_stats(cdir)
     if cdir.exists():
-        charts = sorted(
-            (str(p.relative_to(OUT_DIR)).replace("\\", "/") for p in cdir.rglob("*.html")),
-            reverse=True,
-        )
-    return {"reports": reports[:30], "csvs": csvs[:30], "charts": charts[:50]}
+        for p in sorted(cdir.rglob("*.html"), key=lambda x: x.stat().st_mtime, reverse=True):
+            st = p.stat()
+            rel = str(p.relative_to(OUT_DIR)).replace("\\", "/")
+            items.append({
+                "name": p.name,
+                "rel_path": rel,
+                "kind": "Trade Chart",
+                "generated_at": datetime.fromtimestamp(st.st_mtime, tz=IST).strftime("%Y-%m-%d %H:%M:%S IST"),
+                "size_bytes": st.st_size,
+            })
+
+    c1m_cnt, c1m_bytes = _dir_stats(OUT_DIR / "cache_1m")
+    c30_cnt, c30_bytes = _dir_stats(OUT_DIR / "cache_30m")
+    c5_cnt, c5_bytes = _dir_stats(OUT_DIR / "cache_5m")
+    warm_cnt = c30_cnt + c5_cnt
+    warm_bytes = c30_bytes + c5_bytes
+    total_bytes = report_bytes + charts_bytes + c1m_bytes + warm_bytes
+
+    return {
+        "items": items[:120],
+        "usage": {
+            "reports_cnt": report_cnt,
+            "reports_bytes": report_bytes,
+            "charts_cnt": charts_cnt,
+            "charts_bytes": charts_bytes,
+            "cache_1m_cnt": c1m_cnt,
+            "cache_1m_bytes": c1m_bytes,
+            "cache_warm_cnt": warm_cnt,
+            "cache_warm_bytes": warm_bytes,
+            "total_bytes": total_bytes,
+        },
+    }
+
+
+def _cleanup_artifacts(action: str, rel_path: str = "") -> tuple[bool, str]:
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    deleted = 0
+    if action == "delete_file":
+        target = (OUT_DIR / rel_path.lstrip("/")).resolve()
+        if not str(target).startswith(str(OUT_DIR.resolve())) or not target.is_file() or target == SAVED_RULES_PATH.resolve():
+            return False, "Invalid or protected file path."
+        target.unlink()
+        return True, f"Deleted {rel_path}"
+
+    if action in ("clean_reports", "clean_all"):
+        for pat in ("sim_report_*.html", "sim_trades_*.csv", "ref_backtest_*.csv"):
+            for p in OUT_DIR.glob(pat):
+                p.unlink(missing_ok=True)
+                deleted += 1
+
+    if action in ("clean_charts", "clean_all"):
+        cdir = OUT_DIR / "charts"
+        if cdir.exists():
+            cnt, _ = _dir_stats(cdir)
+            shutil.rmtree(cdir, ignore_errors=True)
+            deleted += cnt
+
+    if action in ("clean_1m", "clean_all_caches", "clean_all"):
+        c1m = OUT_DIR / "cache_1m"
+        if c1m.exists():
+            cnt, _ = _dir_stats(c1m)
+            shutil.rmtree(c1m, ignore_errors=True)
+            deleted += cnt
+
+    if action in ("clean_all_caches", "clean_all"):
+        for sub in ("cache_30m", "cache_5m"):
+            sp = OUT_DIR / sub
+            if sp.exists():
+                cnt, _ = _dir_stats(sp)
+                shutil.rmtree(sp, ignore_errors=True)
+                deleted += cnt
+        for fp in OUT_DIR.glob("fno_universe_*.json"):
+            fp.unlink(missing_ok=True)
+            deleted += 1
+
+    return True, f"Cleanup '{action}' completed ({deleted} file(s) removed)."
 
 
 def _fetch_ec2_snapshot(cfg: LiveEngineConfig) -> dict:
@@ -276,9 +374,16 @@ HTML_UI = """<!doctype html>
   .btn.danger { background:var(--err); border-color:var(--err); }
   .btn.ok { background:var(--ok); border-color:var(--ok); }
   .btn:disabled { opacity:.5; cursor:not-allowed; }
-  #console { background:#020617; border:1px solid var(--border); border-radius:8px; padding:10px; height:320px; overflow-y:auto; font-family:Consolas,monospace; font-size:12px; line-height:1.45; white-space:pre-wrap; }
-  .list-links a { display:inline-block; margin:3px 6px 3px 0; padding:4px 8px; background:#030712; border:1px solid #374151; border-radius:6px; color:#93c5fd; font-size:12px; text-decoration:none; }
-  .list-links a:hover { border-color:#60a5fa; }
+  #console { background:#020617; border:1px solid var(--border); border-radius:8px; padding:10px; height:640px; overflow-y:auto; font-family:Consolas,monospace; font-size:12px; line-height:1.45; white-space:pre-wrap; }
+  .usage-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:10px; margin-bottom:14px; }
+  .u-card { background:#030712; border:1px solid var(--border); border-radius:8px; padding:10px 12px; }
+  .u-lbl { font-size:11px; color:var(--muted); text-transform:uppercase; }
+  .u-val { font-size:16px; font-weight:700; margin-top:4px; }
+  table.rep-tbl { width:100%; border-collapse:collapse; font-size:12px; }
+  table.rep-tbl th, table.rep-tbl td { border-bottom:1px solid var(--border); padding:7px 8px; text-align:left; }
+  table.rep-tbl th { color:var(--muted); }
+  table.rep-tbl a { color:#93c5fd; text-decoration:none; }
+  table.rep-tbl a:hover { text-decoration:underline; }
   .tool-grid { display:grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap:12px; }
   pre.box { background:#020617; border:1px solid var(--border); border-radius:8px; padding:10px; font-size:12px; overflow-x:auto; white-space:pre-wrap; }
 </style></head><body><div class="wrap">
@@ -291,6 +396,7 @@ HTML_UI = """<!doctype html>
   </div>
   <div class="tabs">
     <button class="tab active" onclick="showTab('sim', this)">Daily Simulator &amp; EC2 Parity</button>
+    <button class="tab" onclick="showTab('reports', this)">Reports &amp; Cleanup</button>
     <button class="tab" onclick="showTab('tools', this)">Reusable Scripts &amp; EC2 S3</button>
   </div>
 
@@ -397,16 +503,28 @@ HTML_UI = """<!doctype html>
           <h3>Live Execution Console</h3>
           <div id="console">Ready. Configure date or range and click "Run Daily Simulation".</div>
         </div>
-        <div class="card">
-          <h3>Generated Reports, Ledgers &amp; Charts (<code>output/daily_sim/</code>)</h3>
-          <div style="margin-bottom:6px;font-size:12px;color:var(--muted);">HTML Reports:</div>
-          <div class="list-links" id="reportsList"></div>
-          <div style="margin:8px 0 6px;font-size:12px;color:var(--muted);">CSV Trade Files:</div>
-          <div class="list-links" id="csvsList"></div>
-          <div style="margin:8px 0 6px;font-size:12px;color:var(--muted);">Trade Charts:</div>
-          <div class="list-links" id="chartsList"></div>
-        </div>
       </div>
+    </div>
+  </div>
+
+  <div id="tab-reports" style="display:none;">
+    <div class="card">
+      <h3>Local Storage Usage (<code>output/daily_sim/</code>) &amp; Cleanup</h3>
+      <div class="usage-grid" id="usageGrid"></div>
+      <div style="display:flex;flex-wrap:wrap;gap:8px;">
+        <button class="btn" onclick="cleanupAction('clean_reports', 'Delete all generated HTML reports & CSVs?')">Clean Reports &amp; CSVs</button>
+        <button class="btn" onclick="cleanupAction('clean_charts', 'Delete all generated HTML trade charts?')">Clean Trade Charts</button>
+        <button class="btn" onclick="cleanupAction('clean_1m', 'Delete cached 1m day files? (Future runs will re-download missing days from Kite)')">Clean 1m Day Cache</button>
+        <button class="btn" onclick="cleanupAction('clean_all_caches', 'Delete ALL cached market data (1m + 30m + 5m)?')">Clean All Market Caches</button>
+        <button class="btn danger" onclick="cleanupAction('clean_all', 'Delete ALL reports, charts, and cached market data? (Saved rules are kept)')">Clean Everything</button>
+      </div>
+    </div>
+    <div class="card">
+      <h3>Generated Reports, CSVs &amp; Trade Charts</h3>
+      <table class="rep-tbl">
+        <thead><tr><th>File</th><th>Type</th><th>Generated At</th><th>Size</th><th>Action</th></tr></thead>
+        <tbody id="reportsTableBody"></tbody>
+      </table>
     </div>
   </div>
 
@@ -450,9 +568,11 @@ document.getElementById('end_date').value = todayIso;
 
 function showTab(name, el) {
   document.getElementById('tab-sim').style.display = name === 'sim' ? 'block' : 'none';
+  document.getElementById('tab-reports').style.display = name === 'reports' ? 'block' : 'none';
   document.getElementById('tab-tools').style.display = name === 'tools' ? 'block' : 'none';
   document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
   if (el) el.classList.add('active');
+  if (name === 'reports') refreshArtifacts();
 }
 function toggleDateMode() {
   const m = document.getElementById('date_mode').value;
@@ -632,13 +752,38 @@ async function pollStatus() {
     c.scrollTop = c.scrollHeight;
   } catch (e) {}
 }
+function fmtBytes(b) {
+  if (b < 1024) return b + ' B';
+  if (b < 1048576) return (b / 1024).toFixed(1) + ' KB';
+  return (b / 1048576).toFixed(2) + ' MB';
+}
+async function cleanupAction(action, confirmMsg, relPath = '') {
+  if (confirmMsg && !confirm(confirmMsg)) return;
+  const r = await fetch('/api/cleanup', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ action, rel_path: relPath }) });
+  const d = await r.json();
+  if (!d.ok) alert(d.msg);
+  refreshArtifacts();
+}
 async function refreshArtifacts() {
   try {
     const r = await fetch('/api/artifacts');
     const d = await r.json();
-    document.getElementById('reportsList').innerHTML = d.reports.map(f => `<a href="/files/${f}" target="_blank">${f}</a>`).join('') || '<span style="color:#6b7280;font-size:12px;">None yet</span>';
-    document.getElementById('csvsList').innerHTML = d.csvs.map(f => `<a href="/files/${f}" target="_blank">${f}</a>`).join('') || '<span style="color:#6b7280;font-size:12px;">None yet</span>';
-    document.getElementById('chartsList').innerHTML = d.charts.map(f => `<a href="/files/${f}" target="_blank">${f}</a>`).join('') || '<span style="color:#6b7280;font-size:12px;">None yet</span>';
+    const u = d.usage || {};
+    document.getElementById('usageGrid').innerHTML = `
+      <div class="u-card"><div class="u-lbl">Reports &amp; CSVs</div><div class="u-val">${u.reports_cnt || 0} files (${fmtBytes(u.reports_bytes || 0)})</div></div>
+      <div class="u-card"><div class="u-lbl">Trade Charts</div><div class="u-val">${u.charts_cnt || 0} files (${fmtBytes(u.charts_bytes || 0)})</div></div>
+      <div class="u-card"><div class="u-lbl">1m Day Cache</div><div class="u-val">${u.cache_1m_cnt || 0} files (${fmtBytes(u.cache_1m_bytes || 0)})</div></div>
+      <div class="u-card"><div class="u-lbl">30m+5m Warmup Cache</div><div class="u-val">${u.cache_warm_cnt || 0} files (${fmtBytes(u.cache_warm_bytes || 0)})</div></div>
+      <div class="u-card"><div class="u-lbl">Total Local Data</div><div class="u-val">${fmtBytes(u.total_bytes || 0)}</div></div>`;
+    const rows = (d.items || []).map(it => `
+      <tr>
+        <td><a href="/files/${it.rel_path}" target="_blank">${it.name}</a></td>
+        <td>${it.kind}</td>
+        <td>${it.generated_at}</td>
+        <td>${fmtBytes(it.size_bytes)}</td>
+        <td><button class="btn danger" style="padding:3px 8px;font-size:11px;" onclick="cleanupAction('delete_file', 'Delete ${it.name}?', '${it.rel_path}')">Delete</button></td>
+      </tr>`).join('');
+    document.getElementById('reportsTableBody').innerHTML = rows || '<tr><td colspan="5" style="text-align:center;color:#6b7280;padding:12px;">No generated reports or charts found.</td></tr>';
   } catch (e) {}
 }
 setInterval(() => { pollStatus(); refreshArtifacts(); }, 1500);
@@ -711,6 +856,10 @@ class DailySimUIHandler(BaseHTTPRequestHandler):
             return
         if parsed.path == "/api/start_ledger":
             ok, msg = STATE.start_ledger_server()
+            self._send_json(200, {"ok": ok, "msg": msg})
+            return
+        if parsed.path == "/api/cleanup":
+            ok, msg = _cleanup_artifacts(str(body.get("action", "")), str(body.get("rel_path", "")))
             self._send_json(200, {"ok": ok, "msg": msg})
             return
         if parsed.path == "/api/presets":
