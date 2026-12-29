@@ -202,12 +202,15 @@ class SafeKiteIntervalCache:
         sub = df_use[(df_use["d_str"] >= start_d.isoformat()) & (df_use["d_str"] <= end_d.isoformat())]
         out: list[Bar1m] = []
         for r in sub.itertuples(index=False):
+            o, h, l, c = float(r.open), float(r.high), float(r.low), float(r.close)
+            if o <= 0 or h <= 0 or l <= 0 or c <= 0:
+                continue
             d_val = date.fromisoformat(r.d_str)
             mi = int(r.m_idx)
             out.append(
                 Bar1m(
                     inst.symbol, d_val, mi, min_idx_to_hhmm(mi),
-                    float(r.open), float(r.high), float(r.low), float(r.close), float(r.volume),
+                    o, h, l, c, float(r.volume),
                 )
             )
         return out
@@ -549,6 +552,8 @@ class DailySimulatorEngine(BOFLiveTradingEngine):
             self.sym_states[sym] = st_obj
             bars_30m, bars_5m = self.feed.load_warmup_30m_and_5m(sym, warmup_end_before)
             for b30 in bars_30m:
+                if b30.open <= 0 or b30.high <= 0 or b30.low <= 0 or b30.close <= 0:
+                    continue
                 c30 = Candle(min_idx_to_dt(b30.d_val, b30.m_idx), b30.open, b30.high, b30.low, b30.close, b30.volume)
                 st_obj.htf_state = st_obj.htf_eng.update(c30)
 
