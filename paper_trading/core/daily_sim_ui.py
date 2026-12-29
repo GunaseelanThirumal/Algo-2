@@ -455,8 +455,9 @@ HTML_UI = """<!doctype html>
         <div style="margin-bottom:8px;"><label>Symbols (optional comma-separated, blank = full universe)</label><input id="symbols" placeholder="e.g. YESBANK,HDFCAMC"></div>
         <div class="row">
           <div><label>Side</label><select id="side"><option value="SHORT">SHORT</option><option value="ALL">ALL</option><option value="LONG">LONG</option></select></div>
-          <div><label>Variant</label><select id="variant"><option value="all">all</option><option value="a2">a2</option><option value="a5">a5</option><option value="a6">a6</option><option value="pdf_regime">pdf_regime</option></select></div>
+          <div><label>Variant</label><select id="variant" onchange="updateVariantDesc()"><option value="all">all</option><option value="a2">a2</option><option value="a5">a5</option><option value="a6">a6</option><option value="pdf_regime">pdf_regime</option></select></div>
         </div>
+        <div id="variant_desc" style="font-size:11px;color:#93c5fd;background:#030712;border:1px solid #1e3a8a;border-radius:6px;padding:6px 8px;margin-bottom:8px;line-height:1.4;"></div>
         <div class="row">
           <div><label>VRZ Band Min %</label><input type="number" step="0.01" id="vrz_min" value="0.10"></div>
           <div><label>VRZ Band Max %</label><input type="number" step="0.01" id="vrz_max" value="0.20"></div>
@@ -602,6 +603,17 @@ function updateSlLabel() {
   const r = document.getElementById('sl_rule').value;
   document.getElementById('sl_pct_lbl').textContent = r === 'vrz_pct' ? 'Fixed SL % from VRZ' : (r === 'bo_pct' ? 'Fixed SL % from BO' : 'Extra SL Buffer (%)');
 }
+const VARIANT_DESCS = {
+  all: 'All Trends (Live Default): No trend filter — allows qualifying trades in Up, Down, or Sideways 5m market structure.',
+  a2: 'Trend-Aligned (Fast, 2-Swing): Takes LONG only in an UP trend and SHORT only in a DOWN trend (2-swing 5m structure). Skips Sideways.',
+  a5: 'Trend-Aligned (Medium, 5-Swing): Stricter trend filter — requires 5 consecutive 5m swings confirming UP (for LONG) or DOWN (for SHORT).',
+  a6: 'Trend-Aligned (Strict, 6-Swing): Strictest trend filter — requires 6 consecutive 5m swings confirming UP (for LONG) or DOWN (for SHORT).',
+  pdf_regime: 'Regime-Matched: Takes LONG only in UP trend, SHORT only in DOWN trend, and allows both LONG & SHORT when Sideways (OTHER).'
+};
+function updateVariantDesc() {
+  const v = document.getElementById('variant').value;
+  document.getElementById('variant_desc').textContent = VARIANT_DESCS[v] || '';
+}
 function updateTargetInputs() {
   const tm = document.getElementById('target_ui_mode').value;
   const valBox = document.getElementById('tgt_val_box');
@@ -653,6 +665,7 @@ function applySelectedPreset() {
   document.getElementById('compare_ec2').checked = p.compare_ec2 !== false;
   updateSlLabel();
   updateTargetInputs();
+  updateVariantDesc();
 }
 async function saveCurrentRule() {
   const nameEl = document.getElementById('new_rule_name');
