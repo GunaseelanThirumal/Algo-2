@@ -145,3 +145,7 @@
 - **Passive RAM Hold & Release (`paper_trading/core/daily_simulator.py`, `daily_sim_ui.py`, `2026-12-30`):**
   - Added `RamPinnedFeed` + `run_simulation(args, ram_holder)` in `daily_simulator.py` and **Keep Data in RAM** checkbox + header **RAM Hold** indicator + **Release RAM** button (`POST /api/release_ram`) in `daily_sim_ui.py`.
   - Verified end-to-end on `YESBANK` (`2026-12-28`): Run 1 pinned data in RAM, Run 2 reused `[RAM Cache]` with zero disk reads, and `release_ram()` freed it cleanly (`RAM: Empty`).
+- **`>=1` Year Monthly Summary Mode & Batch Parquet Optimization (`paper_trading/core/daily_simulator.py`, `2027-01-01`):**
+  - Added automatic `is_long_range` (`>= 365` days) mode: suppresses per-trade `[BAND WATCH]` / `[SIM EXIT]` logs, prints and renders a **Month-by-Month Summary** (`YYYY-MM`: `Start Equity`, `Taken`, `Wins`, `WR%`, `SumR`, `Net`, `End Equity`), uses fast local Zerodha friction, and preserves `compound_yearly` (within-year compounding, resetting Jan 1).
+  - Added `_iter_local_m1_chunk()` to batch-read 6-month chunks from `m1_bars_{year}.parquet` in 1 I/O call instead of daily reads, plus fast-path `_on_1m_bar` skipping `day_1m_bars` when `verbose_events=False`.
+  - Verified on `2025-11-01`..`2026-12-01` (`5` stocks, `34.1s`, `Taken=11`, `Net=Rs.22,627.54`, `EndEquity=Rs.122,627.54`).

@@ -423,6 +423,49 @@ class DailyKite1mFeed(MarketDataFeed):
         }
         return df
 
+    def _local_m1_max_date(self, year: int) -> date | None:
+        pq = Path(self.cfg.m1_dir) / f"m1_bars_{year}.parquet"
+        if not pq.exists():
+            return None
+        try:
+            df = pd.read_parquet(pq, columns=["dt"])
+            return df["dt"].max() if not df.empty else None
+        except Exception:
+            return None
+
+    def _iter_local_m1_chunk(
+        self, symbols: list[str], yr: int, lo: date, hi: date, hhmm_lut: list[str]
+    ) -> Iterator[tuple[date, int, str, dict[str, Bar1m]]]:
+        """Batch-read up to 6 months from `m1_bars_{yr}.parquet` in 1 I/O call (125x faster than daily reads)."""
+        pq = Path(self.cfg.m1_dir) / f"m1_bars_{yr}.parquet"
+        if not pq.exists():
+            return
+        df = pd.read_parquet(
+            pq,
+            columns=["symbol", "dt", "minute_idx", "open", "high", "low", "close", "volume"],
+            filters=[("symbol", "in", sorted(set(symbols))), ("dt", ">=", lo), ("dt", "<=", hi)],
+        )
+        if df.empty:
+            return
+        by_day_min: dict[date, list[dict[str, Bar1m]]] = {}
+        for d_val, grp in df.groupby("dt", sort=True):
+            buckets: list[dict[str, Bar1m]] = [{} for _ in range(375)]
+            for sym, m, o, h, l, c, v in zip(
+                grp["symbol"], grp["minute_idx"], grp["open"], grp["high"], grp["low"], grp["close"], grp["volume"]
+            ):
+                mi = int(m)
+                if 0 <= mi < 375 and o > 0 and h > 0 and l > 0 and c > 0:
+                    buckets[mi][sym] = Bar1m(sym, d_val, mi, hhmm_lut[mi], float(o), float(h), float(l), float(c), float(v))
+            by_day_min[d_val] = buckets
+        del df
+        for d_val in sorted(by_day_min.keys()):
+            buckets = by_day_min[d_val]
+            for mi in range(375):
+                tick = buckets[mi]
+                if tick:
+                    yield d_val, mi, hhmm_lut[mi], tick
+            del by_day_min[d_val]
+
     def iter_minute_ticks(
         self, symbols: list[str], start_date: date, end_date: date
     ) -> Iterator[tuple[date, int, str, dict[str, Bar1m]]]:
@@ -430,6 +473,19 @@ class DailyKite1mFeed(MarketDataFeed):
         sym_set = set(symbols)
         cur_d = start_date
         while cur_d <= end_date:
+            # Fast batch-load path when `m1_bars_{year}.parquet` covers `cur_d`
+            if not self.refresh_1m:
+                local_max = self._local_m1_max_date(cur_d.year)
+                if local_max is not None and cur_d <= local_max:
+                    yr_end = min(end_date, local_max, date(cur_d.year, 12, 31))
+                    for c_lo, c_hi in ((date(cur_d.year, 1, 1), date(cur_d.year, 6, 30)), (date(cur_d.year, 7, 1), date(cur_d.year, 12, 31))):
+                        lo = max(cur_d, c_lo)
+                        hi = min(yr_end, c_hi)
+                        if lo <= hi:
+                            yield from self._iter_local_m1_chunk(symbols, cur_d.year, lo, hi, hhmm_lut)
+                    cur_d = yr_end + timedelta(days=1)
+                    continue
+
             if cur_d.weekday() >= 5:
                 cur_d += timedelta(days=1)
                 continue
@@ -607,12 +663,12 @@ class DailySimulatorEngine(BOFLiveTradingEngine):
             if self.cfg.compound_yearly:
                 self.cfg.capital = self._base_capital
                 self._day_start_equity = self._base_capital
-        if self.record_charts or sym in self._watch_syms_by_day.get(d_val, ()):
+        if self.record_charts or (self.verbose_events and self._watch_syms_by_day and sym in self._watch_syms_by_day.get(d_val, ())):
             self.day_1m_bars.setdefault((sym, d_val), []).append(bar)
 
     def _detect_pdf_strict_on_5m_close(self, st_obj: SymbolOnlineState, c5: Candle, hhmm: str):
         sig, h_out = super()._detect_pdf_strict_on_5m_close(st_obj, c5, hhmm)
-        if sig is not None:
+        if sig is not None and self.verbose_events:
             self._watch_syms_by_day.setdefault(sig.d_val, set()).add(st_obj.symbol)
             self.band_watches.append({
                 "date": sig.d_val.isoformat(),
@@ -628,12 +684,11 @@ class DailySimulatorEngine(BOFLiveTradingEngine):
                 "trend": format_trend_label(sig.tr2),
                 "rel_mom": round(sig.mom.rel_mom, 3),
             })
-            if self.verbose_events:
-                print(
-                    f"  [BAND WATCH] {sig.d_val} {hhmm} {st_obj.symbol} {sig.side} ({format_trend_label(sig.tr2)}) "
-                    f"VRZ={sig.vrz:.2f} band=[{sig.near_lo:.2f}..{sig.near_hi:.2f}] SL={sig.sl:.2f} spd={sig.mom.rel_mom:.2f}x",
-                    flush=True,
-                )
+            print(
+                f"  [BAND WATCH] {sig.d_val} {hhmm} {st_obj.symbol} {sig.side} ({format_trend_label(sig.tr2)}) "
+                f"VRZ={sig.vrz:.2f} band=[{sig.near_lo:.2f}..{sig.near_hi:.2f}] SL={sig.sl:.2f} spd={sig.mom.rel_mom:.2f}x",
+                flush=True,
+            )
         return sig, h_out
 
     def _on_trade_closed(self, trade: CompletedTrade) -> None:
@@ -880,6 +935,44 @@ def _print_and_build_parity_report(
     return {"status": overall, "core_matches": exact_core_matches, "mismatches": mismatches, "pairs": pairs}
 
 
+def _build_monthly_log(taken: list[CompletedTrade], daily_log: list[dict]) -> list[dict]:
+    """Aggregate daily equity log and taken trades into Month-by-Month rows (`YYYY-MM`)."""
+    by_mo: dict[str, dict] = {}
+    for d in daily_log:
+        mo = d["date"][:7]
+        row = by_mo.get(mo)
+        if row is None:
+            by_mo[mo] = {
+                "month": mo,
+                "start_equity": d["start_equity"],
+                "taken": 0,
+                "wins": 0,
+                "skipped": d["skipped"],
+                "r_sum": 0.0,
+                "gross": 0.0,
+                "fric": 0.0,
+                "net": 0.0,
+                "end_equity": d["end_equity"],
+            }
+        else:
+            row["skipped"] += d["skipped"]
+            row["end_equity"] = d["end_equity"]
+    for t in taken:
+        mo = t.date[:7]
+        row = by_mo.setdefault(mo, {
+            "month": mo, "start_equity": 0.0, "taken": 0, "wins": 0,
+            "skipped": 0, "r_sum": 0.0, "gross": 0.0, "fric": 0.0, "net": 0.0, "end_equity": 0.0,
+        })
+        row["taken"] += 1
+        if t.net > 0:
+            row["wins"] += 1
+        row["r_sum"] += t.r_val
+        row["gross"] += t.gross
+        row["fric"] += t.fric
+        row["net"] += t.net
+    return [by_mo[m] for m in sorted(by_mo.keys())]
+
+
 def _write_html_report(
     out_path: Path,
     cfg: LiveEngineConfig,
@@ -888,9 +981,11 @@ def _write_html_report(
     universe_count: int,
     taken: list[CompletedTrade],
     daily_log: list[dict],
+    monthly_log: list[dict],
     band_watches: list[dict],
     parity: dict,
     consistency_msg: str,
+    is_long_range: bool = False,
 ) -> None:
     net_sum = sum(t.net for t in taken)
     gross_sum = sum(t.gross for t in taken)
@@ -898,13 +993,22 @@ def _write_html_report(
     wins = sum(1 for t in taken if t.net > 0)
     r_sum = sum(t.r_val for t in taken)
 
+    month_rows = "".join(
+        f"<tr><td><b>{m['month']}</b></td><td>Rs.{m['start_equity']:,.2f}</td><td>{m['taken']}</td>"
+        f"<td>{m['wins']} ({m['wins']/max(1,m['taken'])*100:.1f}%)</td><td>{m['r_sum']:+.2f}R</td>"
+        f"<td>Rs.{m['gross']:,.2f}</td><td>Rs.{m['fric']:,.2f}</td>"
+        f"<td style='color:{'#16a34a' if m['net'] >= 0 else '#dc2626'};font-weight:700;'>Rs.{m['net']:,.2f}</td>"
+        f"<td><b>Rs.{m['end_equity']:,.2f}</b></td></tr>"
+        for m in monthly_log
+    ) or "<tr><td colspan='9' style='text-align:center;color:#6b7280;padding:12px;'>No monthly data.</td></tr>"
+
     trade_rows = "".join(
         f"<tr><td>{t.date}</td><td><b>{t.symbol}</b></td><td>{t.side}</td><td>{t.trend_label or format_trend_label(t.tr2)}</td>"
         f"<td>{t.bo_time}/{t.fail_time}</td><td>{t.in_time}</td><td>{t.out_time}</td>"
         f"<td>{t.vrz:.2f}</td><td>{t.entry:.2f}</td><td>{t.sl:.2f}</td><td>{t.tgt:.2f}</td><td>{t.exit_px:.2f}</td>"
         f"<td>{t.max_fav_pct:+.2f}% / {t.min_adv_pct:+.2f}%</td><td>{t.qty}</td>"
         f"<td>{t.outcome} ({t.r_val:+.2f}R)</td><td style='color:{'#16a34a' if t.net >= 0 else '#dc2626'};font-weight:700;'>Rs.{t.net:,.2f}</td></tr>"
-        for t in taken
+        for t in (taken[:500] if is_long_range else taken)
     ) or "<tr><td colspan='16' style='text-align:center;color:#6b7280;padding:12px;'>No qualifying trades in selected range.</td></tr>"
 
     day_rows = "".join(
@@ -950,14 +1054,11 @@ def _write_html_report(
     <b>Net PnL:</b> Rs.{net_sum:,.2f} | <b>End Equity:</b> Rs.{cfg.capital:,.2f}<br>
     <b>EC2 Parity:</b> {parity.get('status')} | <b>Backtest Engine Consistency:</b> {consistency_msg or 'Not run'}
   </div>
-  <h3>Taken Trades</h3>
+  <h3>Month-by-Month Summary</h3>
+  <table><thead><tr><th>Month</th><th>Start Equity</th><th>Taken</th><th>Wins</th><th>Sum R</th><th>Gross</th><th>Friction</th><th>Net PnL</th><th>End Equity</th></tr></thead><tbody>{month_rows}</tbody></table>
+  <h3>Taken Trades{f' (First 500 of {len(taken)}; full list in CSV)' if is_long_range and len(taken) > 500 else ''}</h3>
   <table><thead><tr><th>Date</th><th>Stock</th><th>Side</th><th>Trend</th><th>BO/Fail</th><th>In</th><th>Out</th><th>VRZ</th><th>Entry</th><th>SL</th><th>Target</th><th>Exit</th><th>Max/Min %</th><th>Qty</th><th>Outcome</th><th>Net PnL</th></tr></thead><tbody>{trade_rows}</tbody></table>
-  <h3>Day-by-Day Equity & PnL</h3>
-  <table><thead><tr><th>Date</th><th>Start Equity</th><th>Taken</th><th>Skipped</th><th>Gross</th><th>Friction</th><th>Net PnL</th><th>End Equity</th></tr></thead><tbody>{day_rows}</tbody></table>
-  <h3>Local Sim vs EC2 Live Paper Parity</h3>
-  <table><thead><tr><th>Date</th><th>Stock</th><th>Side</th><th>Status</th><th>Notes</th></tr></thead><tbody>{parity_rows}</tbody></table>
-  <h3>All Qualifying 5m BOF Band Watches &amp; Skip Reasons ({len(band_watches)})</h3>
-  <table><thead><tr><th>Date</th><th>Time</th><th>Stock</th><th>Side</th><th>Trend</th><th>VRZ</th><th>Band</th><th>SL</th><th>Speed</th><th>Status</th><th>Reason</th></tr></thead><tbody>{watch_rows}</tbody></table>
+  {'' if is_long_range else f"<h3>Day-by-Day Equity & PnL</h3><table><thead><tr><th>Date</th><th>Start Equity</th><th>Taken</th><th>Skipped</th><th>Gross</th><th>Friction</th><th>Net PnL</th><th>End Equity</th></tr></thead><tbody>{day_rows}</tbody></table><h3>Local Sim vs EC2 Live Paper Parity</h3><table><thead><tr><th>Date</th><th>Stock</th><th>Side</th><th>Status</th><th>Notes</th></tr></thead><tbody>{parity_rows}</tbody></table><h3>All Qualifying 5m BOF Band Watches &amp; Skip Reasons ({len(band_watches)})</h3><table><thead><tr><th>Date</th><th>Time</th><th>Stock</th><th>Side</th><th>Trend</th><th>VRZ</th><th>Band</th><th>SL</th><th>Speed</th><th>Status</th><th>Reason</th></tr></thead><tbody>{watch_rows}</tbody></table>"}
 </div></body></html>"""
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(html, encoding="utf-8")
@@ -1147,14 +1248,20 @@ def run_simulation(args: argparse.Namespace, ram_holder: dict | None = None) -> 
             print(f"  [RAM Cache] Reusing pinned in-memory data for {start_d}..{end_d} ({len(symbols)} stocks)", flush=True)
     else:
         feed = base_feed
+    is_long_range = (end_d - start_d).days >= 365
+    quiet_events = args.quiet_events or is_long_range
+    use_kite_charges = (args.use_kite_charges and not args.offline and not is_long_range)
+    if is_long_range:
+        print(f"  [LongRange >=1Y] Quiet per-trade logs enabled; outputting Month-by-Month summary (compound_yearly={cfg.compound_yearly}, fast local friction).", flush=True)
+
     eng = DailySimulatorEngine(
         cfg=cfg,
         feed=feed,
         bridge=bridge,
-        use_kite_charges=(args.use_kite_charges and not args.offline),
+        use_kite_charges=use_kite_charges,
         reset_bof_counts_daily=args.reset_bof_counts_daily,
-        record_charts=args.charts,
-        verbose_events=not args.quiet_events,
+        record_charts=(args.charts and not is_long_range),
+        verbose_events=not quiet_events,
     )
 
     t0 = time_mod.time()
@@ -1167,6 +1274,7 @@ def run_simulation(args: argparse.Namespace, ram_holder: dict | None = None) -> 
     gross_sum = sum(t.gross for t in taken)
     fric_sum = sum(t.fric for t in taken)
     net_sum = sum(t.net for t in taken)
+    monthly_log = _build_monthly_log(taken, eng.daily_equity_log)
 
     print(f"\n=== LOCAL DAILY SIMULATION SUMMARY ({elapsed:.1f}s) ===", flush=True)
     print(
@@ -1175,12 +1283,23 @@ def run_simulation(args: argparse.Namespace, ram_holder: dict | None = None) -> 
         f"Net=Rs.{net_sum:,.2f} | EndEquity=Rs.{cfg.capital:,.2f}",
         flush=True,
     )
-    for d_row in eng.daily_equity_log:
-        print(
-            f"  {d_row['date']}: Start=Rs.{d_row['start_equity']:,.2f} | Taken={d_row['taken']} | "
-            f"Skipped={d_row['skipped']} | Net=Rs.{d_row['net']:,.2f} | End=Rs.{d_row['end_equity']:,.2f}",
-            flush=True,
-        )
+    if is_long_range:
+        print("  --- Month-by-Month Summary ---", flush=True)
+        for m in monthly_log:
+            wr = m["wins"] / max(1, m["taken"]) * 100.0
+            print(
+                f"  {m['month']}: Start=Rs.{m['start_equity']:,.2f} | Taken={m['taken']:3d} | "
+                f"Wins={m['wins']:3d} ({wr:5.1f}%) | R={m['r_sum']:+6.2f}R | "
+                f"Net=Rs.{m['net']:10,.2f} | End=Rs.{m['end_equity']:,.2f}",
+                flush=True,
+            )
+    else:
+        for d_row in eng.daily_equity_log:
+            print(
+                f"  {d_row['date']}: Start=Rs.{d_row['start_equity']:,.2f} | Taken={d_row['taken']} | "
+                f"Skipped={d_row['skipped']} | Net=Rs.{d_row['net']:,.2f} | End=Rs.{d_row['end_equity']:,.2f}",
+                flush=True,
+            )
 
     consistency_msg = ""
     if args.check_backtest_consistency:
@@ -1206,9 +1325,10 @@ def run_simulation(args: argparse.Namespace, ram_holder: dict | None = None) -> 
     else:
         print(f"\n0 trades in range {start_d}..{end_d} (no trade CSV rows written).", flush=True)
 
-    annotate_band_watches(eng.band_watches, trades, eng.day_1m_bars, cfg)
+    if not quiet_events:
+        annotate_band_watches(eng.band_watches, trades, eng.day_1m_bars, cfg)
     html_path = out_dir / f"sim_report_{tag}.html"
-    _write_html_report(html_path, cfg, start_d, end_d, len(symbols), taken, eng.daily_equity_log, eng.band_watches, parity, consistency_msg)
+    _write_html_report(html_path, cfg, start_d, end_d, len(symbols), taken, eng.daily_equity_log, monthly_log, eng.band_watches, parity, consistency_msg, is_long_range=is_long_range)
     print(f"Saved HTML report -> {html_path}", flush=True)
 
     if args.charts and taken:
