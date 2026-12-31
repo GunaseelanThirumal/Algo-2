@@ -994,6 +994,82 @@ def _build_monthly_log(taken: list[CompletedTrade], daily_log: list[dict]) -> li
     return [by_mo[m] for m in sorted(by_mo.keys())]
 
 
+def _sanitize_run_name(raw_name: str) -> str:
+    clean = " ".join(raw_name.strip().split())
+    bad = set('<>:"/\\|?*')
+    if not clean or any(c in bad for c in clean) or clean in (".", ".."):
+        raise SystemExit("Invalid execution name. Avoid empty names or \\ / : * ? \" < > | characters.")
+    return clean
+
+
+def _human_readable_params(
+    cfg: LiveEngineConfig,
+    args: argparse.Namespace,
+    start_d: date,
+    end_d: date,
+    universe_count: int,
+    run_name: str,
+    quiet_events: bool,
+    use_kite_charges: bool,
+) -> list[dict[str, str]]:
+    """Return every input parameter in plain human-readable form for reports & run_meta.json."""
+    variant_desc = {
+        "all": "All Trends (Up, Down, Sideways)",
+        "a2": "Trend-Aligned (Fast, 2-Swing)",
+        "a5": "Trend-Aligned (Medium, 5-Swing)",
+        "a6": "Trend-Aligned (Strict, 6-Swing)",
+        "pdf_regime": "Regime-Matched (Up->Long, Down->Short, Sideways->Both)",
+    }.get(cfg.variant, cfg.variant)
+
+    if cfg.pdf_sl_mode == "extreme":
+        sl_desc = f"Extreme Candle (2-bar BO+Fail high/low) + {cfg.sl_pct:.2f}% buffer"
+    elif cfg.sl_anchor == "vrz":
+        sl_desc = f"VRZ Line + {cfg.sl_pct:.2f}% fixed distance"
+    else:
+        sl_desc = f"Breakout Candle + {cfg.sl_pct:.2f}% fixed distance"
+
+    if cfg.target_mode == "swing_prev":
+        tgt_desc = f"Previous 5m Swing ({cfg.target_swing_min_pct:.2f}% to {cfg.target_swing_max_pct:.2f}%)"
+    elif cfg.fixed_target_pct > 0:
+        tgt_desc = f"Fixed Target ({cfg.fixed_target_pct:.2f}%)"
+    else:
+        tgt_desc = f"Risk Multiple ({cfg.reward_r:.2f}R)"
+
+    return [
+        {"param": "Execution Name", "value": run_name},
+        {"param": "Date Range", "value": f"{start_d.isoformat()} to {end_d.isoformat()}"},
+        {"param": "Universe Source", "value": f"{cfg.universe_source} ({universe_count} stocks)"},
+        {"param": "Custom Symbols Filter", "value": args.symbols.strip() or "None (Full Universe)"},
+        {"param": "Warmup Mode", "value": f"{args.warmup_mode} (30m={cfg.warmup_30m_days}d, 5m={cfg.warmup_5m_days}d, fallback={cfg.warmup_days}d)"},
+        {"param": "Strategy Rule", "value": cfg.bof_rule},
+        {"param": "Trade Side", "value": cfg.side},
+        {"param": "Trend Variant", "value": f"{cfg.variant} — {variant_desc}"},
+        {"param": "2H HTF Confirmation", "value": "Enabled" if cfg.require_2h else "Disabled (30m-Only VRZ)"},
+        {"param": "Near-VRZ Entry Band", "value": f"{cfg.entry_vrz_min_pct*100:.2f}% to {cfg.entry_vrz_max_pct*100:.2f}% inside VRZ"},
+        {"param": "Entry Offset / Fill Mode", "value": f"Offset={cfg.entry_offset_pct*100:.2f}%, Fill={cfg.fill_mode}"},
+        {"param": "Stop-Loss Rule", "value": sl_desc},
+        {"param": "Max Breakout Extension (BEM %)", "value": f"{cfg.pdf_max_bem_pct:.2f}% (0 = Unlimited)" if cfg.pdf_max_bem_pct == 0 else f"{cfg.pdf_max_bem_pct:.2f}%"},
+        {"param": "Max BOFs per VRZ Level", "value": str(cfg.pdf_max_bof_per_level)},
+        {"param": "Entry-Bar SL/TP Check", "value": "Conservative SL-First" if cfg.pdf_check_entry_bar_exit else "Disabled"},
+        {"param": "Target Rule", "value": tgt_desc},
+        {"param": "Min Risk %", "value": f"{cfg.min_risk_pct:.2f}%"},
+        {"param": "Breakout Speed Filter", "value": f"Min {cfg.min_breakout_speed:.2f}x | Max {cfg.max_breakout_speed:.2f}x (0 = Off)"},
+        {"param": "Trend Control / Ext / Pullback", "value": f"MinCtrl={cfg.min_trend_control:.2f}, MinExt={cfg.min_ext_ratio:.2f}, MaxPB={cfg.max_pullback_pct:.2f}%"},
+        {"param": "Swing Lookback & Min Swing %", "value": f"Lookback={cfg.lookback_bars} bars, NumSwings={cfg.num_swings}, Ignore<{cfg.ignore_swings_lt_pct:.2f}%"},
+        {"param": "Session Window (IST)", "value": f"Start {cfg.start_time} | Cutoff {cfg.cutoff_time} | EOD {cfg.eod_time}"},
+        {"param": "Initial Capital", "value": f"Rs.{cfg.capital:,.2f}"},
+        {"param": "Leverage", "value": f"{'Dynamic Kite MIS (fallback ' + str(cfg.leverage) + 'x)' if cfg.use_kite_dynamic_leverage else f'Fixed {cfg.leverage}x'}"},
+        {"param": "Sizing Mode & Risk %", "value": f"{cfg.sizing_mode} (Risk %={cfg.risk_pct*100:.2f}%)"},
+        {"param": "Max Concurrent Positions", "value": str(cfg.max_concurrent)},
+        {"param": "Yearly Compounding", "value": "Enabled (resets Jan 1)" if cfg.compound_yearly else "Disabled (flat capital)"},
+        {"param": "Order Friction Source", "value": "Zerodha Kite /charges/orders API" if use_kite_charges else "Local Zerodha Friction Formula"},
+        {"param": "Reset BOF Counts Daily", "value": "Yes" if args.reset_bof_counts_daily else "No (lifetime per VRZ)"},
+        {"param": "EC2 S3 Parity Check", "value": "Enabled" if args.compare_ec2 else "Disabled"},
+        {"param": "Backtest Consistency Check", "value": "Enabled" if args.check_backtest_consistency else "Disabled"},
+        {"param": "Offline / Refresh 1m / Quiet", "value": f"Offline={args.offline}, Refresh1m={args.refresh_1m}, QuietLogs={quiet_events}"},
+    ]
+
+
 def _write_html_report(
     out_path: Path,
     cfg: LiveEngineConfig,
@@ -1006,6 +1082,8 @@ def _write_html_report(
     band_watches: list[dict],
     parity: dict,
     consistency_msg: str,
+    param_rows_data: list[dict[str, str]] | None = None,
+    run_name: str = "",
     is_long_range: bool = False,
 ) -> None:
     net_sum = sum(t.net for t in taken)
@@ -1052,8 +1130,13 @@ def _write_html_report(
         for w in band_watches
     ) or "<tr><td colspan='11' style='text-align:center;color:#6b7280;padding:10px;'>No 5m BOF band watches triggered.</td></tr>"
 
+    param_table_rows = "".join(
+        f"<tr><td style='width:280px;font-weight:600;'>{r['param']}</td><td>{r['value']}</td></tr>"
+        for r in (param_rows_data or [])
+    )
+
     html = f"""<!doctype html>
-<html><head><meta charset="utf-8"><title>Daily Simulator Report {start_d}..{end_d}</title>
+<html><head><meta charset="utf-8"><title>{run_name or 'Daily Simulator'} ({start_d}..{end_d})</title>
 <style>
   body {{ font-family: Segoe UI, Arial, sans-serif; background:#f8fafc; color:#0f172a; margin:0; padding:18px; }}
   .wrap {{ max-width:1280px; margin:0 auto; background:#fff; border:1px solid #e2e8f0; border-radius:10px; padding:20px; }}
@@ -1063,18 +1146,16 @@ def _write_html_report(
   th, td {{ border-bottom:1px solid #e2e8f0; padding:6px 8px; text-align:left; }}
   th {{ background:#0f172a; color:#fff; }}
 </style></head><body><div class="wrap">
-  <h2>BOF 30m VRZ Local Daily Simulator ({start_d} to {end_d})</h2>
+  <h2>BOF 30m VRZ Simulation — {run_name or f'{start_d} to {end_d}'}</h2>
   <div class="summary-box">
-    <b>Active Strategy Configuration:</b> Rule=<code>{cfg.bof_rule}</code> | Variant=<code>{cfg.variant}</code> | Side=<code>{cfg.side}</code> |
-    Near-VRZ Band=<code>{cfg.entry_vrz_min_pct*100:.2f}%-{cfg.entry_vrz_max_pct*100:.2f}%</code> | SL=<code>{cfg.pdf_sl_mode}</code> |
-    Target=<code>{cfg.reward_r}R</code> (Fixed={cfg.fixed_target_pct}%) | MinRisk=<code>{cfg.min_risk_pct}%</code> | MinSpeed=<code>{cfg.min_breakout_speed}x</code> |
-    Cutoff=<code>{cfg.cutoff_time}</code> | EOD=<code>{cfg.eod_time}</code> | MaxConc=<code>{cfg.max_concurrent}</code> | CompoundYearly=<code>{cfg.compound_yearly}</code><br>
-    <b>Universe:</b> {universe_count} stocks ({cfg.universe_source}) |
+    <b>Range:</b> {start_d} to {end_d} | <b>Universe:</b> {universe_count} stocks ({cfg.universe_source}) |
     <b>Taken:</b> {len(taken)} | <b>Wins:</b> {wins} ({wins/max(1,len(taken))*100:.1f}%) |
     <b>SumR:</b> {r_sum:+.2f}R | <b>Gross:</b> Rs.{gross_sum:,.2f} | <b>Friction:</b> Rs.{fric_sum:,.2f} |
     <b>Net PnL:</b> Rs.{net_sum:,.2f} | <b>End Equity:</b> Rs.{cfg.capital:,.2f}<br>
     <b>EC2 Parity:</b> {parity.get('status')} | <b>Backtest Engine Consistency:</b> {consistency_msg or 'Not run'}
   </div>
+  <h3>All Input Parameters (Human-Readable)</h3>
+  <table><thead><tr><th>Parameter</th><th>Configured Value</th></tr></thead><tbody>{param_table_rows}</tbody></table>
   <h3>Month-by-Month Summary</h3>
   <table><thead><tr><th>Month</th><th>Start Equity</th><th>Taken</th><th>Wins</th><th>Sum R</th><th>Gross</th><th>Friction</th><th>Net PnL</th><th>End Equity</th></tr></thead><tbody>{month_rows}</tbody></table>
   <h3>Taken Trades{f' (First 500 of {len(taken)}; full list in CSV)' if is_long_range and len(taken) > 500 else ''}</h3>
@@ -1164,6 +1245,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--seed-warmup-from-s3", action=argparse.BooleanOptionalAction, default=True)
     p.add_argument("--check-backtest-consistency", action=argparse.BooleanOptionalAction, default=False)
     p.add_argument("--charts", action="store_true", default=False, help="Generate TradingView HTML trade charts")
+    p.add_argument("--run-name", default="", help="Unique execution folder name under output/daily_sim/executions/")
+    p.add_argument("--generate-charts-for", default="", help="Independently generate charts for an existing execution name")
     p.add_argument("--quiet-events", action="store_true", default=False, help="Suppress per-signal BAND WATCH / EXIT logs")
     p.add_argument("--progress-interval-sec", type=float, default=30.0, help="Print progress update every N seconds (0 = off)")
     return p
@@ -1188,8 +1271,121 @@ def _apply_cli_overrides(cfg: LiveEngineConfig, args: argparse.Namespace) -> Liv
     return cfg
 
 
+def generate_charts_for_execution(exec_name: str, out_dir: Path, offline: bool = False) -> list[Path]:
+    """Independently generate TradingView HTML charts for all TAKEN trades in a saved execution."""
+    clean_name = _sanitize_run_name(exec_name)
+    exec_dir = out_dir / "executions" / clean_name
+    meta_p = exec_dir / "run_meta.json"
+    csv_p = exec_dir / "sim_trades.csv"
+    if not meta_p.exists():
+        raise SystemExit(f"Execution '{clean_name}' not found at {exec_dir}")
+    if not csv_p.exists():
+        print(f"[Charts] Execution '{clean_name}' has 0 trades (no sim_trades.csv).", flush=True)
+        return []
+
+    meta = json.loads(meta_p.read_text(encoding="utf-8"))
+    cfg = LiveEngineConfig(**{k: v for k, v in meta.get("config", {}).items() if k in LiveEngineConfig.__dataclass_fields__})
+    rows = list(csv.DictReader(open(csv_p, encoding="utf-8")))
+    taken_rows = [r for r in rows if r.get("slot_status") == "TAKEN"]
+    if not taken_rows:
+        print(f"[Charts] Execution '{clean_name}' has 0 TAKEN trades.", flush=True)
+        return []
+
+    instruments = load_cached_fno_universe(out_dir) or load_cached_fno_universe(cfg.live_state_dir)
+    inst_by_sym = {x.symbol: x for x in instruments}
+    client: KiteRateLimitedClient | None = None
+    if not offline:
+        try:
+            bridge = OpenAlgoKiteBridge(
+                openalgo_dir=cfg.openalgo_dir, env_path=cfg.openalgo_env_path,
+                db_path=cfg.openalgo_db_path, username=cfg.kite_username,
+            )
+            ak, at = bridge.ensure_active_credentials(cfg.kite_api_key, cfg.kite_access_token, auto_login=cfg.kite_auto_login)
+            client = KiteRateLimitedClient(ak, at, min_interval_sec=cfg.hist_rate_limit_sec)
+        except Exception as exc:
+            print(f"[Charts] Kite auth unavailable ({exc}); using local cache only.", flush=True)
+
+    feed = DailyKite1mFeed(
+        cfg=cfg, instruments=instruments, client=client, out_dir=out_dir,
+        warmup_mode=meta.get("warmup_mode", "30m_5m"), refresh_1m=False,
+        fallback_replay_dir=Path(cfg.live_state_dir) / "cache_1m_replay",
+    )
+    charts_dir = exec_dir / "charts"
+    charts_dir.mkdir(parents=True, exist_ok=True)
+    generated: list[Path] = []
+    print(f"[Charts] Generating charts for '{clean_name}' ({len(taken_rows)} taken trade(s))...", flush=True)
+
+    for idx, r in enumerate(taken_rows, start=1):
+        sym = r["symbol"]
+        td = date.fromisoformat(r["date"])
+        trade_obj = CompletedTrade(
+            symbol=sym, date=r["date"], bo_time=r["bo_time"], fail_time=r["fail_time"], conf_time=r["conf_time"],
+            side=r["side"], vrz=float(r["vrz"]), entry=float(r["entry"]), sl=float(r["sl"]), tgt=float(r["tgt"]),
+            in_time=r["in_time"], out_time=r["out_time"], exit_px=float(r["exit_px"]), qty=int(r["qty"]),
+            outcome=r["outcome"], slot_status=r["slot_status"], skip_reason=r.get("skip_reason", ""),
+            r_val=float(r["r_val"]), gross=float(r["gross"]), fric=float(r["fric"]), net=float(r["net"]),
+            rel_mom=float(r["rel_mom"]), ctrl_ratio=float(r["ctrl_ratio"]), ext_ratio=float(r["ext_ratio"]),
+            last_pb=float(r["last_pb"]), priority_score=float(r.get("priority_score", 1.0)),
+            tr2=r.get("tr2", ""), tr5=r.get("tr5", ""), tr6=r.get("tr6", ""), trend_label=r.get("trend_label", ""),
+            b1_high=float(r.get("b1_high", 0.0)), b1_low=float(r.get("b1_low", 0.0)),
+            max_fav_pct=float(r.get("max_fav_pct", 0.0)), min_adv_pct=float(r.get("min_adv_pct", 0.0)),
+            max_high_pct=float(r.get("max_high_pct", 0.0)), min_low_pct=float(r.get("min_low_pct", 0.0)),
+        )
+        safe_in = trade_obj.in_time.replace(":", "")
+        expected_p = charts_dir / trade_obj.date / f"{sym}_{safe_in}.html"
+        if expected_p.exists():
+            generated.append(expected_p)
+            continue
+
+        htf_eng = create_htf_engine(cfg.require_2h)
+        agg = Candle5mAggregator()
+        hist_pairs: list[tuple[Candle, SRState]] = []
+        if sym in inst_by_sym:
+            bars_30m, bars_5m = feed.load_warmup_30m_and_5m(sym, td)
+            for b30 in bars_30m:
+                if b30.open > 0 and b30.high > 0 and b30.low > 0 and b30.close > 0:
+                    htf_eng.update(Candle(min_idx_to_dt(b30.d_val, b30.m_idx), b30.open, b30.high, b30.low, b30.close, b30.volume))
+            for b in bars_5m:
+                if b.d_val < td:
+                    c5 = agg.push_1m(b.d_val, b.m_idx, b.open, b.high, b.low, b.close, b.volume)
+                    if c5 is not None:
+                        st_tmp = htf_eng.update(c5)
+                        hist_pairs.append((c5, st_tmp))
+            ce = agg.flush()
+            if ce is not None:
+                st_tmp = htf_eng.update(ce)
+                hist_pairs.append((ce, st_tmp))
+
+        day_df = feed.ensure_day_1m_data([sym], td)
+        day_1m: list[Bar1m] = []
+        if not day_df.empty:
+            sub = day_df[day_df["symbol"] == sym].sort_values("m_idx")
+            for row_b in sub.itertuples(index=False):
+                mi = int(row_b.m_idx)
+                b1m = Bar1m(sym, td, mi, min_idx_to_hhmm(mi), float(row_b.open), float(row_b.high), float(row_b.low), float(row_b.close), float(row_b.volume))
+                day_1m.append(b1m)
+                c5 = agg.push_1m(td, mi, b1m.open, b1m.high, b1m.low, b1m.close, b1m.volume)
+                if c5 is not None:
+                    st_tmp = htf_eng.update(c5)
+                    hist_pairs.append((c5, st_tmp))
+            ce = agg.flush()
+            if ce is not None:
+                st_tmp = htf_eng.update(ce)
+                hist_pairs.append((ce, st_tmp))
+
+        cp = build_eod_trade_chart(trade_obj, hist_pairs, day_1m, charts_dir, cfg)
+        if cp is not None:
+            generated.append(cp)
+            print(f"  [{idx}/{len(taken_rows)}] Saved chart -> {cp}", flush=True)
+    return generated
+
+
 def main() -> None:
     args = build_arg_parser().parse_args()
+    if args.generate_charts_for:
+        out_dir = ROOT / args.out_dir if not Path(args.out_dir).is_absolute() else Path(args.out_dir)
+        generate_charts_for_execution(args.generate_charts_for, out_dir, offline=args.offline)
+        return
     run_simulation(args)
 
 
@@ -1201,6 +1397,13 @@ def run_simulation(args: argparse.Namespace, ram_holder: dict | None = None) -> 
     cfg = _apply_cli_overrides(cfg, args)
     out_dir = ROOT / args.out_dir if not Path(args.out_dir).is_absolute() else Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
+
+    tag = start_d.isoformat() if start_d == end_d else f"{start_d.isoformat()}_to_{end_d.isoformat()}"
+    raw_run_name = args.run_name.strip() if args.run_name.strip() else f"sim_{tag}_{datetime.now(IST).strftime('%Y%m%d_%H%M%S')}"
+    run_name = _sanitize_run_name(raw_run_name)
+    exec_dir = out_dir / "executions" / run_name
+    if exec_dir.exists():
+        raise SystemExit(f"Execution name '{run_name}' already exists at {exec_dir}. Please choose a unique name.")
 
     if args.seed_warmup_from_s3 and not args.offline:
         _seed_warmup_from_s3_if_needed(cfg, out_dir)
@@ -1337,8 +1540,8 @@ def run_simulation(args: argparse.Namespace, ram_holder: dict | None = None) -> 
         ec2_rows, ec2_state, ec2_err = _fetch_ec2_s3_comparison(cfg, start_d, end_d, sym_filter=sym_f)
         parity = _print_and_build_parity_report(taken, ec2_rows, ec2_state, ec2_err, start_d, end_d)
 
-    tag = start_d.isoformat() if start_d == end_d else f"{start_d.isoformat()}_to_{end_d.isoformat()}"
-    csv_path = out_dir / f"sim_trades_{tag}.csv"
+    exec_dir.mkdir(parents=True, exist_ok=True)
+    csv_path = exec_dir / "sim_trades.csv"
     if trades:
         fields = list(asdict(trades[0]).keys())
         with open(csv_path, "w", newline="", encoding="utf-8") as fh:
@@ -1352,12 +1555,33 @@ def run_simulation(args: argparse.Namespace, ram_holder: dict | None = None) -> 
 
     if not quiet_events:
         annotate_band_watches(eng.band_watches, trades, eng.day_1m_bars, cfg)
-    html_path = out_dir / f"sim_report_{tag}.html"
-    _write_html_report(html_path, cfg, start_d, end_d, len(symbols), taken, eng.daily_equity_log, monthly_log, eng.band_watches, parity, consistency_msg, is_long_range=is_long_range)
+    param_rows_data = _human_readable_params(cfg, args, start_d, end_d, len(symbols), run_name, quiet_events, use_kite_charges)
+    html_path = exec_dir / "sim_report.html"
+    _write_html_report(
+        html_path, cfg, start_d, end_d, len(symbols), taken, eng.daily_equity_log,
+        monthly_log, eng.band_watches, parity, consistency_msg,
+        param_rows_data=param_rows_data, run_name=run_name, is_long_range=is_long_range,
+    )
+    meta_payload = {
+        "run_name": run_name,
+        "created_at_ist": datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S IST"),
+        "start_date": start_d.isoformat(),
+        "end_date": end_d.isoformat(),
+        "universe_count": len(symbols),
+        "warmup_mode": args.warmup_mode,
+        "taken": len(taken),
+        "wins": wins,
+        "r_sum": round(r_sum, 2),
+        "net": round(net_sum, 2),
+        "end_equity": round(cfg.capital, 2),
+        "params_human": param_rows_data,
+        "config": cfg.to_dict(),
+    }
+    (exec_dir / "run_meta.json").write_text(json.dumps(meta_payload, indent=2), encoding="utf-8")
     print(f"Saved HTML report -> {html_path}", flush=True)
 
     if args.charts and taken:
-        charts_dir = out_dir / "charts"
+        charts_dir = exec_dir / "charts"
         for t in taken:
             td = date.fromisoformat(t.date)
             cp = build_eod_trade_chart(

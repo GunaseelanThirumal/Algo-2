@@ -300,6 +300,16 @@ class TaskRunnerState:
 STATE = TaskRunnerState()
 
 
+def _validate_exec_name(name: str) -> tuple[bool, str]:
+    clean = " ".join(name.strip().split())
+    bad = set('<>:"/\\|?*')
+    if not clean or any(c in bad for c in clean) or clean in (".", ".."):
+        return False, "Please enter a valid Execution Name (no \\ / : * ? \" < > |)."
+    if (OUT_DIR / "executions" / clean).exists():
+        return False, f"Execution name '{clean}' already exists. Please choose a unique name."
+    return True, clean
+
+
 def _validate_custom_rule_name(name: str) -> tuple[bool, str]:
     clean = " ".join(name.strip().split())
     if not clean:
@@ -361,16 +371,47 @@ def _list_sim_artifacts() -> dict:
                 "size_bytes": st.st_size,
             })
 
+    executions: list[dict] = []
+    exec_root = OUT_DIR / "executions"
+    exec_bytes = 0
+    if exec_root.exists():
+        for edir in sorted((d for d in exec_root.iterdir() if d.is_dir()), key=lambda x: x.stat().st_mtime, reverse=True):
+            cnt_e, sz_e = _dir_stats(edir)
+            exec_bytes += sz_e
+            meta = {}
+            mp = edir / "run_meta.json"
+            if mp.exists():
+                try:
+                    meta = json.loads(mp.read_text(encoding="utf-8"))
+                except Exception:
+                    meta = {}
+            cdir_e = edir / "charts"
+            ch_list = sorted((str(p.relative_to(OUT_DIR)).replace("\\", "/") for p in cdir_e.rglob("*.html")), reverse=True) if cdir_e.exists() else []
+            executions.append({
+                "name": edir.name,
+                "created_at": meta.get("created_at_ist") or datetime.fromtimestamp(edir.stat().st_mtime, tz=IST).strftime("%Y-%m-%d %H:%M:%S IST"),
+                "date_range": f"{meta.get('start_date', '?')} .. {meta.get('end_date', '?')}",
+                "taken": meta.get("taken", 0),
+                "net": meta.get("net", 0.0),
+                "size_bytes": sz_e,
+                "has_report": (edir / "sim_report.html").exists(),
+                "has_csv": (edir / "sim_trades.csv").exists(),
+                "charts": ch_list,
+            })
+
     c1m_cnt, c1m_bytes = _dir_stats(OUT_DIR / "cache_1m")
     c30_cnt, c30_bytes = _dir_stats(OUT_DIR / "cache_30m")
     c5_cnt, c5_bytes = _dir_stats(OUT_DIR / "cache_5m")
     warm_cnt = c30_cnt + c5_cnt
     warm_bytes = c30_bytes + c5_bytes
-    total_bytes = report_bytes + charts_bytes + c1m_bytes + warm_bytes
+    total_bytes = report_bytes + charts_bytes + exec_bytes + c1m_bytes + warm_bytes
 
     return {
+        "executions": executions[:100],
         "items": items[:120],
         "usage": {
+            "exec_cnt": len(executions),
+            "exec_bytes": exec_bytes,
             "reports_cnt": report_cnt,
             "reports_bytes": report_bytes,
             "charts_cnt": charts_cnt,
@@ -387,6 +428,15 @@ def _list_sim_artifacts() -> dict:
 def _cleanup_artifacts(action: str, rel_path: str = "") -> tuple[bool, str]:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     deleted = 0
+    if action == "delete_exec":
+        target = (OUT_DIR / "executions" / rel_path.strip("/")).resolve()
+        exec_root = (OUT_DIR / "executions").resolve()
+        if target.parent != exec_root or not target.is_dir():
+            return False, "Invalid execution folder."
+        cnt, _ = _dir_stats(target)
+        shutil.rmtree(target, ignore_errors=True)
+        return True, f"Deleted execution '{rel_path}' ({cnt} files)."
+
     if action == "delete_file":
         target = (OUT_DIR / rel_path.lstrip("/")).resolve()
         if not str(target).startswith(str(OUT_DIR.resolve())) or not target.is_file() or target == SAVED_RULES_PATH.resolve():
@@ -399,6 +449,11 @@ def _cleanup_artifacts(action: str, rel_path: str = "") -> tuple[bool, str]:
             for p in OUT_DIR.glob(pat):
                 p.unlink(missing_ok=True)
                 deleted += 1
+        exec_root = OUT_DIR / "executions"
+        if action == "clean_all" and exec_root.exists():
+            cnt, _ = _dir_stats(exec_root)
+            shutil.rmtree(exec_root, ignore_errors=True)
+            deleted += cnt
 
     if action in ("clean_charts", "clean_all"):
         cdir = OUT_DIR / "charts"
@@ -511,6 +566,11 @@ HTML_UI = """<!doctype html>
     <div class="grid">
       <div class="card">
         <h3>Simulation Parameters</h3>
+        <div style="margin-bottom:8px;">
+          <label>Execution Name (Required &amp; Unique)</label>
+          <input id="run_name" placeholder="e.g. dec29_live_check">
+          <div id="run_name_err" style="font-size:11px;color:#f87171;margin-top:3px;display:none;"></div>
+        </div>
         <div style="margin-bottom:8px;">
           <label>Saved Strategy Rule (Default = Live EC2 Strategy)</label>
           <select id="preset_select" onchange="applySelectedPreset()"></select>
@@ -631,7 +691,14 @@ HTML_UI = """<!doctype html>
       </div>
     </div>
     <div class="card">
-      <h3>Generated Reports, CSVs &amp; Trade Charts</h3>
+      <h3>Named Executions (<code>output/daily_sim/executions/</code>)</h3>
+      <table class="rep-tbl">
+        <thead><tr><th>Execution Name</th><th>Date Range</th><th>Taken / Net PnL</th><th>Generated At</th><th>Size</th><th>Actions</th></tr></thead>
+        <tbody id="execTableBody"></tbody>
+      </table>
+    </div>
+    <div class="card">
+      <h3>Legacy Root Reports, CSVs &amp; Trade Charts</h3>
       <table class="rep-tbl">
         <thead><tr><th>File</th><th>Type</th><th>Generated At</th><th>Size</th><th>Action</th></tr></thead>
         <tbody id="reportsTableBody"></tbody>
@@ -811,6 +878,15 @@ async function saveCurrentRule() {
   }
 }
 async function runDailySim() {
+  const runNameEl = document.getElementById('run_name');
+  const runErrEl = document.getElementById('run_name_err');
+  const runName = (runNameEl.value || '').trim();
+  runErrEl.style.display = 'none';
+  if (!runName) {
+    runErrEl.textContent = 'Please enter a unique Execution Name before running.';
+    runErrEl.style.display = 'block';
+    return;
+  }
   const slRule = document.getElementById('sl_rule').value;
   const pdf_sl_mode = slRule === 'extreme' ? 'extreme' : 'anchor_pct';
   const sl_anchor = slRule === 'vrz_pct' ? 'vrz' : 'bo';
@@ -820,6 +896,7 @@ async function runDailySim() {
   const fixed_target_pct = tgtModeUi === 'fixed_pct' ? tgtVal : 0.0;
   const reward_r = tgtModeUi === 'r_mult' ? tgtVal : 3.0;
   const payload = {
+    run_name: runName,
     date_mode: document.getElementById('date_mode').value,
     single_date: document.getElementById('single_date').value,
     start_date: document.getElementById('start_date').value,
@@ -857,7 +934,10 @@ async function runDailySim() {
   };
   const r = await fetch('/api/run_sim', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload) });
   const d = await r.json();
-  if (!d.ok) alert(d.msg);
+  if (!d.ok) {
+    runErrEl.textContent = d.msg || 'Could not start simulation.';
+    runErrEl.style.display = 'block';
+  }
   pollStatus();
 }
 async function runTool(kind) {
@@ -927,17 +1007,38 @@ async function cleanupAction(action, confirmMsg, relPath = '') {
   if (!d.ok) alert(d.msg);
   refreshArtifacts();
 }
+async function generateChartsFor(execName) {
+  const r = await fetch('/api/generate_charts', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ exec_name: execName, offline: document.getElementById('offline').checked }) });
+  const d = await r.json();
+  if (!d.ok) alert(d.msg);
+  else { showTab('sim', document.querySelectorAll('.tab')[0]); pollStatus(); }
+}
 async function refreshArtifacts() {
   try {
     const r = await fetch('/api/artifacts');
     const d = await r.json();
     const u = d.usage || {};
     document.getElementById('usageGrid').innerHTML = `
-      <div class="u-card"><div class="u-lbl">Reports &amp; CSVs</div><div class="u-val">${u.reports_cnt || 0} files (${fmtBytes(u.reports_bytes || 0)})</div></div>
-      <div class="u-card"><div class="u-lbl">Trade Charts</div><div class="u-val">${u.charts_cnt || 0} files (${fmtBytes(u.charts_bytes || 0)})</div></div>
+      <div class="u-card"><div class="u-lbl">Named Executions</div><div class="u-val">${u.exec_cnt || 0} (${fmtBytes(u.exec_bytes || 0)})</div></div>
+      <div class="u-card"><div class="u-lbl">Legacy Reports</div><div class="u-val">${u.reports_cnt || 0} files (${fmtBytes(u.reports_bytes || 0)})</div></div>
       <div class="u-card"><div class="u-lbl">1m Day Cache</div><div class="u-val">${u.cache_1m_cnt || 0} files (${fmtBytes(u.cache_1m_bytes || 0)})</div></div>
       <div class="u-card"><div class="u-lbl">30m+5m Warmup Cache</div><div class="u-val">${u.cache_warm_cnt || 0} files (${fmtBytes(u.cache_warm_bytes || 0)})</div></div>
       <div class="u-card"><div class="u-lbl">Total Local Data</div><div class="u-val">${fmtBytes(u.total_bytes || 0)}</div></div>`;
+    const erows = (d.executions || []).map(ex => {
+      const repLink = ex.has_report ? `<a class="btn" style="padding:3px 7px;font-size:11px;" href="/files/executions/${encodeURIComponent(ex.name)}/sim_report.html" target="_blank">Report</a>` : '';
+      const csvLink = ex.has_csv ? `<a class="btn" style="padding:3px 7px;font-size:11px;" href="/files/executions/${encodeURIComponent(ex.name)}/sim_trades.csv" target="_blank">CSV</a>` : '';
+      const chBtn = ex.taken > 0 ? `<button class="btn primary" style="padding:3px 7px;font-size:11px;" onclick="generateChartsFor('${ex.name}')">Generate Charts (${ex.charts.length}/${ex.taken})</button>` : '';
+      const chLinks = ex.charts.map(cp => `<a href="/files/${cp}" target="_blank" style="margin-right:6px;font-size:11px;">${cp.split('/').pop()}</a>`).join('');
+      return `<tr>
+        <td><b>${ex.name}</b>${chLinks ? `<div style="margin-top:4px;">${chLinks}</div>` : ''}</td>
+        <td>${ex.date_range}</td>
+        <td>${ex.taken} | Rs.${Number(ex.net).toLocaleString('en-IN')}</td>
+        <td>${ex.created_at}</td>
+        <td>${fmtBytes(ex.size_bytes)}</td>
+        <td style="display:flex;gap:5px;flex-wrap:wrap;">${repLink}${csvLink}${chBtn}<button class="btn danger" style="padding:3px 7px;font-size:11px;" onclick="cleanupAction('delete_exec', 'Delete execution ${ex.name}?', '${ex.name}')">Delete</button></td>
+      </tr>`;
+    }).join('');
+    document.getElementById('execTableBody').innerHTML = erows || '<tr><td colspan="6" style="text-align:center;color:#6b7280;padding:12px;">No named executions yet.</td></tr>';
     const rows = (d.items || []).map(it => `
       <tr>
         <td><a href="/files/${it.rel_path}" target="_blank">${it.name}</a></td>
@@ -1047,8 +1148,23 @@ class DailySimUIHandler(BaseHTTPRequestHandler):
             SAVED_RULES_PATH.write_text(json.dumps(existing, indent=2), encoding="utf-8")
             self._send_json(200, {"ok": True, "id": rid})
             return
+        if parsed.path == "/api/generate_charts":
+            exec_name = str(body.get("exec_name", "")).strip()
+            if not exec_name:
+                self._send_json(400, {"ok": False, "msg": "Missing execution name."})
+                return
+            cmd = [sys.executable, "paper_trading/core/daily_simulator.py", "--generate-charts-for", exec_name]
+            if body.get("offline"):
+                cmd.append("--offline")
+            ok, msg = STATE.start_job(f"Charts: {exec_name}", cmd)
+            self._send_json(200, {"ok": ok, "msg": msg})
+            return
         if parsed.path == "/api/run_sim":
-            cli_args: list[str] = []
+            ok_name, clean_name_or_err = _validate_exec_name(str(body.get("run_name", "")))
+            if not ok_name:
+                self._send_json(400, {"ok": False, "msg": clean_name_or_err})
+                return
+            cli_args: list[str] = ["--run-name", clean_name_or_err]
             if body.get("date_mode") == "single":
                 cli_args += ["--date", str(body.get("single_date", ""))]
             else:

@@ -152,3 +152,8 @@
 - **30-Second Progress Updates (`paper_trading/core/daily_simulator.py`, `2027-01-01`):**
   - Added `--progress-interval-sec` (default `30.0`s) in `DailySimulatorEngine._flush_day` printing `[Progress] YYYY-MM-DD (XX.X%) | Taken=N | Equity=Rs.... | Elapsed=Ns`.
   - Verified with `--progress-interval-sec 3` on `2025-11-01..2026-12-01` (`YESBANK,HDFCAMC`, `27.0s`).
+- **Named Executions, Independent Chart Generation, & Human-Readable Params (`paper_trading/core/daily_simulator.py`, `daily_sim_ui.py`, `2027-01-01`):**
+  - Added required unique `--run-name` (`output/daily_sim/executions/<name>/` containing `run_meta.json`, `sim_trades.csv`, `sim_report.html`, and `charts/`) with duplicate-name rejection in both CLI and UI (`_validate_exec_name`).
+  - Added independent chart generation (`--generate-charts-for <name>`, `POST /api/generate_charts`, and **Generate Charts** button per execution in **Reports & Cleanup**).
+  - Added `_human_readable_params()` rendering every configured input parameter in plain English in `sim_report.html` and `run_meta.json`.
+  - Verified `test_dec28_exec` creation, duplicate rejection (`exit=1`), and independent chart generation (`charts/2026-12-28/YESBANK_1007.html`).
