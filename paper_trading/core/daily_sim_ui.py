@@ -672,6 +672,15 @@ HTML_UI = """<!doctype html>
       <div>
         <div class="card">
           <h3>Live Execution Console</h3>
+          <div id="progWrap" style="margin-bottom:8px;display:none;">
+            <div style="display:flex;justify-content:space-between;font-size:11px;color:#93c5fd;margin-bottom:4px;">
+              <span id="progLabel">0 / 0</span>
+              <span id="progPct">0%</span>
+            </div>
+            <div style="width:100%;height:10px;background:#020617;border:1px solid var(--border);border-radius:6px;overflow:hidden;">
+              <div id="progFill" style="height:100%;width:0%;background:linear-gradient(90deg,#2563eb,#16a34a);transition:width 0.3s ease;"></div>
+            </div>
+          </div>
           <div id="console">Ready. Configure date or range and click "Run Daily Simulation".</div>
         </div>
       </div>
@@ -947,6 +956,43 @@ async function runTool(kind) {
   if (!d.ok) alert(d.msg);
   else { showTab('sim', document.querySelectorAll('.tab')[0]); pollStatus(); }
 }
+function updateProgressBar(d) {
+  const wrap = document.getElementById('progWrap');
+  const lbl = document.getElementById('progLabel');
+  const pctEl = document.getElementById('progPct');
+  const fill = document.getElementById('progFill');
+  const logs = d.logs || [];
+  if (!d.running && d.exit_code === null) { wrap.style.display = 'none'; return; }
+  wrap.style.display = 'block';
+  if (!d.running && d.exit_code === 0) {
+    lbl.textContent = `Completed (${d.task_name})`;
+    pctEl.textContent = '100%';
+    fill.style.width = '100%';
+    return;
+  }
+  let pct = 0, txt = 'Running...';
+  for (let i = logs.length - 1; i >= 0; i--) {
+    const ln = logs[i];
+    const mFrac = ln.match(/(\\d+)\\s*\\/\\s*(\\d+)/);
+    const mPct = ln.match(/\\(\\s*(\\d+(?:\\.\\d+)?)%\\)/);
+    if (mPct) {
+      pct = Math.min(100, Math.max(0, parseFloat(mPct[1])));
+      txt = ln.trim();
+      break;
+    }
+    if (mFrac && !ln.includes('http')) {
+      const a = parseInt(mFrac[1], 10), b = parseInt(mFrac[2], 10);
+      if (b > 0 && a <= b) {
+        pct = Math.min(100, Math.round(a / b * 1000) / 10);
+        txt = `${a} / ${b} — ${ln.trim()}`;
+        break;
+      }
+    }
+  }
+  lbl.textContent = txt.slice(0, 90);
+  pctEl.textContent = pct.toFixed(1) + '%';
+  fill.style.width = pct + '%';
+}
 async function stopJob() { await fetch('/api/stop', { method:'POST' }); pollStatus(); }
 async function releaseRam() {
   const r = await fetch('/api/release_ram', { method:'POST' });
@@ -993,6 +1039,7 @@ async function pollStatus() {
     const c = document.getElementById('console');
     c.textContent = d.logs.join('\\n') || 'Ready.';
     c.scrollTop = c.scrollHeight;
+    updateProgressBar(d);
   } catch (e) {}
 }
 function fmtBytes(b) {

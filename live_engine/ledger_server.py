@@ -67,10 +67,12 @@ class MicroCacheEngine:
             r["swings"] = sws
             self.signals.append(r)
 
+        self.progress = {"done": 0, "total": len(self.signals), "running": False}
         print(f"Loaded {len(self.signals):,} signals and {len(self.m1_by_key):,} signal-days in {time.time()-t0:.2f}s", flush=True)
 
     def recalculate(self, p: dict) -> dict:
         t0 = time.time()
+        self.progress = {"done": 0, "total": len(self.signals), "running": True}
         from_d = p.get("from_date", "2016-01-01")
         to_d = p.get("to_date", "2026-12-01")
         variant = p.get("variant", "all")
@@ -111,7 +113,9 @@ class MicroCacheEngine:
         compound_yearly = bool(p.get("compound_yearly", True))
 
         candidates: list[dict] = []
-        for s in self.signals:
+        for idx_s, s in enumerate(self.signals, start=1):
+            if idx_s % 2000 == 0:
+                self.progress["done"] = idx_s
             d_str = s["date"]
             if d_str < from_d or d_str > to_d:
                 continue
@@ -330,6 +334,7 @@ class MicroCacheEngine:
                 b[k][0] += 1; b[k][1] += int(t["net"] > 0)
                 b[k][2] += t["r_val"]; b[k][3] += t["gross"]; b[k][4] += t["fric"]; b[k][5] += t["net"]
 
+        self.progress = {"done": len(self.signals), "total": len(self.signals), "running": False}
         return {
             "elapsed_ms": round((time.time() - t0) * 1000, 1),
             "kpis": {
@@ -519,6 +524,15 @@ DYNAMIC_HTML = """<!doctype html>
   </div>
 
   <div class="summary-box" id="summaryBox">Click <b>Apply &amp; Recalculate</b> to run your chosen parameters across 10 years of 1m bars.</div>
+  <div id="progWrap" style="margin:8px 0;display:none;">
+    <div style="display:flex;justify-content:space-between;font-size:11px;color:#93c5fd;margin-bottom:3px;">
+      <span id="progLabel">0 / 0 signals</span>
+      <span id="progPct">0%</span>
+    </div>
+    <div style="width:100%;height:8px;background:#0d1117;border:1px solid #30363d;border-radius:5px;overflow:hidden;">
+      <div id="progFill" style="height:100%;width:0%;background:linear-gradient(90deg,#2563eb,#16a34a);transition:width 0.15s ease;"></div>
+    </div>
+  </div>
   <div class="kpis" id="kpiGrid"></div>
 
   <div class="panel">
@@ -590,6 +604,18 @@ function applyPreset(name) {
 
 async function runRecalc() {
   document.getElementById('statusTxt').textContent = 'Recalculating...';
+  const pw = document.getElementById('progWrap'), pl = document.getElementById('progLabel'), pp = document.getElementById('progPct'), pf = document.getElementById('progFill');
+  pw.style.display = 'block'; pl.textContent = '0 / ... signals'; pp.textContent = '0%'; pf.style.width = '0%';
+  const pollTmr = setInterval(async () => {
+    try {
+      const pr = await fetch('/progress'); const pg = await pr.json();
+      if (pg.total > 0) {
+        const pct = Math.min(100, Math.round(pg.done / pg.total * 1000) / 10);
+        pl.textContent = `${pg.done.toLocaleString()} / ${pg.total.toLocaleString()} signals`;
+        pp.textContent = pct.toFixed(1) + '%'; pf.style.width = pct + '%';
+      }
+    } catch (e) {}
+  }, 150);
   const payload = {
     from_date: val('from_date'), to_date: val('to_date'), variant: val('variant'), side: val('side'),
     entry_mode: val('entry_mode'), entry_vrz_min_pct: val('entry_vrz_min_pct'), entry_vrz_max_pct: val('entry_vrz_max_pct'), entry_offset_pct: val('entry_offset_pct'),
@@ -599,8 +625,15 @@ async function runRecalc() {
     max_concurrent: val('max_concurrent'), sizing_mode: val('sizing_mode'), compound_yearly: document.getElementById('compound_yearly').checked,
     symbol: val('symbol'),
   };
-  const resp = await fetch('/recalc', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload) });
-  lastData = await resp.json(); page = 0;
+  let resp;
+  try {
+    resp = await fetch('/recalc', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload) });
+    lastData = await resp.json(); page = 0;
+  } finally {
+    clearInterval(pollTmr);
+    pl.textContent = `${(lastData?.kpis?.signals || 0).toLocaleString()} signals completed`;
+    pp.textContent = '100%'; pf.style.width = '100%';
+  }
   document.getElementById('statusTxt').textContent = `Done in ${lastData.elapsed_ms} ms`;
   document.getElementById('summaryBox').innerHTML = `<b>Active Rules:</b> ${payload.from_date}..${payload.to_date} &middot; Regime: <b>${payload.variant}</b> &middot; Side: <b>${payload.side}</b> &middot; Entry: <b>${payload.entry_mode}</b> &middot; SL: <b>${payload.sl_mode} (${payload.sl_pct}%)</b> &middot; Target: <b>${payload.target_mode}</b> &middot; Window: <b>${payload.start_time}–${payload.cutoff_time}</b> &middot; MaxConc: <b>${payload.max_concurrent}</b> &middot; CompoundYearly: <b>${payload.compound_yearly}</b>`;
   const k = lastData.kpis;
@@ -666,6 +699,14 @@ def main() -> None:
 
         def do_GET(self):
             u = urlparse(self.path)
+            if u.path == "/progress":
+                body = json.dumps(engine.progress).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
             if u.path == "/chart":
                 qs = parse_qs(u.query)
                 sym = qs.get("symbol", [""])[0]
