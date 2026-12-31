@@ -560,6 +560,9 @@ class DailySimulatorEngine(BOFLiveTradingEngine):
         record_charts: bool = False,
         verbose_events: bool = True,
         quiet_warmup: bool = False,
+        progress_interval_sec: float = 30.0,
+        total_cal_days: int = 0,
+        sim_start_date: date | None = None,
     ) -> None:
         super().__init__(cfg, feed)
         self.bridge = bridge
@@ -568,6 +571,11 @@ class DailySimulatorEngine(BOFLiveTradingEngine):
         self.record_charts = record_charts
         self.verbose_events = verbose_events
         self.quiet_warmup = quiet_warmup
+        self.progress_interval_sec = max(0.0, float(progress_interval_sec))
+        self._total_cal_days = max(1, total_cal_days)
+        self._sim_start_date = sim_start_date
+        self._sim_t0 = time_mod.monotonic()
+        self._last_progress_ts = self._sim_t0
         self._base_capital = cfg.capital
         self._cur_year: int | None = None
         self._day_start_equity = cfg.capital
@@ -734,6 +742,19 @@ class DailySimulatorEngine(BOFLiveTradingEngine):
 
         self._day_trade_start_idx = len(self.completed_trades)
         self._day_start_equity = self.cfg.capital
+
+        if finishing_day is not None and self.progress_interval_sec > 0 and not self.quiet_warmup:
+            now_mono = time_mod.monotonic()
+            if now_mono - self._last_progress_ts >= self.progress_interval_sec:
+                self._last_progress_ts = now_mono
+                pct = ((finishing_day - self._sim_start_date).days + 1) / self._total_cal_days * 100.0 if self._sim_start_date else 0.0
+                pct = min(100.0, max(0.0, pct))
+                taken_cnt = sum(1 for t in self.completed_trades if t.slot_status == "TAKEN")
+                print(
+                    f"  [Progress] {finishing_day} ({pct:4.1f}%) | Taken={taken_cnt} | "
+                    f"Equity=Rs.{self.cfg.capital:,.2f} | Elapsed={now_mono - self._sim_t0:.0f}s",
+                    flush=True,
+                )
 
 
 def _fetch_ec2_s3_comparison(
@@ -1144,6 +1165,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--check-backtest-consistency", action=argparse.BooleanOptionalAction, default=False)
     p.add_argument("--charts", action="store_true", default=False, help="Generate TradingView HTML trade charts")
     p.add_argument("--quiet-events", action="store_true", default=False, help="Suppress per-signal BAND WATCH / EXIT logs")
+    p.add_argument("--progress-interval-sec", type=float, default=30.0, help="Print progress update every N seconds (0 = off)")
     return p
 
 
@@ -1262,6 +1284,9 @@ def run_simulation(args: argparse.Namespace, ram_holder: dict | None = None) -> 
         reset_bof_counts_daily=args.reset_bof_counts_daily,
         record_charts=(args.charts and not is_long_range),
         verbose_events=not quiet_events,
+        progress_interval_sec=args.progress_interval_sec,
+        total_cal_days=(end_d - start_d).days + 1,
+        sim_start_date=start_d,
     )
 
     t0 = time_mod.time()
