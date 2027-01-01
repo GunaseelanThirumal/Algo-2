@@ -226,3 +226,6 @@
   - `C=3 | tr2` (2-bar): `Rs.10,74,11,438` (`78.8%` CAGR, `DD 55.8%`, `WorstYr -38.8%`, `3Y Min +25.0%`, `Sharpe 1.58`, `Calmar 1.41`, `UW 41m`).
   - **`C=3 | tr5` (5-bar):** `Rs.9,22,56,791` (`74.9%` CAGR, **`DD 50.4%`**, `WorstYr -28.5%`, **`3Y Min +43.1%`**, `Sharpe 1.54`, `Calmar 1.48`, `UW 46m`).
   - **`C=3 | tr6` (6-bar):** **`Rs.11,34,69,156` (`82.4%` CAGR**, `DD 53.9%`, **`WorstYr -26.3%`**, `3Y Min +34.2%`, **`Sharpe 1.63`**, **`Calmar 1.53`**, `UW 49m`).
+- **Final Winner Candidate & HTML Factsheet (`strategy_analysis/FINAL_CANDIDATE_V3_NEXT50_C3_TR6.md`, `build_final_winner_html.py`, `FINAL_WINNER_C3_TR6_10Y.html`, `2027-01-02`):**
+  - Finalized **`[Winner] C=3 | tr6 (6-candle pivot) | 50% Nifty Next 50 | 0.50% Risk/Trade | VRZ+0.25% SL | Fixed 3.0% Target | -5% Monthly CB`** with realistic one-way `Cash → ETF` (`>10%` diff), `< Rs.20k` top-up, Zerodha friction, and `31.2%` FY tax.
+  - **`win_c3_tr6`:** Post-Tax `Rs.11,34,69,156` (**`82.4%` CAGR** on `Rs.1,60,139` invested, Cash `Rs.5,81,74,332` / ETF `Rs.5,52,94,824`, `Max DD 53.9%`, **`WorstYr -26.3%`**, `3Y Min +34.2%`, **`Sharpe 1.63`**, `25` sweeps / `Rs.48,295` fee).
