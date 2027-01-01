@@ -218,8 +218,8 @@ def _run_v3_variant(
 
 def main() -> None:
     next50_m = _load_next50_monthly("2016-01", "2026-11")
-    gold_m = _load_gold_monthly("2016-01", "2026-11")
-    all_w_m = {m: 0.5 * next50_m[m] + 0.5 * gold_m[m] for m in sorted(next50_m.keys())}
+    liq_m_rate = (1.0675 ** (1.0 / 12.0)) - 1.0
+    next50_liq_m = {m: 0.5 * next50_m[m] + 0.5 * liq_m_rate for m in sorted(next50_m.keys())}
 
     eng = MicroCacheEngine(SIG_PATH, M1_PATH)
     cands_30 = eng.recalculate(BASE_PARAMS)["trades"]
@@ -235,9 +235,10 @@ def main() -> None:
         ("T6: Weekly -2.5% + DD Throttle (>15% -> C1)", cands_30, next50_m, dict(max_concurrent=2, mo_cb_pct=5.0, wk_cb_pct=2.5, dd_throttle_pct=15.0, dd_throttle_cc=1, dd_throttle_risk=0.005)),
         ("T7: Speed >= 0.50x on C2", cands_30, next50_m, dict(max_concurrent=2, mo_cb_pct=5.0, min_speed=0.5)),
         ("T8: Fixed 2.5% Target on C2", cands_25, next50_m, dict(max_concurrent=2, mo_cb_pct=5.0)),
-        ("T9: All-Weather (25% Next50+25% Gold) + C2", cands_30, all_w_m, dict(max_concurrent=2, mo_cb_pct=5.0)),
-        ("T10: All-Weather + Weekly -2.5% + DD Throttle", cands_30, all_w_m, dict(max_concurrent=2, mo_cb_pct=5.0, wk_cb_pct=2.5, dd_throttle_pct=15.0, dd_throttle_cc=1, dd_throttle_risk=0.005)),
-        ("T11: All-Weather + Tighter -4% CB + DD>15%->C1", cands_30, all_w_m, dict(max_concurrent=2, mo_cb_pct=4.0, dd_throttle_pct=15.0, dd_throttle_cc=1, dd_throttle_risk=0.005)),
+        ("T9: Next50 + -4% CB + DD>15%->C1 (0.50%)", cands_30, next50_m, dict(max_concurrent=2, mo_cb_pct=4.0, dd_throttle_pct=15.0, dd_throttle_cc=1, dd_throttle_risk=0.005)),
+        ("T10: Next50 + Weekly -2.5% + -4% Monthly CB", cands_30, next50_m, dict(max_concurrent=2, mo_cb_pct=4.0, wk_cb_pct=2.5)),
+        ("T11: 25% Next50 + 25% Liquid(6.75%) | C2 | -5% CB", cands_30, next50_liq_m, dict(max_concurrent=2, mo_cb_pct=5.0)),
+        ("T12: 25% Next50 + 25% Liquid | -4% CB | DD>15%->C1", cands_30, next50_liq_m, dict(max_concurrent=2, mo_cb_pct=4.0, dd_throttle_pct=15.0, dd_throttle_cc=1, dd_throttle_risk=0.005)),
     ]
 
     rows = []

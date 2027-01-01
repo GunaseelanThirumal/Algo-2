@@ -201,3 +201,7 @@
   - **`T11` (`All-Weather 25% Next50 + 25% Gold` + `-4%` Monthly CB + `DD>15% → C1`):** **`Rs.3,79,45,298` (`58.9%` CAGR**, `Max DD 40.4%`, `WorstYr -27.7%`, **`3Y Min +28.8%`**, **`Sharpe 1.49`**, **`Calmar 1.46`**, `UW 36m`) vs `V3_Base` (`Rs.2,82,33,646`, `55.1%`, `DD 52.9%`, `WorstYr -34.9%`, `UW 44m`).
   - **`T9` (`All-Weather` + `C2` + `-5%` CB):** **`Rs.3,18,73,672` (`58.7%` CAGR**, `Max DD 44.6%`, **`WorstYr -15.5%`**, `Sharpe 1.45`, `Calmar 1.32`).
   - **`T3` (`Next50` + `-2.5%` Weekly CB + `-5%` Monthly CB):** `Rs.1,30,91,778` (`47.3%` CAGR, **`Max DD 39.5%`**, `WorstYr -19.9%`, `3Y Min +21.0%`, `Calmar 1.20`).
+- **`[V3]` No-Gold Concurrency-2 Improvement Sweep (`strategy_analysis/improve_v3_c2.py`, `v3_c2_improvement_scorecard.csv`, `2027-01-02`):**
+  - Removed Gold completely and tested `12` causal No-Gold variants (`Next50` and `25% Next50 + 25% Liquid 6.75%`).
+  - **Best Risk-Adjusted (`T3`: `Next50 | Weekly -2.5% CB + Monthly -5% CB`):** Cut `Max DD` from `52.9% → 39.5%`, cut `WorstYr` from `-34.9% → -19.9%`, raised `3Y Min` from `+17.1% → +21.0%`, and raised `Calmar` from `1.04 → 1.20` (`Rs.1,30,91,778`, `47.3%` CAGR).
+  - **Best Consistency (`T5`: `Next50 | DD>15% → C1`):** `Rs.1,99,95,464` (`53.6%` CAGR, `3Y Min +24.9%`, `Sharpe 1.41`).
