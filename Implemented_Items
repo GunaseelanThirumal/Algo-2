@@ -157,3 +157,11 @@
   - Added independent chart generation (`--generate-charts-for <name>`, `POST /api/generate_charts`, and **Generate Charts** button per execution in **Reports & Cleanup**).
   - Added `_human_readable_params()` rendering every configured input parameter in plain English in `sim_report.html` and `run_meta.json`.
   - Verified `test_dec28_exec` creation, duplicate rejection (`exit=1`), and independent chart generation (`charts/2026-12-28/YESBANK_1007.html`).
+
+
+### 15. Institutional Strategy Evaluation Framework & `strategy_analysis/` (`2027-01-01`)
+- **Agent Rules (`AGENTS.md` Rules 15–17):** Added Institutional Multi-Metric Evaluation Gate, Non-Outlier & Rolling Consistency Rule, and `strategy_analysis/` Documentation & Review Gate.
+- **Institutional Evaluator (`strategy_analysis/institutional_evaluator.py`, `institutional_scorecard_10y.csv`):**
+  - Scored `42` top candidates from `output/sweep_10y_pdf_regime_1400.csv` + `LIVE_BASELINE` against **Nifty 50 (`2016-01..2026-11`: `11.5%` CAGR, `12.7%` 3Y Roll Avg, `6.5%` 3Y Roll Min, `11/11` yrs)** across 3Y Rolling Returns, Max DD (₹ & %), Upside/Downside Capture, Alpha/Beta, Sharpe/Sortino/PF, and Positive Years.
+  - **Top Institutional Candidates:** `#1` (`SHORT pdf_regime | Band 0.00-0.10% | VRZ+0.25% | Fixed 2.0%`: `Net Rs.68.25L`, `3Y Avg 657.2%`, `Min3Y 124.9% (9/9)`, `DD 32.1%`, `Sharpe 1.25`, `9/11` yrs), `#3` (`Fixed 3.0%`: `Net Rs.79.49L`, `Sharpe 1.32`, `DD 29.5%`, `8/11` yrs), `#6` (`Band 0.10-0.30% | Spd>=0.70x`: `DD 20.5%`, `Min3Y 142.5%`, `8/11` yrs), vs `LIVE_BASELINE` (`#7`: `Net Rs.19.28L`, `Min3Y 12.0%`, `DD 32.7%`, `Sharpe 1.02`, `9/11` yrs).
+- **Framework Document:** Created `strategy_analysis/INSTITUTIONAL_EVALUATION_FRAMEWORK.md` (awaiting user review before any core strategy change).

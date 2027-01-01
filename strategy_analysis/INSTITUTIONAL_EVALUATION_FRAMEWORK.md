@@ -1,0 +1,54 @@
+# Institutional Strategy Evaluation Framework (`strategy_analysis/`)
+
+**Purpose:** Evaluate trading strategies with the rigor of an institutional investment committee — **never** judging by headline 10-year Net PnL alone, and **rejecting** strategies driven by 1–2 outlier years or excessive drawdowns (`AGENTS.md` Rules 15–17).
+
+---
+
+## 1. Core Institutional Metrics & Pass Gates
+
+| Metric | What It Measures (Plain Language) | Institutional Gate |
+|---|---|---|
+| **3-Year Rolling Avg Return** | Average annual return across every 3-year window (`2016–18` … `2024–26`, `9` windows). Shows whether the edge persists across market cycles. | `9/9` positive windows; `Min 3Y > 0%` |
+| **Max Drawdown (₹ & %)** | Worst peak-to-trough drop in cumulative equity. Controls survival risk. | `Max DD % <= 35%` |
+| **Upside Capture Ratio** | Strategy return in Nifty up-months ÷ Nifty return in up-months (`100%` = matches market upside). | Higher is better (`> 100%` ideal) |
+| **Downside Capture Ratio** | Strategy return in Nifty down-months ÷ Nifty return in down-months. **Negative = profits during market crashes.** | `< 50%` (Negative = crisis alpha) |
+| **Benchmark Comparison** | Alpha, Beta, and CAGR vs **Nifty 50** (market hurdle: `11.5%` CAGR, `11/11` yrs) + **Equal-Weighted FnO+N100** (universe-matched, Phase 2) + **6% Cash**. | Positive Alpha (`> 0%`) |
+| **Sharpe / Sortino / PF** | Return per unit of total volatility (`Sharpe`), downside volatility (`Sortino`), and Gross Wins ÷ Gross Losses (`PF`). | `Sharpe >= 1.0`, `PF >= 1.25` |
+| **Positive-Year Consistency** | Number of profitable calendar years out of `11` (`2016–2026`). | `>= 8/11` positive years |
+
+---
+
+## 2. Benchmark Selection Note
+- **Nifty 50 (`11.5%` CAGR, `12.7%` 3Y Rolling Avg, `6.5%` 3Y Rolling Min, `11/11` positive years):** Standard passive market hurdle.
+- **Universe-Matched Benchmark (Next Step):** Our strategy trades `~222` **FnO + Nifty 100** stocks (Nifty 50 + Nifty Next 50 + Midcap F&O) with equal position sizing, so an **Equal-Weighted FnO+N100** benchmark will be added alongside Nifty 50 for apples-to-apples alpha verification.
+
+---
+
+## 3. Institutional Scorecard (`2016-01` – `2026-11`, `MicroCacheEngine`, `Max Conc = 1`, `Yearly Compounding`)
+
+Full `42`-candidate dataset: [institutional_scorecard_10y.csv](file:///c:/Guna/Antigravity/Algo-2/strategy_analysis/institutional_scorecard_10y.csv)
+
+| Rank | Candidate (`pdf_regime` unless noted, `14:00` Cutoff) | Net PnL (₹) | 3Y Roll Avg / Min (`9` Win) | Max DD % (₹) | Sharpe | PF | Up / Down Capture | Pos Yrs | Verdict |
+|---:|---|---:|---|---|---:|---:|---|---|---|
+| **1** | **`SHORT` \| `Band 0.00-0.10%` \| `VRZ+0.25%` \| `Fixed 2.0%` \| `Rk>=0%` \| `Spd>=0x`** | **68,24,524** | **657.2% / 124.9%** (`9/9`) | **32.1%** (`6,31,872`) | **1.25** | **1.34** | `+1407% / -1490%` | **9/11** | **PASS (Top Overall)** |
+| **3** | **`SHORT` \| `Band 0.00-0.10%` \| `VRZ+0.25%` \| `Fixed 3.0%` \| `Rk>=0%` \| `Spd>=0x`** | **79,48,867** | **794.6% / 140.1%** (`9/9`) | **29.5%** (`7,22,726`) | **1.32** | **1.36** | `+1733% / -1570%` | **8/11** | **PASS (Highest Sharpe)** |
+| **6** | **`SHORT` \| `Band 0.10-0.30%` \| `VRZ+0.25%` \| `Fixed 3.0%` \| `Rk>=0%` \| `Spd>=0.7x`** | **31,09,727** | **299.6% / 142.5%** (`9/9`) | **20.5%** (`2,22,742`) | **1.08** | **1.32** | `+438% / -1045%` | **8/11** | **PASS (Lowest DD)** |
+| **7** | **`LIVE_BASELINE`: `SHORT all` \| `Band 0.10-0.20%` \| `Extreme` \| `3.0R` \| `Rk>=0.5%` \| `Spd>=0.7x`** | **19,27,726** | **193.5% / 12.0%** (`9/9`) | **32.7%** (`1,82,360`) | **1.02** | **1.30** | `+345% / -511%` | **9/11** | **PASS (Current Live)** |
+| **16** | `ALL` (`Both`) \| `ImmediateOpen` \| `Extreme` \| `2.0R` \| `Rk>=0.5%` \| `Spd>=1.0x` | 25,60,410 | 296.7% / 7.6% (`9/9`) | **110.0%** (`3,44,711`) | 0.66 | 1.24 | `+153% / -1234%` | 7/11 | **REJECT (DD > 35%)** |
+
+### Key Findings for Review
+1. **Why `SHORT` Beats `ALL` (`Both`):** Adding `LONG` trades in `ALL` pushes Max Drawdown to **`80%–110%`** and drops Sharpe to **`0.66–0.77`**. Pure `SHORT` (`pdf_regime`, which trades `SHORT` in `Down` and `Sideways` markets and skips `Up` trends) cuts Max DD to **`20.5%–32.7%`** with **`9/9`** positive 3-year rolling windows.
+2. **VRZ + `0.25%` Fixed SL + Fixed Target (`2%`/`3%`) Upgrade Candidates:**
+   - Candidate `#1` (`Band 0.00-0.10%`, `VRZ+0.25% SL`, `Fixed 2.0%`) improves Net PnL **`3.5x`** over our Live Baseline (`Rs.68.2L` vs `Rs.19.3L`), lifts Min 3Y Rolling Return from `12.0%` to **`124.9%`**, and maintains **`9/11`** positive years.
+   - Candidate `#6` (`Band 0.10-0.30%`, `VRZ+0.25% SL`, `Fixed 3.0%`, `Spd>=0.7x`) cuts Max DD % to **`20.5%`** (lowest in the entire scorecard) with **`142.5%`** Min 3Y Rolling Return.
+3. **Current Live EC2 Strategy (`#7`) Is Already Solid:** `9/11` positive years, `9/9` positive 3Y rolling windows, `Sharpe 1.02`, `DD 32.7%` — **no urgent flaw**, and any upgrade (`#1`, `#3`, or `#6`) must be verified in `BOFLiveTradingEngine` + approved by the user before modifying live presets (`AGENTS.md` Rule 9 & 17).
+
+---
+
+## 4. Phase 2: Hedge Research (Upcoming Dedicated Study)
+- **Observed Natural Hedge:** All top `SHORT` candidates already exhibit **negative Downside Capture (`-511%` to `-1,570%`)**, meaning they generate strong positive returns during Nifty sell-offs.
+- **What Needs Hedging:** Strong **bull-market / low-volatility melt-up** months (`UP` trend short squeezes).
+- **Planned Simulation Tests (Simulated Data):**
+  1. Passive core allocation (e.g. `50%` Nifty 50 / Liquid Bees + `50%` BOF `SHORT` margin pledge).
+  2. Intraday Nifty Futures / ATM Call hedge when `Nifty > EMA` or VIX regime triggers.
+  3. Dynamic `SHORT` + `LONG` regime switching vs `pdf_regime` `SHORT`-only.

@@ -39,3 +39,15 @@
 
 ## 13. HTML Experiment & Feature Clarity Rule
 - Whenever strategy experiments or variants are selectable in an HTML ledger/report, always display a clear, plain-language summary box explaining what the currently selected experiment version is about (its active filters, slot/tie-breaker rules, and goal).
+
+## 14. Causal-Only Top-Panel Ledger Filters
+- Never add a filter in the top panel of an HTML ledger/report that can only be applied after a trade finishes (e.g., `Outcome`, `Min Peak Profit (R)`, `MFE`, or `Exit Time`). Every top-panel filter must be strictly causal and known before entry in real-time trading.
+
+## 15. Institutional Multi-Metric Strategy Evaluation Gate
+- Never judge or promote a strategy solely on headline Net PnL. Every candidate must be evaluated across: **3-Year Rolling Average Returns**, **Max Drawdown (₹ & %)**, **Upside Capture Ratio**, **Downside Capture Ratio**, **Benchmark Comparison (Nifty 50: CAGR, Alpha, Beta)**, **Risk-Adjusted Ratios (Sharpe, Sortino, Calmar, Profit Factor)**, and **Positive-Year Consistency (`X/11`)**.
+
+## 16. Non-Outlier & Rolling Consistency Rule
+- Reject strategies whose 10-year profit depends on 1–2 outlier years or suffers severe multi-year drawdowns. Prefer strategies with consistently positive 3-year rolling returns and controlled drawdown.
+
+## 17. Strategy Analysis Documentation & Review (`strategy_analysis/`)
+- All strategy evaluation frameworks, institutional scorecards, benchmark comparisons, and hedge research must be stored in `strategy_analysis/`. Any promising finding must be reviewed with the user and explicitly approved before committing core strategy changes.
