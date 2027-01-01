@@ -371,7 +371,7 @@ function renderAll() {
     <div class="kpi"><div class="lbl">11Y Net PnL</div><div class="val pos">Rs.${m.total_net.toLocaleString('en-IN')}</div></div>
     <div class="kpi"><div class="lbl">Avg Annual Return</div><div class="val pos">${m.avg_ann_ret_pct}%</div></div>
     <div class="kpi"><div class="lbl">3Y Roll Avg / Min</div><div class="val pos">${m.roll_3y_avg_pct}% / ${m.roll_3y_min_pct}%</div></div>
-    <div class="kpi"><div class="lbl">True Within-Year DD</div><div class="val neg">${m.get('worst_yr_dd_pct', m.max_dd_pct)}% (WorstYr ${m.get('worst_yr_pct', 0)}%)</div></div>
+    <div class="kpi"><div class="lbl">True Within-Year DD</div><div class="val neg">${(m.worst_yr_dd_pct ?? m.max_dd_pct)}% (WorstYr ${(m.worst_yr_pct ?? 0)}%)</div></div>
     <div class="kpi"><div class="lbl">Sharpe / Sortino</div><div class="val">${m.sharpe} / ${m.sortino}</div></div>
     <div class="kpi"><div class="lbl">Up / Down Capture</div><div class="val">${m.up_capture_pct}% / ${m.dn_capture_pct}%</div></div>
     <div class="kpi"><div class="lbl">Alpha / Beta (Nifty)</div><div class="val pos">${m.alpha_ann_pct}% / ${m.beta}</div></div>
