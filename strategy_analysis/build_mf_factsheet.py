@@ -162,6 +162,12 @@ FINALISTS = [
 ]
 
 
+def _fy_label(ym: str) -> str:
+    yr, mo = int(ym[:4]), int(ym[5:7])
+    fy_start = yr if mo >= 4 else yr - 1
+    return f"FY{fy_start}-{str(fy_start + 1)[2:]}"
+
+
 def _simulate_continuous(
     candidates: list[dict],
     nifty_m: dict[str, float],
@@ -169,8 +175,9 @@ def _simulate_continuous(
     risk_pct: float,
     mo_cb_pct: float,
     hedge_nifty: float,
+    tax_rate: float = 0.312,
 ) -> dict:
-    """True 100% continuous compounding simulation (never resets Jan 1)."""
+    """True 100% continuous compounding simulation with Zerodha friction + Indian FY (Apr-Mar) tax cut."""
     all_months = sorted(nifty_m.keys())
     all_years = sorted({m[:4] for m in all_months})
     by_month_cands: dict[str, list[dict]] = defaultdict(list)
@@ -185,9 +192,15 @@ def _simulate_continuous(
 
     total_taken = 0
     total_wins = 0
+    total_fric = 0.0
+    total_tax = 0.0
     gross_wins = 0.0
     gross_losses = 0.0
     active: list[tuple[str, str]] = []
+
+    cur_fy = _fy_label(all_months[0])
+    fy_profit = 0.0
+    carry_fwd_loss = 0.0
 
     monthly_rows: list[dict] = []
     yr_start_eq: dict[str, float] = {}
@@ -196,7 +209,25 @@ def _simulate_continuous(
     strat_m_rets: list[float] = []
     bench_m_rets: list[float] = []
 
-    for ym in all_months:
+    for idx_m, ym in enumerate(all_months):
+        fy_now = _fy_label(ym)
+        if fy_now != cur_fy:
+            # Deduct FY tax at end of March (or FY boundary) with speculative loss carry-forward
+            if fy_profit > 0:
+                taxable = max(0.0, fy_profit - carry_fwd_loss)
+                carry_fwd_loss = max(0.0, carry_fwd_loss - fy_profit)
+                tax_cut = round(taxable * tax_rate, 2)
+                if tax_cut > 0:
+                    eq = max(1000.0, eq - tax_cut)
+                    total_tax += tax_cut
+                    if monthly_rows:
+                        monthly_rows[-1]["tax"] = tax_cut
+                        monthly_rows[-1]["cum_s"] = round(eq, 2)
+            else:
+                carry_fwd_loss += abs(fy_profit)
+            cur_fy = fy_now
+            fy_profit = 0.0
+
         yr = ym[:4]
         if yr not in yr_start_eq:
             yr_start_eq[yr] = eq
@@ -244,6 +275,8 @@ def _simulate_continuous(
             mo_g += gross
             mo_f += fric
             mo_n += net
+            total_fric += fric
+            fy_profit += net
 
             if eq > peak_eq:
                 peak_eq = eq
@@ -265,6 +298,7 @@ def _simulate_continuous(
             eq = max(1000.0, eq + h_pnl)
             mo_n += h_pnl
             mo_g += h_pnl
+            fy_profit += h_pnl
             if eq > peak_eq:
                 peak_eq = eq
             dd_rs = peak_eq - eq
@@ -292,6 +326,7 @@ def _simulate_continuous(
             "g": round(mo_g, 2),
             "f": round(mo_f, 2),
             "n": round(mo_n, 2),
+            "tax": 0.0,
             "s_ret": round(s_ret * 100.0, 2),
             "n_ret": round(nr * 100.0, 2),
             "alpha": round((s_ret - nr) * 100.0, 2),
@@ -363,10 +398,13 @@ def _simulate_continuous(
         "pos_years": f"{pos_yrs}/{len(all_years)}",
         "taken": total_taken,
         "win_pct": round(total_wins / max(1, total_taken) * 100.0, 1),
+        "total_fric": round(total_fric, 2),
+        "total_tax": round(total_tax, 2),
     }
     verdict = (
-        f"100% Compounded: Rs.{eq:,.0f} ({cagr:.1f}% CAGR) | Max DD {max_dd_pct:.1f}% | "
-        f"Worst Year {worst_yr:+.1f}% | 3Y Roll Min {metrics['roll_3y_min_pct']:+.1f}% | Sharpe {sharpe:.2f}"
+        f"Post-Tax (31.2% FY) Compounded: Rs.{eq:,.0f} ({cagr:.1f}% CAGR) | Max DD {max_dd_pct:.1f}% | "
+        f"Worst Year {worst_yr:+.1f}% | 3Y Roll Min {metrics['roll_3y_min_pct']:+.1f}% | "
+        f"Friction Paid: Rs.{total_fric:,.0f} | Tax Paid: Rs.{total_tax:,.0f}"
     )
     return {"verdict": verdict, "metrics": metrics, "monthly": monthly_rows, "yearly": yearly_rows, "roll_3y": roll_3y}
 
@@ -403,7 +441,7 @@ HTML_TEMPLATE = """<!doctype html>
   <div class="hdr">
     <div>
       <h1>BOF 30m True 100% Continuous Compounding Factsheet (2016–2026)</h1>
-      <div style="font-size:12px;color:#94a3b8;margin-top:4px;">100% Returns Reinvested Continuously (Initial Capital: Rs.1,00,000) &middot; Benchmark: Nifty 50 (11.5% CAGR)</div>
+      <div style="font-size:12px;color:#94a3b8;margin-top:4px;">100% Reinvested Post-Friction &amp; Post-Tax (31.2% = 30% Slab + 4% Cess per Indian FY Apr–Mar) &middot; Benchmark: Nifty 50 (11.5% CAGR)</div>
     </div>
     <div><select id="candSel" onchange="renderAll()"></select></div>
   </div>
@@ -432,7 +470,7 @@ HTML_TEMPLATE = """<!doctype html>
     <h3>Month-by-Month Compounded Performance Ledger (2016-01 – 2026-11)</h3>
     <div class="scroll-tbl">
       <table>
-        <thead><tr><th class="tal">Month</th><th>Trades</th><th>Wins</th><th>Win%</th><th>Sum R</th><th>Gross (Rs)</th><th>Friction (Rs)</th><th>Net PnL (Rs)</th><th>Strat %</th><th>Nifty %</th><th>Alpha %</th><th>Equity (Rs)</th><th>DD %</th></tr></thead>
+        <thead><tr><th class="tal">Month</th><th>Trades</th><th>Wins</th><th>Win%</th><th>Sum R</th><th>Gross (Rs)</th><th>Friction (Rs)</th><th>Net PnL (Rs)</th><th>FY Tax (Rs)</th><th>Strat %</th><th>Nifty %</th><th>Alpha %</th><th>Equity (Rs)</th><th>DD %</th></tr></thead>
         <tbody id="moBody"></tbody>
       </table>
     </div>
@@ -537,6 +575,7 @@ function renderAll() {
       <td class="tal"><b>${r.ym}</b></td><td>${r.t}</td><td>${r.w}</td><td>${r.wr}%</td>
       <td>${r.r>=0?'+':''}${r.r}R</td><td>${r.g.toLocaleString('en-IN')}</td><td>${r.f.toLocaleString('en-IN')}</td>
       <td class="${r.n>=0?'pos':'neg'}"><b>${r.n.toLocaleString('en-IN')}</b></td>
+      <td class="neg">${r.tax > 0 ? '-'+r.tax.toLocaleString('en-IN') : '-'}</td>
       <td class="${r.s_ret>=0?'pos':'neg'}">${r.s_ret>=0?'+':''}${r.s_ret}%</td>
       <td class="${r.n_ret>=0?'pos':'neg'}">${r.n_ret>=0?'+':''}${r.n_ret}%</td>
       <td class="${r.alpha>=0?'pos':'neg'}">${r.alpha>=0?'+':''}${r.alpha}%</td>
