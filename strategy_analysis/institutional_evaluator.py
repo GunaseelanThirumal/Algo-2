@@ -135,6 +135,11 @@ def _compute_metrics(trades: list[dict], nifty_m: dict[str, float]) -> dict:
     peak_eq = BASE_CAPITAL
     max_dd_rs = 0.0
     max_dd_pct = 0.0
+    # Track true within-year equity & drawdown % on active Rs.1L trading capital
+    cur_yr_dd: str | None = None
+    yr_eq = BASE_CAPITAL
+    yr_peak = BASE_CAPITAL
+    worst_yr_dd_pct = 0.0
     wins = 0
     r_sum = 0.0
 
@@ -150,6 +155,17 @@ def _compute_metrics(trades: list[dict], nifty_m: dict[str, float]) -> dict:
         elif net < 0:
             gross_losses += abs(net)
         r_sum += float(t["r_val"])
+
+        if yr != cur_yr_dd:
+            cur_yr_dd = yr
+            yr_eq = BASE_CAPITAL
+            yr_peak = BASE_CAPITAL
+        yr_eq = max(1000.0, yr_eq + net)
+        if yr_eq > yr_peak:
+            yr_peak = yr_eq
+        y_dd = (yr_peak - yr_eq) / yr_peak * 100.0 if yr_peak > 0 else 0.0
+        if y_dd > worst_yr_dd_pct:
+            worst_yr_dd_pct = y_dd
 
         cum_eq += net
         if cum_eq > peak_eq:
@@ -219,6 +235,8 @@ def _compute_metrics(trades: list[dict], nifty_m: dict[str, float]) -> dict:
         "roll_3y_pos": f"{roll_3y_pos}/{len(roll_3y)}",
         "max_dd_rs": round(max_dd_rs, 2),
         "max_dd_pct": round(max_dd_pct, 1),
+        "worst_yr_dd_pct": round(worst_yr_dd_pct, 1),
+        "worst_yr_pct": round(min(yr_rets), 1),
         "calmar_rs": round(calmar_rs, 2),
         "sharpe": round(sharpe, 2),
         "sortino": round(sortino, 2),
@@ -262,48 +280,58 @@ def main() -> None:
         emode, vmin, vmax = _parse_entry(c["entry"])
         slm, slp = _parse_sl(c["sl"])
         tm, rr, fp = _parse_tgt(c["target"])
-        res = eng.recalculate({
-            "from_date": "2016-01-01",
-            "to_date": "2026-12-01",
-            "variant": c["variant"],
-            "side": c["side"],
-            "entry_mode": emode,
-            "entry_vrz_min_pct": vmin,
-            "entry_vrz_max_pct": vmax,
-            "sl_mode": slm,
-            "sl_pct": slp,
-            "target_mode": tm,
-            "reward_r": rr,
-            "fixed_target_pct": fp,
-            "swing_min_pct": 0.7,
-            "swing_max_pct": 4.0,
-            "cutoff_time": c.get("cutoff", "14:00"),
-            "eod_time": "15:10",
-            "min_risk_pct": float(c["min_risk_pct"]),
-            "min_speed": float(c["min_speed"]),
-            "max_concurrent": 1,
-            "compound_yearly": True,
-            "capital": BASE_CAPITAL,
-            "leverage": 4.5,
-        })
-        m = _compute_metrics(res["trades"], nifty_m)
-        out_rows.append({
-            "pool": c["pool_tag"],
-            "side": c["side"],
-            "variant": c["variant"],
-            "entry": c["entry"],
-            "sl": c["sl"],
-            "target": c["target"],
-            "min_risk": float(c["min_risk_pct"]),
-            "min_speed": float(c["min_speed"]),
-            **m,
-        })
+        for sz_mode, rk_cap in (("full", 0.01), ("risk1", 0.01), ("risk1", 0.015)):
+            if sz_mode == "full" and rk_cap != 0.01:
+                continue
+            res = eng.recalculate({
+                "from_date": "2016-01-01",
+                "to_date": "2026-12-01",
+                "variant": c["variant"],
+                "side": c["side"],
+                "entry_mode": emode,
+                "entry_vrz_min_pct": vmin,
+                "entry_vrz_max_pct": vmax,
+                "sl_mode": slm,
+                "sl_pct": slp,
+                "target_mode": tm,
+                "reward_r": rr,
+                "fixed_target_pct": fp,
+                "swing_min_pct": 0.7,
+                "swing_max_pct": 4.0,
+                "cutoff_time": c.get("cutoff", "14:00"),
+                "eod_time": "15:10",
+                "min_risk_pct": float(c["min_risk_pct"]),
+                "min_speed": float(c["min_speed"]),
+                "max_concurrent": 1,
+                "sizing_mode": sz_mode,
+                "risk_pct": rk_cap * 100.0,
+                "compound_yearly": True,
+                "capital": BASE_CAPITAL,
+                "leverage": 4.5,
+            })
+            m = _compute_metrics(res["trades"], nifty_m)
+            sz_lbl = "full_4.5x" if sz_mode == "full" else f"risk_{rk_cap*100:.1f}%"
+            gate = "PASS" if (m["worst_yr_dd_pct"] <= 35.0 and m["roll_3y_min_pct"] > 0) else "FAIL_DD"
+            out_rows.append({
+                "pool": c["pool_tag"],
+                "sizing": sz_lbl,
+                "gate": gate,
+                "side": c["side"],
+                "variant": c["variant"],
+                "entry": c["entry"],
+                "sl": c["sl"],
+                "target": c["target"],
+                "min_risk": float(c["min_risk_pct"]),
+                "min_speed": float(c["min_speed"]),
+                **m,
+            })
 
-    # Rank by institutional composite: Sharpe * (pos_years/11) * (1 if roll_3y_min > 0 else 0.3)
+    # Rank PASS candidates first (true within-year DD <= 35% and positive 3Y rolling min)
     def _inst_rank(r: dict) -> float:
+        pass_bonus = 1000.0 if r["gate"] == "PASS" else 0.0
         py = int(r["pos_years"].split("/")[0]) / 11.0
         r3_pen = 1.0 if r["roll_3y_min_pct"] > 0 else 0.25
-        return r["sharpe"] * py * r3_pen * math.log1p(max(0.0, r["calmar_rs"]))
+        return pass_bonus + r["sharpe"] * py * r3_pen * math.log1p(max(0.0, r["total_net"] / BASE_CAPITAL))
 
     out_rows.sort(key=_inst_rank, reverse=True)
     OUT_CSV.parent.mkdir(parents=True, exist_ok=True)
@@ -312,13 +340,14 @@ def main() -> None:
         w.writeheader()
         w.writerows(out_rows)
 
-    print(f"\n=== INSTITUTIONAL SCORECARD TOP 20 ({time.time()-t0:.1f}s) ===")
-    for i, r in enumerate(out_rows[:20], start=1):
+    pass_rows = [r for r in out_rows if r["gate"] == "PASS"]
+    print(f"\n=== INSTITUTIONAL SURVIVABLE SCORECARD (PASS={len(pass_rows)} / {len(out_rows)} | True Within-Year DD <= 35%) ({time.time()-t0:.1f}s) ===")
+    for i, r in enumerate(out_rows[:25], start=1):
         print(
-            f"{i:2d}. [{r['pool']:16s}] {r['side']:5s} {r['variant']:10s} | {r['entry']:15s} | {r['sl']:9s} | {r['target']:12s} | "
-            f"Rk>={r['min_risk']:.2f}% Spd>={r['min_speed']:.2f}x | Net=Rs.{r['total_net']:10,.0f} | 3Y_Avg={r['roll_3y_avg_pct']:5.1f}% Min3Y={r['roll_3y_min_pct']:5.1f}% ({r['roll_3y_pos']}) | "
-            f"DD={r['max_dd_pct']:4.1f}% (Rs.{r['max_dd_rs']:,.0f}) | Sharpe={r['sharpe']:.2f} PF={r['profit_factor']:.2f} | "
-            f"UpCap={r['up_capture_pct']:5.1f}% DnCap={r['dn_capture_pct']:6.1f}% | Alpha={r['alpha_ann_pct']:5.1f}% | Yrs={r['pos_years']}"
+            f"{i:2d}. [{r['gate']:7s}] [{r['sizing']:9s}] {r['side']:5s} {r['variant']:10s} | {r['entry']:15s} | {r['sl']:9s} | {r['target']:12s} | "
+            f"Net=Rs.{r['total_net']:10,.0f} | AvgAnn={r['avg_ann_ret_pct']:5.1f}% 3YMin={r['roll_3y_min_pct']:5.1f}% | "
+            f"TrueYrDD={r['worst_yr_dd_pct']:4.1f}% WorstYr={r['worst_yr_pct']:+5.1f}% | Sharpe={r['sharpe']:.2f} PF={r['profit_factor']:.2f} | "
+            f"DnCap={r['dn_capture_pct']:6.1f}% | Yrs={r['pos_years']}"
         )
     print(f"\nSaved {len(out_rows)} rows -> {OUT_CSV}")
 

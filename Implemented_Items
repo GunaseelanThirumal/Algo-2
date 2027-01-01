@@ -167,3 +167,6 @@
 - **Framework Document:** Created `strategy_analysis/INSTITUTIONAL_EVALUATION_FRAMEWORK.md` (awaiting user review before any core strategy change).
 - **Mutual-Fund-Style Institutional Factsheet (`strategy_analysis/build_mf_factsheet.py`, `MUTUAL_FUND_FACTSHEET_10Y.html`, `2027-01-01`):**
   - Generated self-contained `127 KB` interactive HTML factsheet comparing Top Finalists (`#1`, `#3`, `#6`, and `#7 LIVE_BASELINE`) with Strategy Rule Card, Institutional KPIs, **5 Mutual-Fund SVG Charts** (Growth of ₹1L vs Nifty 50, Underwater Drawdown %, 3-Year Rolling Avg Returns vs Nifty 50, Calendar-Year Returns vs Nifty 50, Monthly Return Heatmap), and full `131`-month performance table (`2016-01`–`2026-11`).
+- **True Within-Year Drawdown Audit (`strategy_analysis/institutional_evaluator.py`, `2027-01-01`):**
+  - Added `worst_yr_dd_pct` (true within-year peak-to-trough DD on active `₹1L` capital) and evaluated `126` runs across `full_4.5x`, `risk_1.5%`, and `risk_1.0%`.
+  - **Finding (`PASS=0/126`):** `2025` wiped out `81.2%–97.6%` under `full_4.5x` (`LIVE_BASELINE`: `-88.1%`) and `64.2%–86.5%` even under `risk_1.0%`, proving `0.25%–0.50%` risk sizing + circuit breakers/hedges are required in Phase 2.

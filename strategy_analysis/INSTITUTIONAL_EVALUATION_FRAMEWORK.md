@@ -52,3 +52,15 @@ Full `42`-candidate dataset: [institutional_scorecard_10y.csv](file:///c:/Guna/A
   1. Passive core allocation (e.g. `50%` Nifty 50 / Liquid Bees + `50%` BOF `SHORT` margin pledge).
   2. Intraday Nifty Futures / ATM Call hedge when `Nifty > EMA` or VIX regime triggers.
   3. Dynamic `SHORT` + `LONG` regime switching vs `pdf_regime` `SHORT`-only.
+
+---
+
+## 5. Critical Audit Finding: True Within-Year Drawdown (`2025` Capital Wipeout)
+
+When `Max DD %` is measured properly against each year's active `₹1,00,000` trading capital (`worst_yr_dd_pct`), **0 out of 126** evaluated `(4.5x full, 1.5% risk, 1.0% risk)` configurations passed the `True Within-Year DD <= 35%` survival gate:
+- Under `full_4.5x` sizing, **`2025` wiped out `81.2%–97.6%` of capital** across all top candidates (`#1: -81.2%`, `#3: -82.6%`, `#6: -92.3%`, `#7 LIVE_BASELINE: -88.1%`).
+- Even under `risk_1.0%` (`1%` risk per trade), `2025` produced `60+` net `-1R` stop-outs (`TrueYrDD = 74.8%–87.0%`, `WorstYr = -64.2% to -86.5%`), because `1%` per trade is too large for a `500–800` trade/year strategy without a **regime filter, drawdown circuit breaker, or hedge**.
+- **Required Phase 2 Research (Before Any Live Upgrade):**
+  1. Test **`0.25%` and `0.50%` risk-per-trade** sizing (`risk_0.25%` / `risk_0.50%`) to cap worst-year DD under `25%–30%`.
+  2. Test **Monthly / Quarterly Drawdown Circuit Breakers** (e.g., pause or halve risk after `-5%` / `-10%` monthly DD).
+  3. Test **Hedge & Market-Regime Filters** on simulated data to neutralize `2025`-style multi-month losing streaks.
