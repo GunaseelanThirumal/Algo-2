@@ -54,6 +54,7 @@ def _simulate_realistic(
     tax_rate: float = 0.312,
     diff_thresh: float = 0.10,
     max_topup_rs: float = 20000.0,
+    use_hedge: bool = True,
 ) -> dict:
     all_months = sorted(bench_m.keys())
     all_years = sorted({m[:4] for m in all_months})
@@ -61,8 +62,8 @@ def _simulate_realistic(
     for c in candidates:
         by_month_cands[c["date"][:7]].append(c)
 
-    cash_eq = BASE_CAPITAL * 0.5
-    hedge_eq = BASE_CAPITAL * 0.5
+    cash_eq = BASE_CAPITAL * 0.5 if use_hedge else BASE_CAPITAL
+    hedge_eq = BASE_CAPITAL * 0.5 if use_hedge else 0.0
     total_eq = cash_eq + hedge_eq
     peak_eq = total_eq
     max_dd_pct = 0.0
@@ -189,13 +190,14 @@ def _simulate_realistic(
 
         # Apply Hedge ETF return on current hedge_eq (ETF is never sold)
         br = bench_m[ym]
-        h_pnl = round(hedge_eq * br, 2)
-        hedge_eq = max(0.0, hedge_eq + h_pnl)
-        total_hedge_net += h_pnl
+        h_pnl = round(hedge_eq * br, 2) if use_hedge else 0.0
+        if use_hedge:
+            hedge_eq = max(0.0, hedge_eq + h_pnl)
+            total_hedge_net += h_pnl
         total_eq = cash_eq + hedge_eq
 
         # Rule 1: One-way Cash -> ETF sweep ONLY if (cash% - hedge%) > 10%
-        if total_eq > 0:
+        if use_hedge and total_eq > 0:
             cash_sh = cash_eq / total_eq
             hedge_sh = hedge_eq / total_eq
             if (cash_sh - hedge_sh) > diff_thresh:
@@ -211,8 +213,8 @@ def _simulate_realistic(
                     total_eq = cash_eq + hedge_eq
 
         # Rule 2: Add outside cash into intraday capital ONLY if shortfall < Rs.20,000
-        shortfall = round(hedge_eq - cash_eq, 2)
-        if 0 < shortfall < max_topup_rs:
+        shortfall = round(hedge_eq - cash_eq, 2) if use_hedge else 0.0
+        if use_hedge and 0 < shortfall < max_topup_rs:
             cash_eq += shortfall
             mo_outside = shortfall
             total_outside_added += shortfall

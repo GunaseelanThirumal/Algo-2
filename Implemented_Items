@@ -232,3 +232,6 @@
 - **Paper-Trading Window Simulation (`2026-12-28`–`2027-01-01`, `live_engine/engine.py`, `winner_c3_tr6_dec28_jan01_r05`, `2027-01-02`):**
   - Added additive optional `pdf_regime_5` (`tr5`) and `pdf_regime_6` (`tr6`) variants in `live_engine/engine.py` (`_variant_allows`, leaving default `pdf_regime` and all live defaults untouched).
   - Ran `daily_simulator.py` on `2026-12-28..2027-01-01` (`C=3`, `tr6`, `0.50%` risk/trade, `VRZ+0.25%` SL, `Fixed 3.0%` target): **`36` trades (`10W`, `27.8%`, `+22.01R`), Gross `Rs.10,981.61`, Friction `Rs.3,504.76`, Net `+Rs.7,476.85`** (vs live EC2 paper `Rs.87,461.95`, `-12.54%`).
+- **Hedge Enable/Disable Toggle in Winner HTML (`strategy_analysis/build_realistic_hedge_factsheet.py`, `build_final_winner_html.py`, `FINAL_WINNER_C3_TR6_10Y.html`, `2027-01-02`):**
+  - Added `use_hedge: bool = True` to `_simulate_realistic` and a `50% Nifty Next 50 Hedge` checkbox toggle in `FINAL_WINNER_C3_TR6_10Y.html` (`400 KB`) switching live between Hedged and Unhedged (`0%` Hedge / `100%` Standalone BOF) across all KPIs, charts, heatmap, and monthly ledger.
+  - **`win_c3_tr6` Hedged vs Unhedged:** `Rs.11,34,69,156` (`82.4%` CAGR, `DD 53.9%`, `WorstYr -26.3%`, `Sharpe 1.63`) vs `Rs.1,38,85,532` (`57.1%` CAGR, `DD 54.8%`, `WorstYr -31.4%`, `Sharpe 1.24`).
