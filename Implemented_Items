@@ -196,3 +196,8 @@
   - **`[H2]` All-Weather (`25% Next50 + 25% GoldBees`) | C1:** Total Wealth `Rs.5,583,907` (**`34.1%` CAGR**, Safe Vault `Rs.2,187,296`, **`Max DD 28.4%`**, **`WorstYr -5.2%`**, **`3Y Roll Min +19.7%`**, **`Sharpe 1.65`**).
   - **`[H1]` Pure Gold (`50% GoldBees`) | C1:** Total Wealth `Rs.4,845,860` (`33.2%` CAGR, Safe Vault `Rs.1,899,610`, `Max DD 30.9%`, **`WorstYr +0.9%` (`11/11` positive years)**, `Sharpe 1.54`).
   - **`[H5]` All-Weather | C2 (`0.50%` each):** Total Wealth `Rs.13,037,040` (**`46.5%` CAGR**, Safe Vault `Rs.3,641,287`, `Max DD 36.8%`, `WorstYr -16.5%`, `Sharpe 1.41`), vs `[H4]` (`50% Next50` C1: `Max DD 31.1%`, `WorstYr -16.4%`).
+- **`[V3]` Concurrency-2 Improvement Sweep (`strategy_analysis/improve_v3_c2.py`, `v3_c2_improvement_scorecard.csv`, `2027-01-02`):**
+  - Tested `11` causal risk-control & hedge upgrades on `[V3]` (`C2`, `0.50%` each, realistic one-way `Cash → ETF` + `< Rs.20k` top-up + `31.2%` FY tax).
+  - **`T11` (`All-Weather 25% Next50 + 25% Gold` + `-4%` Monthly CB + `DD>15% → C1`):** **`Rs.3,79,45,298` (`58.9%` CAGR**, `Max DD 40.4%`, `WorstYr -27.7%`, **`3Y Min +28.8%`**, **`Sharpe 1.49`**, **`Calmar 1.46`**, `UW 36m`) vs `V3_Base` (`Rs.2,82,33,646`, `55.1%`, `DD 52.9%`, `WorstYr -34.9%`, `UW 44m`).
+  - **`T9` (`All-Weather` + `C2` + `-5%` CB):** **`Rs.3,18,73,672` (`58.7%` CAGR**, `Max DD 44.6%`, **`WorstYr -15.5%`**, `Sharpe 1.45`, `Calmar 1.32`).
+  - **`T3` (`Next50` + `-2.5%` Weekly CB + `-5%` Monthly CB):** `Rs.1,30,91,778` (`47.3%` CAGR, **`Max DD 39.5%`**, `WorstYr -19.9%`, `3Y Min +21.0%`, `Calmar 1.20`).
