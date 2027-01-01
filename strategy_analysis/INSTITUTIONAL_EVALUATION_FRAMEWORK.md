@@ -64,3 +64,20 @@ When `Max DD %` is measured properly against each year's active `₹1,00,000` tr
   1. Test **`0.25%` and `0.50%` risk-per-trade** sizing (`risk_0.25%` / `risk_0.50%`) to cap worst-year DD under `25%–30%`.
   2. Test **Monthly / Quarterly Drawdown Circuit Breakers** (e.g., pause or halve risk after `-5%` / `-10%` monthly DD).
   3. Test **Hedge & Market-Regime Filters** on simulated data to neutralize `2025`-style multi-month losing streaks.
+
+---
+
+## 6. Phase 2 Results: Risk Sizing, Monthly Circuit Breaker & Hedge Overlay
+
+Evaluated `110` combinations in [phase2_survival_and_hedge.py](file:///c:/Guna/Antigravity/Algo-2/strategy_analysis/phase2_survival_and_hedge.py) ([phase2_survival_scorecard.csv](file:///c:/Guna/Antigravity/Algo-2/strategy_analysis/phase2_survival_scorecard.csv)):
+
+| Config | Risk / Trade | Monthly CB | Hedge Overlay | Avg Ann % | 3Y Min (`9` Win) | True Yr DD % | Worst Yr % | Sharpe | Up / Down Cap | Pos Yrs |
+|---|---|---|---|---:|---:|---:|---:|---:|---|---|
+| **`C3_Fixed3pct` (Top Survivability)** | **`0.50%`** | **`-5%`** | **`50% Nifty 50 + BOF`** | **62.6%** | **`+12.3%` (`9/9`)** | **27.1%** | **-27.1%** | **1.06** | `+117.7% / -63.9%` | **7/11** |
+| `C1_Fixed2pct` | `0.50%` | `-5%` | `50% Nifty 50 + BOF` | 41.3% | `+8.4%` (`9/9`) | 30.1% | -30.1% | 0.76 | `+89.0% / -30.9%` | 7/11 |
+| `C6_LowDD_Band30` | `0.50%` | `-5%` | `50% Nifty 50 + BOF` | 23.8% | `+9.9%` (`9/9`) | 33.0% | -33.0% | 0.60 | `+70.0% / -0.6%` | 7/11 |
+| `C3_Fixed3pct` (Standalone, No CB) | `0.50%` | `Off` | `None` | 96.0% | `+1.9%` (`9/9`) | 57.3% | -39.8% | 1.14 | `+101.3% / -150.3%` | 7/11 |
+
+### Phase 2 Conclusions
+1. **`0.25%` risk is too small** (`AvgAnn 10.4%`, `Sharpe 0.18` due to fixed friction drag), whereas **`1.00%` risk without a circuit breaker still suffers `62%–78%` DD** in `2025`.
+2. **`0.50%` risk + `-5%` Monthly Circuit Breaker + `50% Nifty 50` Hedge** cuts `C3_Fixed3pct`'s worst-year drawdown from **`90.9%` down to `27.1%`**, keeps **all `9/9` 3-year rolling windows positive** (`Min +12.3%`), delivers **`1.06` Sharpe**, **`117.7%` Upside Capture**, and **`-63.9%` Downside Capture** (`+62.6%` avg annual return vs Nifty 50 `+11.8%`).
