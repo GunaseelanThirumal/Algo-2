@@ -173,3 +173,7 @@
 - **Phase 2 Survival, Circuit-Breaker & Hedge Study (`strategy_analysis/phase2_survival_and_hedge.py`, `2027-01-01`):**
   - Evaluated `110` combinations across `0.25%/0.50%/1.00%` risk sizing, `-5%/-8%` monthly DD circuit breakers, causal Nifty `SMA20` filter, and `50% Nifty 50 + BOF` hedge overlay (`phase2_survival_scorecard.csv`).
   - **Best Risk-Controlled Portfolio (`C3_Fixed3pct | 0.50% Risk | -5% Monthly CB | 50% Nifty 50 + BOF`):** Cut True Within-Year DD from `90.9%` to **`27.1%`** (`WorstYr -27.1%`), **`+62.6%` Avg Annual Return**, **`+12.3%` Min 3Y Rolling (`9/9`)**, **`Sharpe 1.06`**, **`+117.7%` Up Capture / `-63.9%` Down Capture**.
+- **True 100% Continuous Compounding Factsheet (`strategy_analysis/build_mf_factsheet.py`, `MUTUAL_FUND_FACTSHEET_10Y.html`, `2027-01-01`):**
+  - Switched `MUTUAL_FUND_FACTSHEET_10Y.html` (`191 KB`) to **100% continuous reinvestment** (`no Jan 1 reset`) from `₹1,00,000` (`2016-01`–`2026-11`).
+  - **`p2_c3_hedged` (`C3 Fixed 3.0% | 0.50% Risk | -5% Monthly CB | 50% Nifty 50 Hedge`):** `₹1,00,000 → ₹1,99,29,639` (**`62.4%` CAGR**, `Max DD 37.2%`, **Worst Year `-10.1%`**, `3Y Roll Min +28.6%`, `Sharpe 1.58`).
+  - **`p2_c3_standalone` (`0.50% Risk | -5% Monthly CB`):** `₹1,00,000 → ₹94,42,901` (**`51.7%` CAGR**, `Max DD 37.8%`, **Worst Year `-15.1%`**, `3Y Roll Min +20.2%`, `Sharpe 1.35`), vs `live_base` (`Max DD 90.3%`, Worst Year `-81.4%`, `3Y Roll Min -19.6%`).

@@ -1,13 +1,9 @@
-"""Generate Mutual-Fund-Style Institutional Factsheet (`strategy_analysis/MUTUAL_FUND_FACTSHEET_10Y.html`).
+"""Generate Mutual-Fund-Style Institutional Factsheet with TRUE 100% Continuous Compounding (2016-2026).
 
-Reuses `MicroCacheEngine` (`live_engine/ledger_server.py`) and Nifty 50 benchmark helpers
-(`strategy_analysis/institutional_evaluator.py`) to produce a self-contained offline HTML
-factsheet with:
-- Strategy rule card & institutional KPIs
-- 5 Mutual-fund-style SVG charts (Growth of Rs.1L vs Nifty 50, Drawdown %, 3Y Rolling Returns,
-  Calendar-Year Returns vs Nifty 50, Monthly Return Heatmap)
-- Full 131-month Month-by-Month Performance Table (2016-01 .. 2026-11)
-- Instant switcher across Top Institutional Finalists (#1, #3, #6, and #7 Live Baseline)
+Reinvests 100% of returns continuously (no Jan 1 reset) across:
+- [Phase 2 Best] C3 Fixed 3.0% | 0.50% Risk | -5% Monthly CB | 50% Nifty 50 Hedge
+- [Phase 2 Standalone] C3 Fixed 3.0% | 0.50% Risk | -5% Monthly CB
+- #1 Top Overall (full 4.5x), #3 Highest Sharpe (full 4.5x), #6 Lowest DD (full 4.5x), #7 Live Baseline (full 4.5x)
 """
 
 from __future__ import annotations
@@ -22,32 +18,32 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from live_engine.indicators import calculate_zerodha_friction
 from live_engine.ledger_server import MicroCacheEngine
 from strategy_analysis.institutional_evaluator import (
     BASE_CAPITAL,
     M1_PATH,
+    RISK_FREE_ANNUAL,
     SIG_PATH,
-    _compute_metrics,
     _load_nifty_monthly,
 )
-from strategy_analysis.phase2_survival_and_hedge import _simulate_risk_and_cb
 
 OUT_HTML = ROOT / "strategy_analysis" / "MUTUAL_FUND_FACTSHEET_10Y.html"
 
 FINALISTS = [
     {
         "id": "p2_c3_hedged",
-        "mode": "phase2",
+        "sizing": "risk",
         "risk_pct": 0.005,
         "mo_cb_pct": 5.0,
         "hedge_nifty": 0.5,
         "title": "[Phase 2 Best] C3 Fixed 3.0% | 0.50% Risk | -5% Monthly CB | 50% Nifty 50 Hedge",
-        "verdict": "SURVIVABLE PORTFOLIO — AvgAnn +62.6% | 3Y Min +12.3% (9/9) | TrueYrDD 27.1% | Sharpe 1.06",
         "rules": {
+            "Compounding": "100% Continuous Reinvestment (no Jan 1 reset)",
             "Side & Trend": "SHORT only | pdf_regime (Down & Sideways)",
             "Entry & SL": "Band 0.00-0.10% | VRZ + 0.25% fixed SL | Fixed 3.0% Target",
             "Risk & Circuit Breaker": "0.50% Risk/Trade | -5% Monthly DD Circuit Breaker | Cutoff 14:00",
-            "Hedge Overlay": "50% Passive Nifty 50 Core + BOF Intraday Overlay (pledged margin)",
+            "Hedge Overlay": "50% Passive Nifty 50 Core + BOF Intraday Overlay",
         },
         "params": {
             "from_date": "2016-01-01", "to_date": "2026-12-01", "variant": "pdf_regime", "side": "SHORT",
@@ -59,13 +55,13 @@ FINALISTS = [
     },
     {
         "id": "p2_c3_standalone",
-        "mode": "phase2",
+        "sizing": "risk",
         "risk_pct": 0.005,
         "mo_cb_pct": 5.0,
         "hedge_nifty": 0.0,
         "title": "[Phase 2 Standalone] C3 Fixed 3.0% | 0.50% Risk | -5% Monthly CB (No Hedge)",
-        "verdict": "STANDALONE RISK-CAPPED — AvgAnn +53.4% | 3Y Min +5.4% (9/9) | TrueYrDD 44.2% | Sharpe 0.89",
         "rules": {
+            "Compounding": "100% Continuous Reinvestment (no Jan 1 reset)",
             "Side & Trend": "SHORT only | pdf_regime (Down & Sideways)",
             "Entry & SL": "Band 0.00-0.10% | VRZ + 0.25% fixed SL | Fixed 3.0% Target",
             "Risk & Circuit Breaker": "0.50% Risk/Trade | -5% Monthly DD Circuit Breaker | Cutoff 14:00",
@@ -81,171 +77,303 @@ FINALISTS = [
     },
     {
         "id": "cand_1",
-        "title": "#1 Top Institutional Overall (SHORT pdf_regime | Band 0.00-0.10% | VRZ+0.25% | Fixed 2.0%)",
-        "verdict": "PASS — Top Overall (9/11 Positive Yrs, 3Y Min +124.9%, Sharpe 1.25)",
+        "sizing": "full",
+        "risk_pct": 0.01,
+        "mo_cb_pct": 0.0,
+        "hedge_nifty": 0.0,
+        "title": "#1 Full-Margin (SHORT pdf_regime | Band 0.00-0.10% | VRZ+0.25% | Fixed 2.0%)",
         "rules": {
-            "Side": "SHORT only",
-            "Trend Filter": "pdf_regime (trades Down & Sideways; skips Up)",
-            "Entry Rule": "Near-VRZ Band 0.00% – 0.10% below VRZ High",
-            "Stop-Loss": "VRZ High + 0.25% fixed",
-            "Target": "Fixed 2.0% move",
-            "Causal Filters": "Min Risk >= 0.0%, Min Speed >= 0.0x, Cutoff 14:00, EOD 15:10",
-            "Sizing & Slots": "Max Conc = 1, 4.5x Leverage, Yearly Compounding (Rs.1,00,000 base)",
+            "Compounding": "100% Continuous Reinvestment (no Jan 1 reset)",
+            "Side & Trend": "SHORT only | pdf_regime (Down & Sideways)",
+            "Entry & SL": "Band 0.00-0.10% | VRZ + 0.25% fixed SL | Fixed 2.0% Target",
+            "Sizing": "Full 4.5x Leverage | Max Conc = 1 | Cutoff 14:00",
         },
         "params": {
             "from_date": "2016-01-01", "to_date": "2026-12-01", "variant": "pdf_regime", "side": "SHORT",
             "entry_mode": "vrz_band", "entry_vrz_min_pct": 0.0, "entry_vrz_max_pct": 0.10,
             "sl_mode": "vrz", "sl_pct": 0.25, "target_mode": "fixed_pct", "fixed_target_pct": 2.0,
             "cutoff_time": "14:00", "eod_time": "15:10", "min_risk_pct": 0.0, "min_speed": 0.0,
-            "max_concurrent": 1, "compound_yearly": True, "capital": BASE_CAPITAL, "leverage": 4.5,
+            "max_concurrent": 0, "compound_yearly": False, "capital": BASE_CAPITAL, "leverage": 4.5,
         },
     },
     {
         "id": "cand_3",
-        "title": "#3 Highest Sharpe & Net PnL (SHORT pdf_regime | Band 0.00-0.10% | VRZ+0.25% | Fixed 3.0%)",
-        "verdict": "PASS — Highest Sharpe (1.32) & Net PnL (Rs.79.49L, 8/11 Positive Yrs)",
+        "sizing": "full",
+        "risk_pct": 0.01,
+        "mo_cb_pct": 0.0,
+        "hedge_nifty": 0.0,
+        "title": "#3 Full-Margin (SHORT pdf_regime | Band 0.00-0.10% | VRZ+0.25% | Fixed 3.0%)",
         "rules": {
-            "Side": "SHORT only",
-            "Trend Filter": "pdf_regime (trades Down & Sideways; skips Up)",
-            "Entry Rule": "Near-VRZ Band 0.00% – 0.10% below VRZ High",
-            "Stop-Loss": "VRZ High + 0.25% fixed",
-            "Target": "Fixed 3.0% move",
-            "Causal Filters": "Min Risk >= 0.0%, Min Speed >= 0.0x, Cutoff 14:00, EOD 15:10",
-            "Sizing & Slots": "Max Conc = 1, 4.5x Leverage, Yearly Compounding (Rs.1,00,000 base)",
+            "Compounding": "100% Continuous Reinvestment (no Jan 1 reset)",
+            "Side & Trend": "SHORT only | pdf_regime (Down & Sideways)",
+            "Entry & SL": "Band 0.00-0.10% | VRZ + 0.25% fixed SL | Fixed 3.0% Target",
+            "Sizing": "Full 4.5x Leverage | Max Conc = 1 | Cutoff 14:00",
         },
         "params": {
             "from_date": "2016-01-01", "to_date": "2026-12-01", "variant": "pdf_regime", "side": "SHORT",
             "entry_mode": "vrz_band", "entry_vrz_min_pct": 0.0, "entry_vrz_max_pct": 0.10,
             "sl_mode": "vrz", "sl_pct": 0.25, "target_mode": "fixed_pct", "fixed_target_pct": 3.0,
             "cutoff_time": "14:00", "eod_time": "15:10", "min_risk_pct": 0.0, "min_speed": 0.0,
-            "max_concurrent": 1, "compound_yearly": True, "capital": BASE_CAPITAL, "leverage": 4.5,
+            "max_concurrent": 0, "compound_yearly": False, "capital": BASE_CAPITAL, "leverage": 4.5,
         },
     },
     {
         "id": "cand_6",
-        "title": "#6 Lowest Drawdown (SHORT pdf_regime | Band 0.10-0.30% | VRZ+0.25% | Fixed 3.0% | Spd>=0.7x)",
-        "verdict": "PASS — Lowest Max DD (20.5%, Rs.2.23L) & Highest Min 3Y Rolling (+142.5%)",
+        "sizing": "full",
+        "risk_pct": 0.01,
+        "mo_cb_pct": 0.0,
+        "hedge_nifty": 0.0,
+        "title": "#6 Full-Margin (SHORT pdf_regime | Band 0.10-0.30% | VRZ+0.25% | Fixed 3.0% | Spd>=0.7x)",
         "rules": {
-            "Side": "SHORT only",
-            "Trend Filter": "pdf_regime (trades Down & Sideways; skips Up)",
-            "Entry Rule": "Near-VRZ Band 0.10% – 0.30% below VRZ High",
-            "Stop-Loss": "VRZ High + 0.25% fixed",
-            "Target": "Fixed 3.0% move",
-            "Causal Filters": "Min Risk >= 0.0%, Min Speed >= 0.70x, Cutoff 14:00, EOD 15:10",
-            "Sizing & Slots": "Max Conc = 1, 4.5x Leverage, Yearly Compounding (Rs.1,00,000 base)",
+            "Compounding": "100% Continuous Reinvestment (no Jan 1 reset)",
+            "Side & Trend": "SHORT only | pdf_regime (Down & Sideways)",
+            "Entry & SL": "Band 0.10-0.30% | VRZ + 0.25% fixed SL | Fixed 3.0% Target",
+            "Sizing": "Full 4.5x Leverage | Min Speed 0.70x | Max Conc = 1 | Cutoff 14:00",
         },
         "params": {
             "from_date": "2016-01-01", "to_date": "2026-12-01", "variant": "pdf_regime", "side": "SHORT",
             "entry_mode": "vrz_band", "entry_vrz_min_pct": 0.10, "entry_vrz_max_pct": 0.30,
             "sl_mode": "vrz", "sl_pct": 0.25, "target_mode": "fixed_pct", "fixed_target_pct": 3.0,
             "cutoff_time": "14:00", "eod_time": "15:10", "min_risk_pct": 0.0, "min_speed": 0.7,
-            "max_concurrent": 1, "compound_yearly": True, "capital": BASE_CAPITAL, "leverage": 4.5,
+            "max_concurrent": 0, "compound_yearly": False, "capital": BASE_CAPITAL, "leverage": 4.5,
         },
     },
     {
         "id": "live_base",
+        "sizing": "full",
+        "risk_pct": 0.01,
+        "mo_cb_pct": 0.0,
+        "hedge_nifty": 0.0,
         "title": "#7 Current Live EC2 Baseline (SHORT all | Band 0.10-0.20% | Extreme | 3.0R | Rk>=0.5% | Spd>=0.7x)",
-        "verdict": "PASS — Current Live EC2 Strategy (9/11 Positive Yrs, Sharpe 1.02, DD 32.7%)",
         "rules": {
-            "Side": "SHORT only",
-            "Trend Filter": "all (Up, Down, Sideways)",
-            "Entry Rule": "Near-VRZ Band 0.10% – 0.20% below VRZ High",
-            "Stop-Loss": "Extreme Candle (2-bar BO+Fail high)",
-            "Target": "3.0R Risk Multiple",
-            "Causal Filters": "Min Risk >= 0.50%, Min Speed >= 0.70x, Cutoff 14:00, EOD 15:10",
-            "Sizing & Slots": "Max Conc = 1, 4.5x Leverage, Yearly Compounding (Rs.1,00,000 base)",
+            "Compounding": "100% Continuous Reinvestment (no Jan 1 reset)",
+            "Side & Trend": "SHORT only | all (Up, Down, Sideways)",
+            "Entry & SL": "Band 0.10-0.20% | Extreme Candle SL | 3.0R Target",
+            "Sizing": "Full 4.5x Leverage | Min Risk 0.50% | Min Speed 0.70x | Cutoff 14:00",
         },
         "params": {
             "from_date": "2016-01-01", "to_date": "2026-12-01", "variant": "all", "side": "SHORT",
             "entry_mode": "vrz_band", "entry_vrz_min_pct": 0.10, "entry_vrz_max_pct": 0.20,
             "sl_mode": "extreme", "sl_pct": 0.0, "target_mode": "r_mult", "reward_r": 3.0,
             "cutoff_time": "14:00", "eod_time": "15:10", "min_risk_pct": 0.5, "min_speed": 0.7,
-            "max_concurrent": 1, "compound_yearly": True, "capital": BASE_CAPITAL, "leverage": 4.5,
+            "max_concurrent": 0, "compound_yearly": False, "capital": BASE_CAPITAL, "leverage": 4.5,
         },
     },
 ]
 
 
-def _build_series(trades: list[dict], nifty_m: dict[str, float]) -> dict:
+def _simulate_continuous(
+    candidates: list[dict],
+    nifty_m: dict[str, float],
+    sizing: str,
+    risk_pct: float,
+    mo_cb_pct: float,
+    hedge_nifty: float,
+) -> dict:
+    """True 100% continuous compounding simulation (never resets Jan 1)."""
     all_months = sorted(nifty_m.keys())
     all_years = sorted({m[:4] for m in all_months})
-    mo_stats: dict[str, dict] = {
-        m: {"t": 0, "w": 0, "r": 0.0, "g": 0.0, "f": 0.0, "n": 0.0} for m in all_months
-    }
-    for t in trades:
-        ym = t["date"][:7]
-        if ym not in mo_stats:
-            continue
-        s = mo_stats[ym]
-        s["t"] += 1
-        if float(t["net"]) > 0:
-            s["w"] += 1
-        s["r"] += float(t["r_val"])
-        s["g"] += float(t["gross"])
-        s["f"] += float(t["fric"])
-        s["n"] += float(t["net"])
+    by_month_cands: dict[str, list[dict]] = defaultdict(list)
+    for c in candidates:
+        by_month_cands[c["date"][:7]].append(c)
 
-    cum_strat = BASE_CAPITAL
-    peak_strat = BASE_CAPITAL
+    eq = BASE_CAPITAL
+    peak_eq = BASE_CAPITAL
+    max_dd_pct = 0.0
+    max_dd_rs = 0.0
     cum_nifty = BASE_CAPITAL
-    monthly_rows: list[dict] = []
-    yr_net: dict[str, float] = defaultdict(float)
-    yr_nifty_comp: dict[str, float] = defaultdict(lambda: 1.0)
 
-    for m in all_months:
-        st = mo_stats[m]
-        nr = nifty_m[m]
-        cum_strat += st["n"]
-        if cum_strat > peak_strat:
-            peak_strat = cum_strat
-        dd_pct = round((peak_strat - cum_strat) / peak_strat * 100.0, 2) if peak_strat > 0 else 0.0
+    total_taken = 0
+    total_wins = 0
+    gross_wins = 0.0
+    gross_losses = 0.0
+    active: list[tuple[str, str]] = []
+
+    monthly_rows: list[dict] = []
+    yr_start_eq: dict[str, float] = {}
+    yr_end_eq: dict[str, float] = {}
+    yr_nifty_comp: dict[str, float] = defaultdict(lambda: 1.0)
+    strat_m_rets: list[float] = []
+    bench_m_rets: list[float] = []
+
+    for ym in all_months:
+        yr = ym[:4]
+        if yr not in yr_start_eq:
+            yr_start_eq[yr] = eq
+        mo_start_eq = eq
+        mo_halted = False
+        mo_t = mo_w = 0
+        mo_r = mo_g = mo_f = mo_n = 0.0
+
+        for c in by_month_cands.get(ym, []):
+            if mo_halted:
+                continue
+            in_k = f"{c['date']} {c['in_time']}"
+            out_k = f"{c['date']} {c['out_time']}"
+            active = [(ok, sm) for (ok, sm) in active if ok > in_k]
+            if any(sm == c["symbol"] for _, sm in active) or len(active) >= 1:
+                continue
+            active.append((out_k, c["symbol"]))
+
+            is_long = c["side"] == "LONG"
+            risk_ps = abs(c["entry"] - c["sl"])
+            if risk_ps <= 0 or c["entry"] <= 0:
+                continue
+            max_q = int((eq * 4.5) // c["entry"])
+            qty = max_q if sizing == "full" else min(max_q, int((eq * risk_pct) // risk_ps))
+            if qty <= 0:
+                continue
+            pnl_ps = (c["exit_px"] - c["entry"]) if is_long else (c["entry"] - c["exit_px"])
+            gross = round(pnl_ps * qty, 2)
+            fric = round(
+                calculate_zerodha_friction(c["entry"], qty, "BUY" if is_long else "SELL")
+                + calculate_zerodha_friction(c["exit_px"], qty, "SELL" if is_long else "BUY"),
+                2,
+            )
+            net = round(gross - fric, 2)
+            eq = max(1000.0, eq + net)
+            mo_t += 1
+            total_taken += 1
+            if net > 0:
+                mo_w += 1
+                total_wins += 1
+                gross_wins += net
+            elif net < 0:
+                gross_losses += abs(net)
+            mo_r += float(c["r_val"])
+            mo_g += gross
+            mo_f += fric
+            mo_n += net
+
+            if eq > peak_eq:
+                peak_eq = eq
+            dd_rs = peak_eq - eq
+            dd_p = dd_rs / peak_eq * 100.0 if peak_eq > 0 else 0.0
+            if dd_p > max_dd_pct:
+                max_dd_pct = dd_p
+            if dd_rs > max_dd_rs:
+                max_dd_rs = dd_rs
+
+            if mo_cb_pct > 0 and mo_start_eq > 0:
+                if (eq - mo_start_eq) / mo_start_eq * 100.0 <= -mo_cb_pct:
+                    mo_halted = True
+
+        # Apply passive Nifty hedge return on month-start equity at month end
+        nr = nifty_m[ym]
+        if hedge_nifty > 0:
+            h_pnl = round(mo_start_eq * hedge_nifty * nr, 2)
+            eq = max(1000.0, eq + h_pnl)
+            mo_n += h_pnl
+            mo_g += h_pnl
+            if eq > peak_eq:
+                peak_eq = eq
+            dd_rs = peak_eq - eq
+            dd_p = dd_rs / peak_eq * 100.0 if peak_eq > 0 else 0.0
+            if dd_p > max_dd_pct:
+                max_dd_pct = dd_p
+            if dd_rs > max_dd_rs:
+                max_dd_rs = dd_rs
+
         cum_nifty *= (1.0 + nr)
-        yr = m[:4]
-        yr_net[yr] += st["n"]
         yr_nifty_comp[yr] *= (1.0 + nr)
-        s_ret_pct = round(st["n"] / BASE_CAPITAL * 100.0, 2)
-        n_ret_pct = round(nr * 100.0, 2)
+        yr_end_eq[yr] = eq
+
+        s_ret = (eq / mo_start_eq - 1.0) if mo_start_eq > 0 else 0.0
+        strat_m_rets.append(s_ret)
+        bench_m_rets.append(nr)
+        cur_dd_pct = round((peak_eq - eq) / peak_eq * 100.0, 2) if peak_eq > 0 else 0.0
+
         monthly_rows.append({
-            "ym": m,
-            "t": st["t"],
-            "w": st["w"],
-            "wr": round(st["w"] / max(1, st["t"]) * 100.0, 1),
-            "r": round(st["r"], 2),
-            "g": round(st["g"], 2),
-            "f": round(st["f"], 2),
-            "n": round(st["n"], 2),
-            "s_ret": s_ret_pct,
-            "n_ret": n_ret_pct,
-            "alpha": round(s_ret_pct - n_ret_pct, 2),
-            "cum_s": round(cum_strat, 2),
+            "ym": ym,
+            "t": mo_t,
+            "w": mo_w,
+            "wr": round(mo_w / max(1, mo_t) * 100.0, 1),
+            "r": round(mo_r, 2),
+            "g": round(mo_g, 2),
+            "f": round(mo_f, 2),
+            "n": round(mo_n, 2),
+            "s_ret": round(s_ret * 100.0, 2),
+            "n_ret": round(nr * 100.0, 2),
+            "alpha": round((s_ret - nr) * 100.0, 2),
+            "cum_s": round(eq, 2),
             "cum_n": round(cum_nifty, 2),
-            "dd_pct": dd_pct,
+            "dd_pct": cur_dd_pct,
         })
 
     yearly_rows = []
     for y in all_years:
-        s_yr_pct = round(yr_net[y] / BASE_CAPITAL * 100.0, 1)
+        s_yr_pct = round((yr_end_eq[y] / yr_start_eq[y] - 1.0) * 100.0, 1)
         n_yr_pct = round((yr_nifty_comp[y] - 1.0) * 100.0, 1)
-        yearly_rows.append({"yr": y, "s_pct": s_yr_pct, "n_pct": n_yr_pct, "net": round(yr_net[y], 2)})
+        yearly_rows.append({
+            "yr": y,
+            "s_pct": s_yr_pct,
+            "n_pct": n_yr_pct,
+            "net": round(yr_end_eq[y] - yr_start_eq[y], 2),
+        })
 
+    # True 3-Year Rolling CAGR across calendar 3Y windows
     roll_3y = []
     for i in range(len(all_years) - 2):
-        lbl = f"{all_years[i]}-{all_years[i+2]}"
-        s3 = round(sum(yearly_rows[j]["s_pct"] for j in range(i, i + 3)) / 3.0, 1)
-        n3 = round(sum(yearly_rows[j]["n_pct"] for j in range(i, i + 3)) / 3.0, 1)
-        roll_3y.append({"lbl": lbl, "s_pct": s3, "n_pct": n3})
+        y0, y2 = all_years[i], all_years[i + 2]
+        s3 = round(((yr_end_eq[y2] / yr_start_eq[y0]) ** (1.0 / 3.0) - 1.0) * 100.0, 1)
+        n3 = round((math.prod(1.0 + yr_nifty_comp[all_years[j]] - 1.0 for j in range(i, i + 3)) ** (1.0 / 3.0) - 1.0) * 100.0, 1)
+        roll_3y.append({"lbl": f"{y0}-{y2}", "s_pct": s3, "n_pct": n3})
 
-    return {
-        "metrics": _compute_metrics(trades, nifty_m),
-        "monthly": monthly_rows,
-        "yearly": yearly_rows,
-        "roll_3y": roll_3y,
+    cagr = ((eq / BASE_CAPITAL) ** (12.0 / len(all_months)) - 1.0) * 100.0
+    mean_m = sum(strat_m_rets) / len(strat_m_rets)
+    rf_m = RISK_FREE_ANNUAL / 12.0
+    std_m = math.sqrt(sum((r - mean_m) ** 2 for r in strat_m_rets) / max(1, len(strat_m_rets) - 1))
+    sharpe = ((mean_m - rf_m) / std_m * math.sqrt(12.0)) if std_m > 0 else 0.0
+    down_dev = math.sqrt(sum(min(0.0, r - rf_m) ** 2 for r in strat_m_rets) / len(strat_m_rets))
+    sortino = ((mean_m - rf_m) / down_dev * math.sqrt(12.0)) if down_dev > 0 else 0.0
+
+    up_s = [s for s, b in zip(strat_m_rets, bench_m_rets) if b > 0]
+    up_b = [b for b in bench_m_rets if b > 0]
+    dn_s = [s for s, b in zip(strat_m_rets, bench_m_rets) if b < 0]
+    dn_b = [b for b in bench_m_rets if b < 0]
+    up_cap = (sum(up_s) / sum(up_b) * 100.0) if sum(up_b) != 0 else 0.0
+    dn_cap = (sum(dn_s) / sum(dn_b) * 100.0) if sum(dn_b) != 0 else 0.0
+
+    mean_b = sum(bench_m_rets) / len(bench_m_rets)
+    var_b = sum((b - mean_b) ** 2 for b in bench_m_rets)
+    cov_sb = sum((s - mean_m) * (b - mean_b) for s, b in zip(strat_m_rets, bench_m_rets))
+    beta = (cov_sb / var_b) if var_b > 0 else 0.0
+    alpha_ann = ((mean_m - rf_m) - beta * (mean_b - rf_m)) * 12.0 * 100.0
+
+    pos_yrs = sum(1 for y in yearly_rows if y["s_pct"] > 0)
+    worst_yr = min(y["s_pct"] for y in yearly_rows)
+    pf = gross_wins / gross_losses if gross_losses > 0 else 99.0
+
+    metrics = {
+        "final_equity": round(eq, 2),
+        "total_net": round(eq - BASE_CAPITAL, 2),
+        "cagr_pct": round(cagr, 1),
+        "roll_3y_avg_pct": round(sum(r["s_pct"] for r in roll_3y) / len(roll_3y), 1),
+        "roll_3y_min_pct": round(min(r["s_pct"] for r in roll_3y), 1),
+        "max_dd_pct": round(max_dd_pct, 1),
+        "max_dd_rs": round(max_dd_rs, 2),
+        "worst_yr_pct": round(worst_yr, 1),
+        "sharpe": round(sharpe, 2),
+        "sortino": round(sortino, 2),
+        "profit_factor": round(pf, 2),
+        "up_capture_pct": round(up_cap, 1),
+        "dn_capture_pct": round(dn_cap, 1),
+        "alpha_ann_pct": round(alpha_ann, 1),
+        "beta": round(beta, 3),
+        "pos_years": f"{pos_yrs}/{len(all_years)}",
+        "taken": total_taken,
+        "win_pct": round(total_wins / max(1, total_taken) * 100.0, 1),
     }
+    verdict = (
+        f"100% Compounded: Rs.{eq:,.0f} ({cagr:.1f}% CAGR) | Max DD {max_dd_pct:.1f}% | "
+        f"Worst Year {worst_yr:+.1f}% | 3Y Roll Min {metrics['roll_3y_min_pct']:+.1f}% | Sharpe {sharpe:.2f}"
+    )
+    return {"verdict": verdict, "metrics": metrics, "monthly": monthly_rows, "yearly": yearly_rows, "roll_3y": roll_3y}
 
 
 HTML_TEMPLATE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>BOF 30m Institutional Mutual-Fund Factsheet (2016–2026)</title>
+<title>BOF 30m True 100% Compounding Factsheet (2016–2026)</title>
 <style>
   :root { --bg:#f8fafc; --card:#ffffff; --border:#e2e8f0; --text:#0f172a; --muted:#475569; --blue:#1d4ed8; --slate:#64748b; --green:#15803d; --red:#b91c1c; }
   * { box-sizing:border-box; }
@@ -253,15 +381,15 @@ HTML_TEMPLATE = """<!doctype html>
   .wrap { max-width:1320px; margin:0 auto; }
   .hdr { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:12px; background:#0f172a; color:#fff; padding:18px 22px; border-radius:12px; margin-bottom:16px; }
   .hdr h1 { margin:0; font-size:20px; }
-  .hdr select { background:#1e293b; color:#fff; border:1px solid #334155; border-radius:8px; padding:8px 12px; font-size:13px; max-width:580px; }
+  .hdr select { background:#1e293b; color:#fff; border:1px solid #334155; border-radius:8px; padding:8px 12px; font-size:13px; max-width:600px; }
   .card { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:16px; margin-bottom:16px; box-shadow:0 1px 2px rgba(15,23,42,.04); }
   .card h3 { margin:0 0 10px; font-size:15px; border-bottom:1px solid var(--border); padding-bottom:6px; }
-  .kpis { display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:10px; margin-bottom:14px; }
+  .kpis { display:grid; grid-template-columns:repeat(auto-fit, minmax(155px, 1fr)); gap:10px; margin-bottom:14px; }
   .kpi { background:#f1f5f9; border:1px solid var(--border); border-radius:8px; padding:10px 12px; }
   .kpi .lbl { font-size:11px; color:var(--muted); text-transform:uppercase; }
-  .kpi .val { font-size:17px; font-weight:700; margin-top:3px; }
+  .kpi .val { font-size:16px; font-weight:700; margin-top:3px; }
   .pos { color:var(--green); } .neg { color:var(--red); }
-  .rules-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:8px; font-size:12px; }
+  .rules-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(250px, 1fr)); gap:8px; font-size:12px; }
   .rule-item { background:#f8fafc; border:1px solid var(--border); border-radius:6px; padding:8px 10px; }
   .charts-2 { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
   @media (max-width: 960px) { .charts-2 { grid-template-columns:1fr; } }
@@ -274,39 +402,37 @@ HTML_TEMPLATE = """<!doctype html>
 </style></head><body><div class="wrap">
   <div class="hdr">
     <div>
-      <h1>BOF 30m Institutional Factsheet &amp; Monthly Performance (`2016–2026`)</h1>
-      <div style="font-size:12px;color:#94a3b8;margin-top:4px;">Benchmark: Nifty 50 (`11.5%` CAGR, `11/11` Positive Years) &middot; Base Capital: Rs.1,00,000/yr</div>
+      <h1>BOF 30m True 100% Continuous Compounding Factsheet (2016–2026)</h1>
+      <div style="font-size:12px;color:#94a3b8;margin-top:4px;">100% Returns Reinvested Continuously (Initial Capital: Rs.1,00,000) &middot; Benchmark: Nifty 50 (11.5% CAGR)</div>
     </div>
-    <div>
-      <select id="candSel" onchange="renderAll()"></select>
-    </div>
+    <div><select id="candSel" onchange="renderAll()"></select></div>
   </div>
 
   <div class="card">
     <h3 id="stratTitle">Strategy Details</h3>
-    <div id="verdictBadge" style="font-size:13px;font-weight:700;color:#15803d;margin-bottom:10px;"></div>
+    <div id="verdictBadge" style="font-size:13px;font-weight:700;color:#1d4ed8;margin-bottom:10px;"></div>
     <div class="rules-grid" id="rulesGrid"></div>
   </div>
 
   <div class="kpis" id="kpiGrid"></div>
 
   <div class="charts-2">
-    <div class="card"><h3>Growth of Rs.1,00,000: Strategy vs Nifty 50</h3><div id="chGrowth"></div></div>
-    <div class="card"><h3>Underwater / Drawdown Curve (%)</h3><div id="chDD"></div></div>
-    <div class="card"><h3>3-Year Rolling Average Annual Returns (%) vs Nifty 50</h3><div id="chRoll3Y"></div></div>
-    <div class="card"><h3>Calendar-Year Returns (%) vs Nifty 50</h3><div id="chYearly"></div></div>
+    <div class="card"><h3>Growth of Rs.1,00,000 (Log/Linear Equity): Strategy vs Nifty 50</h3><div id="chGrowth"></div></div>
+    <div class="card"><h3>Underwater / True Peak-to-Trough Drawdown (%)</h3><div id="chDD"></div></div>
+    <div class="card"><h3>3-Year Rolling CAGR (%) vs Nifty 50</h3><div id="chRoll3Y"></div></div>
+    <div class="card"><h3>Calendar-Year Compounded Returns (%) vs Nifty 50</h3><div id="chYearly"></div></div>
   </div>
 
   <div class="card">
-    <h3>Monthly Return Heatmap (% of Annual Base Capital)</h3>
+    <h3>Monthly Compounded Return Heatmap (%)</h3>
     <div style="overflow-x:auto;"><table id="hmTable"></table></div>
   </div>
 
   <div class="card">
-    <h3>Month-by-Month Performance Ledger (`2016-01` – `2026-11`)</h3>
+    <h3>Month-by-Month Compounded Performance Ledger (2016-01 – 2026-11)</h3>
     <div class="scroll-tbl">
       <table>
-        <thead><tr><th class="tal">Month</th><th>Trades</th><th>Wins</th><th>Win%</th><th>Sum R</th><th>Gross (Rs)</th><th>Friction (Rs)</th><th>Net PnL (Rs)</th><th>Strat %</th><th>Nifty %</th><th>Alpha %</th><th>Cum Equity (Rs)</th><th>DD %</th></tr></thead>
+        <thead><tr><th class="tal">Month</th><th>Trades</th><th>Wins</th><th>Win%</th><th>Sum R</th><th>Gross (Rs)</th><th>Friction (Rs)</th><th>Net PnL (Rs)</th><th>Strat %</th><th>Nifty %</th><th>Alpha %</th><th>Equity (Rs)</th><th>DD %</th></tr></thead>
         <tbody id="moBody"></tbody>
       </table>
     </div>
@@ -322,8 +448,14 @@ DATA.forEach((d, i) => {
   sel.appendChild(o);
 });
 
+function fmtRs(v) {
+  if (Math.abs(v) >= 1e7) return (v / 1e7).toFixed(2) + ' Cr';
+  if (Math.abs(v) >= 1e5) return (v / 1e5).toFixed(1) + ' L';
+  return v.toFixed(0);
+}
+
 function svgLine(pts1, pts2, labels, yFmt, color1, color2, lbl1, lbl2, zeroLine=false) {
-  const W = 580, H = 220, P = 42;
+  const W = 580, H = 220, P = 48;
   const allY = [...pts1, ...(pts2 || [])];
   let minY = Math.min(...allY), maxY = Math.max(...allY);
   if (minY === maxY) { minY -= 1; maxY += 1; }
@@ -343,7 +475,7 @@ function svgLine(pts1, pts2, labels, yFmt, color1, color2, lbl1, lbl2, zeroLine=
 }
 
 function svgBars(items, lbl1, lbl2) {
-  const W = 580, H = 220, P = 42;
+  const W = 580, H = 220, P = 44;
   const allY = [0, ...items.flatMap(x => [x.s_pct, x.n_pct])];
   const minY = Math.min(...allY), maxY = Math.max(...allY);
   const sy = v => H - 26 - ((v - minY) / Math.max(1e-6, maxY - minY)) * (H - 42);
@@ -368,22 +500,21 @@ function renderAll() {
   document.getElementById('verdictBadge').textContent = d.verdict;
   document.getElementById('rulesGrid').innerHTML = Object.entries(d.rules).map(([k, v]) => `<div class="rule-item"><b>${k}:</b> ${v}</div>`).join('');
   document.getElementById('kpiGrid').innerHTML = `
-    <div class="kpi"><div class="lbl">11Y Net PnL</div><div class="val pos">Rs.${m.total_net.toLocaleString('en-IN')}</div></div>
-    <div class="kpi"><div class="lbl">Avg Annual Return</div><div class="val pos">${m.avg_ann_ret_pct}%</div></div>
-    <div class="kpi"><div class="lbl">3Y Roll Avg / Min</div><div class="val pos">${m.roll_3y_avg_pct}% / ${m.roll_3y_min_pct}%</div></div>
-    <div class="kpi"><div class="lbl">True Within-Year DD</div><div class="val neg">${(m.worst_yr_dd_pct ?? m.max_dd_pct)}% (WorstYr ${(m.worst_yr_pct ?? 0)}%)</div></div>
+    <div class="kpi"><div class="lbl">Final Equity (Rs.1L Start)</div><div class="val pos">Rs.${m.final_equity.toLocaleString('en-IN')}</div></div>
+    <div class="kpi"><div class="lbl">True CAGR (10.9 Yrs)</div><div class="val pos">${m.cagr_pct}%</div></div>
+    <div class="kpi"><div class="lbl">3Y Roll CAGR Avg / Min</div><div class="val ${m.roll_3y_min_pct>=0?'pos':'neg'}">${m.roll_3y_avg_pct}% / ${m.roll_3y_min_pct}%</div></div>
+    <div class="kpi"><div class="lbl">True Max Drawdown</div><div class="val neg">${m.max_dd_pct}% (WorstYr ${m.worst_yr_pct}%)</div></div>
     <div class="kpi"><div class="lbl">Sharpe / Sortino</div><div class="val">${m.sharpe} / ${m.sortino}</div></div>
     <div class="kpi"><div class="lbl">Up / Down Capture</div><div class="val">${m.up_capture_pct}% / ${m.dn_capture_pct}%</div></div>
     <div class="kpi"><div class="lbl">Alpha / Beta (Nifty)</div><div class="val pos">${m.alpha_ann_pct}% / ${m.beta}</div></div>
     <div class="kpi"><div class="lbl">Positive Years / PF</div><div class="val">${m.pos_years} / ${m.profit_factor}</div></div>`;
 
   const lbls = d.monthly.map(x => x.ym);
-  document.getElementById('chGrowth').innerHTML = svgLine(d.monthly.map(x => x.cum_s), d.monthly.map(x => x.cum_n), lbls, v => (v/100000).toFixed(1)+'L', '#1d4ed8', '#64748b', 'Strategy (Rs)', 'Nifty 50 (Rs)');
+  document.getElementById('chGrowth').innerHTML = svgLine(d.monthly.map(x => x.cum_s), d.monthly.map(x => x.cum_n), lbls, fmtRs, '#1d4ed8', '#64748b', 'Strategy (Rs)', 'Nifty 50 (Rs)');
   document.getElementById('chDD').innerHTML = svgLine(d.monthly.map(x => -x.dd_pct), null, lbls, v => v.toFixed(0)+'%', '#dc2626', null, 'Drawdown %', null, true);
-  document.getElementById('chRoll3Y').innerHTML = svgBars(d.roll_3y, 'Strategy 3Y Avg %', 'Nifty 50 3Y Avg %');
+  document.getElementById('chRoll3Y').innerHTML = svgBars(d.roll_3y, 'Strategy 3Y CAGR %', 'Nifty 50 3Y CAGR %');
   document.getElementById('chYearly').innerHTML = svgBars(d.yearly, 'Strategy Yearly %', 'Nifty 50 Yearly %');
 
-  // Heatmap
   const monthsHdr = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
   const byYrMo = {};
   d.monthly.forEach(r => { byYrMo[r.ym] = r.s_ret; });
@@ -394,7 +525,7 @@ function renderAll() {
       const k = `${y}-${String(mi+1).padStart(2,'0')}`;
       if (!(k in byYrMo)) return `<td class="hm-cell" style="color:#94a3b8;">-</td>`;
       const v = byYrMo[k];
-      const bg = v > 0 ? `rgba(22,163,74,${Math.min(0.65, 0.1 + v/120)})` : (v < 0 ? `rgba(220,38,38,${Math.min(0.65, 0.1 + Math.abs(v)/60)})` : '#f8fafc');
+      const bg = v > 0 ? `rgba(22,163,74,${Math.min(0.65, 0.1 + v/40)})` : (v < 0 ? `rgba(220,38,38,${Math.min(0.65, 0.1 + Math.abs(v)/30)})` : '#f8fafc');
       return `<td class="hm-cell" style="background:${bg};">${v>=0?'+':''}${v.toFixed(1)}%</td>`;
     }).join('');
     hmHtml += `<tr><td class="tal"><b>${y}</b></td>${cells}<td class="hm-cell ${yrObj.s_pct>=0?'pos':'neg'}"><b>${yrObj.s_pct>=0?'+':''}${yrObj.s_pct}%</b></td></tr>`;
@@ -420,34 +551,19 @@ renderAll();
 
 def main() -> None:
     nifty_m = _load_nifty_monthly("2016-01", "2026-11")
-    all_months = sorted(nifty_m.keys())
     eng = MicroCacheEngine(SIG_PATH, M1_PATH)
     payload = []
     for f in FINALISTS:
         res = eng.recalculate(f["params"])
-        if f.get("mode") == "phase2":
-            sim = _simulate_risk_and_cb(res["trades"], risk_pct=f["risk_pct"], mo_cb_pct=f["mo_cb_pct"])
-            h_w = f.get("hedge_nifty", 0.0)
-            synth_trades = []
-            for ym in all_months:
-                net_rs = sim["mo_net"].get(ym, 0.0) + h_w * BASE_CAPITAL * nifty_m[ym]
-                synth_trades.append({"date": f"{ym}-15", "net": round(net_rs, 2), "r_val": 0.0, "gross": round(net_rs, 2), "fric": 0.0})
-            series = _build_series(synth_trades, nifty_m)
-            for idx_m, r_m in enumerate(series["monthly"]):
-                r_m["t"] = sim["taken"] if idx_m == 0 else 0
-            if h_w == 0.0:
-                series["metrics"]["worst_yr_dd_pct"] = sim["worst_yr_dd_pct"]
-        else:
-            series = _build_series(res["trades"], nifty_m)
-        payload.append({
-            "id": f["id"],
-            "title": f["title"],
-            "verdict": f["verdict"],
-            "rules": f["rules"],
-            **series,
-        })
+        sim = _simulate_continuous(
+            res["trades"], nifty_m,
+            sizing=f["sizing"], risk_pct=f["risk_pct"],
+            mo_cb_pct=f["mo_cb_pct"], hedge_nifty=f["hedge_nifty"],
+        )
+        print(f"  [{f['id']}] {sim['verdict']}", flush=True)
+        payload.append({"id": f["id"], "title": f["title"], "rules": f["rules"], **sim})
     OUT_HTML.write_text(HTML_TEMPLATE.replace("__DATA_JSON__", json.dumps(payload)), encoding="utf-8")
-    print(f"Saved Mutual-Fund Factsheet -> {OUT_HTML} ({OUT_HTML.stat().st_size // 1024} KB)")
+    print(f"Saved Continuous-Compounding Mutual-Fund Factsheet -> {OUT_HTML} ({OUT_HTML.stat().st_size // 1024} KB)")
 
 
 if __name__ == "__main__":
