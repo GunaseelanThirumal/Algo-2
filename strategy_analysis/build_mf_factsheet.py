@@ -30,10 +30,55 @@ from strategy_analysis.institutional_evaluator import (
     _compute_metrics,
     _load_nifty_monthly,
 )
+from strategy_analysis.phase2_survival_and_hedge import _simulate_risk_and_cb
 
 OUT_HTML = ROOT / "strategy_analysis" / "MUTUAL_FUND_FACTSHEET_10Y.html"
 
 FINALISTS = [
+    {
+        "id": "p2_c3_hedged",
+        "mode": "phase2",
+        "risk_pct": 0.005,
+        "mo_cb_pct": 5.0,
+        "hedge_nifty": 0.5,
+        "title": "[Phase 2 Best] C3 Fixed 3.0% | 0.50% Risk | -5% Monthly CB | 50% Nifty 50 Hedge",
+        "verdict": "SURVIVABLE PORTFOLIO — AvgAnn +62.6% | 3Y Min +12.3% (9/9) | TrueYrDD 27.1% | Sharpe 1.06",
+        "rules": {
+            "Side & Trend": "SHORT only | pdf_regime (Down & Sideways)",
+            "Entry & SL": "Band 0.00-0.10% | VRZ + 0.25% fixed SL | Fixed 3.0% Target",
+            "Risk & Circuit Breaker": "0.50% Risk/Trade | -5% Monthly DD Circuit Breaker | Cutoff 14:00",
+            "Hedge Overlay": "50% Passive Nifty 50 Core + BOF Intraday Overlay (pledged margin)",
+        },
+        "params": {
+            "from_date": "2016-01-01", "to_date": "2026-12-01", "variant": "pdf_regime", "side": "SHORT",
+            "entry_mode": "vrz_band", "entry_vrz_min_pct": 0.0, "entry_vrz_max_pct": 0.10,
+            "sl_mode": "vrz", "sl_pct": 0.25, "target_mode": "fixed_pct", "fixed_target_pct": 3.0,
+            "cutoff_time": "14:00", "eod_time": "15:10", "min_risk_pct": 0.0, "min_speed": 0.0,
+            "max_concurrent": 0, "compound_yearly": False, "capital": BASE_CAPITAL, "leverage": 4.5,
+        },
+    },
+    {
+        "id": "p2_c3_standalone",
+        "mode": "phase2",
+        "risk_pct": 0.005,
+        "mo_cb_pct": 5.0,
+        "hedge_nifty": 0.0,
+        "title": "[Phase 2 Standalone] C3 Fixed 3.0% | 0.50% Risk | -5% Monthly CB (No Hedge)",
+        "verdict": "STANDALONE RISK-CAPPED — AvgAnn +53.4% | 3Y Min +5.4% (9/9) | TrueYrDD 44.2% | Sharpe 0.89",
+        "rules": {
+            "Side & Trend": "SHORT only | pdf_regime (Down & Sideways)",
+            "Entry & SL": "Band 0.00-0.10% | VRZ + 0.25% fixed SL | Fixed 3.0% Target",
+            "Risk & Circuit Breaker": "0.50% Risk/Trade | -5% Monthly DD Circuit Breaker | Cutoff 14:00",
+            "Hedge Overlay": "None (100% Standalone BOF)",
+        },
+        "params": {
+            "from_date": "2016-01-01", "to_date": "2026-12-01", "variant": "pdf_regime", "side": "SHORT",
+            "entry_mode": "vrz_band", "entry_vrz_min_pct": 0.0, "entry_vrz_max_pct": 0.10,
+            "sl_mode": "vrz", "sl_pct": 0.25, "target_mode": "fixed_pct", "fixed_target_pct": 3.0,
+            "cutoff_time": "14:00", "eod_time": "15:10", "min_risk_pct": 0.0, "min_speed": 0.0,
+            "max_concurrent": 0, "compound_yearly": False, "capital": BASE_CAPITAL, "leverage": 4.5,
+        },
+    },
     {
         "id": "cand_1",
         "title": "#1 Top Institutional Overall (SHORT pdf_regime | Band 0.00-0.10% | VRZ+0.25% | Fixed 2.0%)",
@@ -326,7 +371,7 @@ function renderAll() {
     <div class="kpi"><div class="lbl">11Y Net PnL</div><div class="val pos">Rs.${m.total_net.toLocaleString('en-IN')}</div></div>
     <div class="kpi"><div class="lbl">Avg Annual Return</div><div class="val pos">${m.avg_ann_ret_pct}%</div></div>
     <div class="kpi"><div class="lbl">3Y Roll Avg / Min</div><div class="val pos">${m.roll_3y_avg_pct}% / ${m.roll_3y_min_pct}%</div></div>
-    <div class="kpi"><div class="lbl">Max Drawdown</div><div class="val neg">${m.max_dd_pct}% (Rs.${m.max_dd_rs.toLocaleString('en-IN')})</div></div>
+    <div class="kpi"><div class="lbl">True Within-Year DD</div><div class="val neg">${m.get('worst_yr_dd_pct', m.max_dd_pct)}% (WorstYr ${m.get('worst_yr_pct', 0)}%)</div></div>
     <div class="kpi"><div class="lbl">Sharpe / Sortino</div><div class="val">${m.sharpe} / ${m.sortino}</div></div>
     <div class="kpi"><div class="lbl">Up / Down Capture</div><div class="val">${m.up_capture_pct}% / ${m.dn_capture_pct}%</div></div>
     <div class="kpi"><div class="lbl">Alpha / Beta (Nifty)</div><div class="val pos">${m.alpha_ann_pct}% / ${m.beta}</div></div>
@@ -375,11 +420,25 @@ renderAll();
 
 def main() -> None:
     nifty_m = _load_nifty_monthly("2016-01", "2026-11")
+    all_months = sorted(nifty_m.keys())
     eng = MicroCacheEngine(SIG_PATH, M1_PATH)
     payload = []
     for f in FINALISTS:
         res = eng.recalculate(f["params"])
-        series = _build_series(res["trades"], nifty_m)
+        if f.get("mode") == "phase2":
+            sim = _simulate_risk_and_cb(res["trades"], risk_pct=f["risk_pct"], mo_cb_pct=f["mo_cb_pct"])
+            h_w = f.get("hedge_nifty", 0.0)
+            synth_trades = []
+            for ym in all_months:
+                net_rs = sim["mo_net"].get(ym, 0.0) + h_w * BASE_CAPITAL * nifty_m[ym]
+                synth_trades.append({"date": f"{ym}-15", "net": round(net_rs, 2), "r_val": 0.0, "gross": round(net_rs, 2), "fric": 0.0})
+            series = _build_series(synth_trades, nifty_m)
+            for idx_m, r_m in enumerate(series["monthly"]):
+                r_m["t"] = sim["taken"] if idx_m == 0 else 0
+            if h_w == 0.0:
+                series["metrics"]["worst_yr_dd_pct"] = sim["worst_yr_dd_pct"]
+        else:
+            series = _build_series(res["trades"], nifty_m)
         payload.append({
             "id": f["id"],
             "title": f["title"],
