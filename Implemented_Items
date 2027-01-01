@@ -211,3 +211,5 @@
 - **`[V3]` Fine-Grained SL Test (`SL=0.30%`, `0.35%`, `0.40%`, `strategy_analysis/improve_v3_c2.py`, `v3_c2_improvement_scorecard.csv`, `2027-01-02`):**
   - `SL=0.30%`: `Rs.1,48,52,383` (`47.6%` CAGR, `Max DD 49.3%`, `WorstYr -33.1%`, `3Y Min +18.5%`, **`Sharpe 1.50`** vs `1.41` at `0.25%`).
   - `SL=0.35%`: `Rs.39,14,540` (`31.0%` CAGR, `Max DD 42.9%`, `Sharpe 1.25`); `SL=0.40%`: `Rs.21,39,115` (`24.8%` CAGR, `Sharpe 1.08`).
+- **Final Selected Strategy Candidate Doc (`strategy_analysis/FINAL_CANDIDATE_V3_NEXT50_C2.md`, `2027-01-02`):**
+  - Documented `[V3] BOF 30m Short + 50% Nifty Next 50 Hedge (C2, 0.50% Risk/Trade, VRZ+0.25% SL, Fixed 3.0% Target, -5% Monthly CB)` as the selected baseline candidate (realistic one-way `Cash → ETF`: `Rs.2,82,33,646`, `55.1%` CAGR, `Max DD 52.9%`, `WorstYr -34.9%`, `3Y Min +17.1%`, `Sharpe 1.41`, `Calmar 1.04`). Live EC2 preset remains unchanged pending explicit approval (`AGENTS.md` Rules 9 & 17).
