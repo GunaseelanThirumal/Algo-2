@@ -197,12 +197,13 @@ class BOFLiveTradingEngine:
             return (side == "LONG" and tr5 == "UP") or (side == "SHORT" and tr5 == "DN")
         if v == "a6":
             return (side == "LONG" and tr6 == "UP") or (side == "SHORT" and tr6 == "DN")
-        if v == "pdf_regime":
-            if tr2 == "UP":
+        if v in ("pdf_regime", "pdf_regime_5", "pdf_regime_6"):
+            tr = tr2 if v == "pdf_regime" else (tr5 if v == "pdf_regime_5" else tr6)
+            if tr == "UP":
                 return side == "LONG"
-            if tr2 == "DN":
+            if tr == "DN":
                 return side == "SHORT"
-            return tr2 == "OTHER"
+            return tr == "OTHER"
         return True
 
     def _passes_momentum_filters(self, mom: MomentumMetrics) -> bool:

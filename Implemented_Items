@@ -229,3 +229,6 @@
 - **Final Winner Candidate & HTML Factsheet (`strategy_analysis/FINAL_CANDIDATE_V3_NEXT50_C3_TR6.md`, `build_final_winner_html.py`, `FINAL_WINNER_C3_TR6_10Y.html`, `2027-01-02`):**
   - Finalized **`[Winner] C=3 | tr6 (6-candle pivot) | 50% Nifty Next 50 | 0.50% Risk/Trade | VRZ+0.25% SL | Fixed 3.0% Target | -5% Monthly CB`** with realistic one-way `Cash → ETF` (`>10%` diff), `< Rs.20k` top-up, Zerodha friction, and `31.2%` FY tax.
   - **`win_c3_tr6`:** Post-Tax `Rs.11,34,69,156` (**`82.4%` CAGR** on `Rs.1,60,139` invested, Cash `Rs.5,81,74,332` / ETF `Rs.5,52,94,824`, `Max DD 53.9%`, **`WorstYr -26.3%`**, `3Y Min +34.2%`, **`Sharpe 1.63`**, `25` sweeps / `Rs.48,295` fee).
+- **Paper-Trading Window Simulation (`2026-12-28`–`2027-01-01`, `live_engine/engine.py`, `winner_c3_tr6_dec28_jan01_r05`, `2027-01-02`):**
+  - Added additive optional `pdf_regime_5` (`tr5`) and `pdf_regime_6` (`tr6`) variants in `live_engine/engine.py` (`_variant_allows`, leaving default `pdf_regime` and all live defaults untouched).
+  - Ran `daily_simulator.py` on `2026-12-28..2027-01-01` (`C=3`, `tr6`, `0.50%` risk/trade, `VRZ+0.25%` SL, `Fixed 3.0%` target): **`36` trades (`10W`, `27.8%`, `+22.01R`), Gross `Rs.10,981.61`, Friction `Rs.3,504.76`, Net `+Rs.7,476.85`** (vs live EC2 paper `Rs.87,461.95`, `-12.54%`).
