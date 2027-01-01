@@ -217,3 +217,8 @@
   - Tested `13` trend-filter rules on `[V3]` (`Next50 | C2 | 0.50% Risk/Trade | -5% Monthly CB`).
   - **`F4` (`tr5` = `5` candles each side of middle candle, `pdf_regime` `DN+OTHER`):** Beat `V3_Base` (`tr2`) across every major metric — **`Rs.3,46,63,602` (`60.0%` CAGR vs `55.1%`)**, **`Max DD 51.9%` (vs `52.9%`)**, **`WorstYr -31.5%` (vs `-34.9%`)**, **`Sharpe 1.47` (vs `1.41`)**, **`Calmar 1.15` (vs `1.04`)**, and **faster recovery (`35m` vs `44m`)**.
   - Confirmed `pdf_regime` (`DN+OTHER`) beats `ALL` (`Sharpe 1.41–1.47` vs `1.28`), and `DN`-only (`a2`/`a5`) has too few trades (`547`–`1,153`).
+- **`[V3]` Concurrency `1–4` Comparison (`50% Next50 | 0.50% Risk/Trade | VRZ+0.25% SL | -5% CB`, `2027-01-02`):**
+  - `C=1`: `Rs.1,14,15,497` (`44.8%` CAGR, `DD 46.4%`, `WorstYr -25.2%`, `Sharpe 1.63`, `Calmar 0.96`, `UW 26m`).
+  - `C=2`: `Rs.2,82,33,646` (`55.1%` CAGR, `DD 52.9%`, `WorstYr -34.9%`, `Sharpe 1.41`, `Calmar 1.04`, `UW 44m`).
+  - **`C=3`:** **`Rs.10,67,15,626` (`78.7%` CAGR**, `DD 55.8%`, `WorstYr -38.8%`, `3Y Min +24.7%`, **`Sharpe 1.58`**, **`Calmar 1.41`**, `UW 41m`).
+  - **`C=4`:** `Rs.3,47,76,259` (`63.7%` CAGR, **`DD 50.5%`**, **`WorstYr -29.9%`**, **`3Y Min +29.4%`**, `Sharpe 1.57`, `Calmar 1.26`, `UW 39m`).
