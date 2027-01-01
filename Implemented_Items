@@ -208,3 +208,6 @@
 - **`[V3]` Stop-Loss Breathing Room Ablation (`SL=0.60%`, `0.70%`, `0.80%`, `strategy_analysis/improve_v3_c2.py`, `v3_c2_improvement_scorecard.csv`, `2027-01-02`):**
   - Tested `sl_pct = 0.60%`, `0.70%`, `0.80%` vs `0.25%` baseline on `[V3]` (`Next50 | C2 | -5% CB`).
   - Widening SL collapsed CAGR (`55.1% → 17.1% / 11.7% / 11.1%`, Sharpe `1.41 → 0.89 / 0.61 / 0.69`) because `0.50%` risk sizing shrinks position size inversely with SL distance while `Fixed 3.0%` target payoff drops from `~10R` to `~3.7R`. Confirmed `VRZ + 0.25%` SL is essential.
+- **`[V3]` Fine-Grained SL Test (`SL=0.30%`, `0.35%`, `0.40%`, `strategy_analysis/improve_v3_c2.py`, `v3_c2_improvement_scorecard.csv`, `2027-01-02`):**
+  - `SL=0.30%`: `Rs.1,48,52,383` (`47.6%` CAGR, `Max DD 49.3%`, `WorstYr -33.1%`, `3Y Min +18.5%`, **`Sharpe 1.50`** vs `1.41` at `0.25%`).
+  - `SL=0.35%`: `Rs.39,14,540` (`31.0%` CAGR, `Max DD 42.9%`, `Sharpe 1.25`); `SL=0.40%`: `Rs.21,39,115` (`24.8%` CAGR, `Sharpe 1.08`).

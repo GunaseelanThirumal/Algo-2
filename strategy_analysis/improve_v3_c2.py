@@ -224,18 +224,18 @@ def main() -> None:
     eng = MicroCacheEngine(SIG_PATH, M1_PATH)
     cands_30 = eng.recalculate(BASE_PARAMS)["trades"]
     cands_25 = eng.recalculate({**BASE_PARAMS, "fixed_target_pct": 2.5})["trades"]
-    cands_sl06 = eng.recalculate({**BASE_PARAMS, "sl_pct": 0.60})["trades"]
-    cands_sl07 = eng.recalculate({**BASE_PARAMS, "sl_pct": 0.70})["trades"]
-    cands_sl08 = eng.recalculate({**BASE_PARAMS, "sl_pct": 0.80})["trades"]
+    cands_sl030 = eng.recalculate({**BASE_PARAMS, "sl_pct": 0.30})["trades"]
+    cands_sl035 = eng.recalculate({**BASE_PARAMS, "sl_pct": 0.35})["trades"]
+    cands_sl040 = eng.recalculate({**BASE_PARAMS, "sl_pct": 0.40})["trades"]
 
     tests = [
         ("V3_Base (SL=0.25% | Next50 | C2 | -5% CB)", cands_30, next50_m, dict(max_concurrent=2, mo_cb_pct=5.0)),
-        ("SL=0.60% | Next50 | C2 | -5% CB", cands_sl06, next50_m, dict(max_concurrent=2, mo_cb_pct=5.0)),
-        ("SL=0.70% | Next50 | C2 | -5% CB", cands_sl07, next50_m, dict(max_concurrent=2, mo_cb_pct=5.0)),
-        ("SL=0.80% | Next50 | C2 | -5% CB", cands_sl08, next50_m, dict(max_concurrent=2, mo_cb_pct=5.0)),
-        ("SL=0.60% | Next50 | C2 | Wk -2.5% + Mo -5%", cands_sl06, next50_m, dict(max_concurrent=2, mo_cb_pct=5.0, wk_cb_pct=2.5)),
-        ("SL=0.70% | Next50 | C2 | Wk -2.5% + Mo -5%", cands_sl07, next50_m, dict(max_concurrent=2, mo_cb_pct=5.0, wk_cb_pct=2.5)),
-        ("SL=0.80% | Next50 | C2 | Wk -2.5% + Mo -5%", cands_sl08, next50_m, dict(max_concurrent=2, mo_cb_pct=5.0, wk_cb_pct=2.5)),
+        ("SL=0.30% | Next50 | C2 | -5% CB", cands_sl030, next50_m, dict(max_concurrent=2, mo_cb_pct=5.0)),
+        ("SL=0.35% | Next50 | C2 | -5% CB", cands_sl035, next50_m, dict(max_concurrent=2, mo_cb_pct=5.0)),
+        ("SL=0.40% | Next50 | C2 | -5% CB", cands_sl040, next50_m, dict(max_concurrent=2, mo_cb_pct=5.0)),
+        ("SL=0.30% | Next50 | C2 | Wk -2.5% + Mo -5%", cands_sl030, next50_m, dict(max_concurrent=2, mo_cb_pct=5.0, wk_cb_pct=2.5)),
+        ("SL=0.35% | Next50 | C2 | Wk -2.5% + Mo -5%", cands_sl035, next50_m, dict(max_concurrent=2, mo_cb_pct=5.0, wk_cb_pct=2.5)),
+        ("SL=0.40% | Next50 | C2 | Wk -2.5% + Mo -5%", cands_sl040, next50_m, dict(max_concurrent=2, mo_cb_pct=5.0, wk_cb_pct=2.5)),
         ("T1: Tighter -4% Monthly CB", cands_30, next50_m, dict(max_concurrent=2, mo_cb_pct=4.0)),
         ("T2: Tighter -3.5% Monthly CB", cands_30, next50_m, dict(max_concurrent=2, mo_cb_pct=3.5)),
         ("T3: Weekly -2.5% CB + Monthly -5% CB", cands_30, next50_m, dict(max_concurrent=2, mo_cb_pct=5.0, wk_cb_pct=2.5)),
