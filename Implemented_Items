@@ -222,3 +222,7 @@
   - `C=2`: `Rs.2,82,33,646` (`55.1%` CAGR, `DD 52.9%`, `WorstYr -34.9%`, `Sharpe 1.41`, `Calmar 1.04`, `UW 44m`).
   - **`C=3`:** **`Rs.10,67,15,626` (`78.7%` CAGR**, `DD 55.8%`, `WorstYr -38.8%`, `3Y Min +24.7%`, **`Sharpe 1.58`**, **`Calmar 1.41`**, `UW 41m`).
   - **`C=4`:** `Rs.3,47,76,259` (`63.7%` CAGR, **`DD 50.5%`**, **`WorstYr -29.9%`**, **`3Y Min +29.4%`**, `Sharpe 1.57`, `Calmar 1.26`, `UW 39m`).
+- **`[V3]` Concurrency `3` Trend Pivot Test (`tr2` vs `tr5` vs `tr6`, `2027-01-02`):**
+  - `C=3 | tr2` (2-bar): `Rs.10,74,11,438` (`78.8%` CAGR, `DD 55.8%`, `WorstYr -38.8%`, `3Y Min +25.0%`, `Sharpe 1.58`, `Calmar 1.41`, `UW 41m`).
+  - **`C=3 | tr5` (5-bar):** `Rs.9,22,56,791` (`74.9%` CAGR, **`DD 50.4%`**, `WorstYr -28.5%`, **`3Y Min +43.1%`**, `Sharpe 1.54`, `Calmar 1.48`, `UW 46m`).
+  - **`C=3 | tr6` (6-bar):** **`Rs.11,34,69,156` (`82.4%` CAGR**, `DD 53.9%`, **`WorstYr -26.3%`**, `3Y Min +34.2%`, **`Sharpe 1.63`**, **`Calmar 1.53`**, `UW 49m`).
