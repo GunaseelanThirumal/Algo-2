@@ -1,7 +1,7 @@
 """Generate Mutual-Fund Factsheet HTML for the Finalized Winner Candidate
-with an interactive Hedge Enable/Disable toggle in the HTML topbar:
-- Hedge Enabled: 50% Nifty Next 50 ETF (One-Way Cash->ETF >10% diff, <20k top-up)
-- Hedge Disabled: 0% Hedge (100% Standalone BOF Intraday)
+with interactive controls in the HTML topbar:
+1. Start Year selector (2016..2026, always starting with fresh Rs.1,00,000 capital)
+2. 50% Nifty Next 50 Hedge Enable/Disable toggle
 
 Output: strategy_analysis/FINAL_WINNER_C3_TR6_10Y.html
 """
@@ -24,14 +24,16 @@ from strategy_analysis.build_realistic_hedge_factsheet import HTML_TEMPLATE, _si
 from strategy_analysis.institutional_evaluator import M1_PATH, SIG_PATH
 
 OUT_HTML = ROOT / "strategy_analysis" / "FINAL_WINNER_C3_TR6_10Y.html"
+START_YEARS = [str(y) for y in range(2016, 2027)]
 
 
-def _build_html_with_hedge_toggle(payload: list[dict]) -> str:
+def _build_html_with_controls(payload: list[dict]) -> str:
     html = HTML_TEMPLATE
-    # Add Hedge Enable/Disable toggle next to strategy selector
     old_sel = '<select id="stratSel" onchange="render()"></select>'
+    yr_opts = "".join(f'<option value="{y}">Start: {y}</option>' for y in START_YEARS)
     new_sel = (
-        '<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">'
+        '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">'
+        f'<select id="yrSel" onchange="render()" style="min-width:130px;">{yr_opts}</select>'
         '<label style="display:flex;align-items:center;gap:6px;font-size:13px;background:#1e293b;'
         'padding:7px 12px;border-radius:6px;border:1px solid #475569;cursor:pointer;">'
         '<input type="checkbox" id="hedgeToggle" checked onchange="render()" style="width:16px;height:16px;cursor:pointer;">'
@@ -40,14 +42,21 @@ def _build_html_with_hedge_toggle(payload: list[dict]) -> str:
     )
     html = html.replace(old_sel, new_sel)
 
-    # Update JS render() to pick hedged vs unhedged variant dynamically
     old_pick = "const d = DATA[parseInt(sel.value, 10) || 0], m = d.metrics;"
     new_pick = (
         "const item = DATA[parseInt(sel.value, 10) || 0];\n"
+        "  const syr = document.getElementById('yrSel').value || '2016';\n"
         "  const useHedge = document.getElementById('hedgeToggle').checked;\n"
-        "  const d = useHedge ? item.hedged : item.unhedged, m = d.metrics;"
+        "  const d = item.by_year[syr][useHedge ? 'hedged' : 'unhedged'], m = d.metrics;"
     )
     html = html.replace(old_pick, new_pick)
+
+    old_bars = "function svgBars(items, lblS, lblB) {"
+    new_bars = (
+        "function svgBars(items, lblS, lblB) {\n"
+        "  if (!items || !items.length) return '<div style=\"color:#64748b;font-size:12px;padding:24px 0;\">Needs 3+ years of data from selected Start Year.</div>';"
+    )
+    html = html.replace(old_bars, new_bars)
     return html.replace("__DATA_JSON__", json.dumps(payload))
 
 
@@ -80,37 +89,45 @@ def main() -> None:
     payload = []
     for cid, tr_col, cc, title in configs:
         sub = [c for c in all_cands if c[tr_col] in ("DN", "OTHER")]
-        modes = {}
-        for mode_key, use_h in (("hedged", True), ("unhedged", False)):
-            sim = _simulate_realistic(
-                sub, bench_m=next50_m, max_concurrent=cc, risk_pct=0.005, mo_cb_pct=5.0, use_hedge=use_h
-            )
-            m = sim["metrics"]
-            verdict = (
-                f"{'HEDGED (50% Next50)' if use_h else 'UNHEDGED (100% Standalone BOF)'} | "
-                f"Post-Tax: Rs.{m['final_equity']:,.0f} ({m['cagr_pct']}% CAGR on Rs.{m['total_invested']:,.0f}) | "
-                f"Cash: Rs.{m['final_cash']:,.0f} | ETF: Rs.{m['final_hedge']:,.0f} | "
-                f"Max DD {m['max_dd_pct']}% | WorstYr {m['worst_yr_pct']:+.1f}% | 3Y Min {m['roll_3y_min_pct']:+.1f}% | "
-                f"Sharpe {m['sharpe']}"
-            )
-            print(f"  [{cid} | {mode_key}] {verdict}", flush=True)
-            modes[mode_key] = {
-                "title": f"{title} ({'50% Next50 Hedge' if use_h else 'No Hedge'})",
-                "hedge_label": "Nifty Next 50",
-                "verdict": verdict,
-                "rules": {
-                    "Compounding": "100% Continuous + One-Way Cash->ETF (>10% diff)" if use_h else "100% Continuous Reinvestment (No Hedge)",
-                    "Side & Trend": f"SHORT only | {tr_col} pdf_regime (Down & Sideways, last 3 SH + 3 SL)",
-                    "Entry & SL": "Band 0.00-0.10% | VRZ + 0.25% fixed SL | Fixed 3.0% Target | 14:00 Cutoff",
-                    "Concurrency & Risk": f"Max Concurrent = {cc} | 0.50% Risk/Trade | -5% Monthly CB | 31.2% FY Tax",
-                    "Hedge Overlay": "50% Passive Nifty Next 50 ETF (Pledged, Never Sold)" if use_h else "Disabled (0% Hedge, 100% Cash BOF)",
-                },
-                **sim,
-            }
-        payload.append({"id": cid, "title": title, **modes})
+        by_year = {}
+        for syr in START_YEARS:
+            modes = {}
+            for mode_key, use_h in (("hedged", True), ("unhedged", False)):
+                sim = _simulate_realistic(
+                    sub,
+                    bench_m=next50_m,
+                    max_concurrent=cc,
+                    risk_pct=0.005,
+                    mo_cb_pct=5.0,
+                    use_hedge=use_h,
+                    start_ym=f"{syr}-01",
+                )
+                m = sim["metrics"]
+                verdict = (
+                    f"Start {syr} (Rs.1L) | {'HEDGED (50% Next50)' if use_h else 'UNHEDGED (100% BOF)'} | "
+                    f"Post-Tax: Rs.{m['final_equity']:,.0f} ({m['cagr_pct']}% CAGR on Rs.{m['total_invested']:,.0f}) | "
+                    f"Max DD {m['max_dd_pct']}% | WorstYr {m['worst_yr_pct']:+.1f}% | Sharpe {m['sharpe']}"
+                )
+                if cid == "win_c3_tr6" and use_h:
+                    print(f"  [{cid} | {syr}] {verdict}", flush=True)
+                modes[mode_key] = {
+                    "title": f"{title} | Start {syr} ({'50% Next50 Hedge' if use_h else 'No Hedge'})",
+                    "hedge_label": "Nifty Next 50",
+                    "verdict": verdict,
+                    "rules": {
+                        "Start & Capital": f"Starts {syr}-01 with Rs.1,00,000 | One-Way Cash->ETF (>10% diff)" if use_h else f"Starts {syr}-01 with Rs.1,00,000 (No Hedge)",
+                        "Side & Trend": f"SHORT only | {tr_col} pdf_regime (Down & Sideways, last 3 SH + 3 SL)",
+                        "Entry & SL": "Band 0.00-0.10% | VRZ + 0.25% fixed SL | Fixed 3.0% Target | 14:00 Cutoff",
+                        "Concurrency & Risk": f"Max Concurrent = {cc} | 0.50% Risk/Trade | -5% Monthly CB | 31.2% FY Tax",
+                        "Hedge Overlay": "50% Passive Nifty Next 50 ETF (Pledged, Never Sold)" if use_h else "Disabled (0% Hedge, 100% Cash BOF)",
+                    },
+                    **sim,
+                }
+            by_year[syr] = modes
+        payload.append({"id": cid, "title": title, "by_year": by_year})
 
-    OUT_HTML.write_text(_build_html_with_hedge_toggle(payload), encoding="utf-8")
-    print(f"Saved Final Winner Factsheet with Hedge Toggle -> {OUT_HTML} ({OUT_HTML.stat().st_size // 1024} KB)")
+    OUT_HTML.write_text(_build_html_with_controls(payload), encoding="utf-8")
+    print(f"Saved Final Winner Factsheet with Start-Year & Hedge Controls -> {OUT_HTML} ({OUT_HTML.stat().st_size // 1024} KB)")
 
 
 if __name__ == "__main__":

@@ -55,12 +55,15 @@ def _simulate_realistic(
     diff_thresh: float = 0.10,
     max_topup_rs: float = 20000.0,
     use_hedge: bool = True,
+    start_ym: str = "2016-01",
 ) -> dict:
-    all_months = sorted(bench_m.keys())
+    all_months = sorted(m for m in bench_m.keys() if m >= start_ym)
     all_years = sorted({m[:4] for m in all_months})
     by_month_cands: dict[str, list[dict]] = defaultdict(list)
     for c in candidates:
-        by_month_cands[c["date"][:7]].append(c)
+        ym_c = c["date"][:7]
+        if ym_c >= start_ym:
+            by_month_cands[ym_c].append(c)
 
     cash_eq = BASE_CAPITAL * 0.5 if use_hedge else BASE_CAPITAL
     hedge_eq = BASE_CAPITAL * 0.5 if use_hedge else 0.0
@@ -332,8 +335,8 @@ def _simulate_realistic(
             "cagr_pct": round(cagr, 1),
             "max_dd_pct": round(max_dd_pct, 1),
             "worst_yr_pct": round(worst_yr, 1),
-            "roll_3y_avg_pct": round(sum(r["s_pct"] for r in roll_3y) / len(roll_3y), 1),
-            "roll_3y_min_pct": round(min(r["s_pct"] for r in roll_3y), 1),
+            "roll_3y_avg_pct": round(sum(r["s_pct"] for r in roll_3y) / len(roll_3y), 1) if roll_3y else 0.0,
+            "roll_3y_min_pct": round(min(r["s_pct"] for r in roll_3y), 1) if roll_3y else 0.0,
             "sharpe": round(sharpe, 2),
             "sortino": round(sortino, 2),
             "up_capture_pct": round(up_cap, 1),
