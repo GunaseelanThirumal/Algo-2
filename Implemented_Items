@@ -213,3 +213,7 @@
   - `SL=0.35%`: `Rs.39,14,540` (`31.0%` CAGR, `Max DD 42.9%`, `Sharpe 1.25`); `SL=0.40%`: `Rs.21,39,115` (`24.8%` CAGR, `Sharpe 1.08`).
 - **Final Selected Strategy Candidate Doc (`strategy_analysis/FINAL_CANDIDATE_V3_NEXT50_C2.md`, `2027-01-02`):**
   - Documented `[V3] BOF 30m Short + 50% Nifty Next 50 Hedge (C2, 0.50% Risk/Trade, VRZ+0.25% SL, Fixed 3.0% Target, -5% Monthly CB)` as the selected baseline candidate (realistic one-way `Cash → ETF`: `Rs.2,82,33,646`, `55.1%` CAGR, `Max DD 52.9%`, `WorstYr -34.9%`, `3Y Min +17.1%`, `Sharpe 1.41`, `Calmar 1.04`). Live EC2 preset remains unchanged pending explicit approval (`AGENTS.md` Rules 9 & 17).
+- **Trend Filter Research (`tr2` vs `tr5` vs `tr6` vs `ctrl_ratio`, `strategy_analysis/research_trend_filters.py`, `trend_filter_research_v3.csv`, `2027-01-02`):**
+  - Tested `13` trend-filter rules on `[V3]` (`Next50 | C2 | 0.50% Risk/Trade | -5% Monthly CB`).
+  - **`F4` (`tr5` = `5` candles each side of middle candle, `pdf_regime` `DN+OTHER`):** Beat `V3_Base` (`tr2`) across every major metric — **`Rs.3,46,63,602` (`60.0%` CAGR vs `55.1%`)**, **`Max DD 51.9%` (vs `52.9%`)**, **`WorstYr -31.5%` (vs `-34.9%`)**, **`Sharpe 1.47` (vs `1.41`)**, **`Calmar 1.15` (vs `1.04`)**, and **faster recovery (`35m` vs `44m`)**.
+  - Confirmed `pdf_regime` (`DN+OTHER`) beats `ALL` (`Sharpe 1.41–1.47` vs `1.28`), and `DN`-only (`a2`/`a5`) has too few trades (`547`–`1,153`).
