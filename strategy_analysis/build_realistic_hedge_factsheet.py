@@ -56,6 +56,7 @@ def _simulate_realistic(
     max_topup_rs: float = 20000.0,
     use_hedge: bool = True,
     start_ym: str = "2016-01",
+    post_cb_scale: float = 0.0,
 ) -> dict:
     all_months = sorted(m for m in bench_m.keys() if m >= start_ym)
     all_years = sorted({m[:4] for m in all_months})
@@ -132,8 +133,9 @@ def _simulate_realistic(
         mo_outside = 0.0
 
         for c in by_month_cands.get(ym, []):
-            if mo_halted:
+            if mo_halted and post_cb_scale <= 0.0:
                 continue
+            scale = post_cb_scale if mo_halted else 1.0
             in_k = f"{c['date']} {c['in_time']}"
             out_k = f"{c['date']} {c['out_time']}"
             active = [(ok, sm) for (ok, sm) in active if ok > in_k]
@@ -147,9 +149,9 @@ def _simulate_realistic(
             if risk_ps <= 0 or c["entry"] <= 0:
                 continue
             # Effective MIS margin = 4.5x * (cash + 90% pledged ETF collateral)
-            eff_cap = cash_eq + 0.90 * hedge_eq
+            eff_cap = (cash_eq + 0.90 * hedge_eq) * scale
             max_q = int((eff_cap * 4.5 / max_concurrent) // c["entry"])
-            qty = min(max_q, int((total_eq * risk_pct) // risk_ps))
+            qty = min(max_q, int((total_eq * scale * risk_pct) // risk_ps))
             if qty <= 0:
                 continue
             pnl_ps = (c["exit_px"] - c["entry"]) if is_long else (c["entry"] - c["exit_px"])
