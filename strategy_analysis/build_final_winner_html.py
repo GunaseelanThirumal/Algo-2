@@ -1,9 +1,13 @@
-"""Generate Mutual-Fund Factsheet HTML for the Finalized Winner Candidate
-with full interactive controls in the HTML topbar:
-1. Start Year selector (2016..2026, fresh Rs.1,00,000 capital)
-2. Max Wait Time before fill (Unlimited, 10m, 15m, 20m Sweet Spot, 30m)
-3. After -5% Monthly DD scale (0% Full Halt, 30% Cap, 50% Cap, 100% No CB)
-4. 50% Nifty Next 50 Hedge Enable/Disable toggle
+"""Build Self-Contained Interactive Trade-Level Simulator HTML (FINAL_WINNER_C3_TR6_10Y.html).
+
+Replays all trades live in JavaScript (<20ms) so the user can type ANY number for:
+- After -5% DD Step-Down % (no dropdown: type 0, 50, 85, 90, 100, etc.)
+- CB Mode: Mo-Start -5% vs Mo-Peak -5%
+- Start Year (2016..2026, fresh Rs.1,00,000)
+- Max Wait (20m, 0m, 10m, 15m, 30m)
+- TopUp Max Rs. (any rupee amount)
+- Nifty Next 50 Hedge + LiquidBees toggle + editable JB% / LB% / Cash%
+- Strategy: [Winner] C=3 | tr6 vs [Alt Low-DD] C=3 | tr5
 
 Output: strategy_analysis/FINAL_WINNER_C3_TR6_10Y.html
 """
@@ -20,80 +24,150 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from live_engine.ledger_server import MicroCacheEngine
+from live_engine.ledger_server import MicroCacheEngine, _hhmm_to_min
 from strategy_analysis.build_hedge_variants_factsheet import BASE_PARAMS, _load_next50_monthly
-from strategy_analysis.build_realistic_hedge_factsheet import HTML_TEMPLATE, _simulate_realistic
 from strategy_analysis.institutional_evaluator import M1_PATH, SIG_PATH
 
 OUT_HTML = ROOT / "strategy_analysis" / "FINAL_WINNER_C3_TR6_10Y.html"
-START_YEARS = [str(y) for y in range(2016, 2027)]
-WAIT_MINS = [
-    ("20", 20, "Max Wait: 20m (Sweet Spot)"),
-    ("0", 0, "Max Wait: Unlimited (0m)"),
-    ("10", 10, "Max Wait: 10m"),
-    ("15", 15, "Max Wait: 15m"),
-    ("30", 30, "Max Wait: 30m"),
-]
-CB_SCALES = [
-    ("0", 0.0, "After -5% DD: 0% (Full Halt)"),
-    ("30", 0.30, "After -5% DD: 30% Cap"),
-    ("50", 0.50, "After -5% DD: 50% Cap"),
-    ("100", 1.00, "After -5% DD: 100% (No CB)"),
-]
 
+HTML_DOC = """<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>BOF Phase 2 Interactive Trade Simulator (2016-2026)</title>
+<style>
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; margin: 0; background: #f4f6f9; color: #1e293b; }
+  .topbar { background: #0f172a; color: #fff; padding: 14px 22px; display: flex; flex-direction: column; gap: 10px; }
+  .topbar h1 { margin: 0; font-size: 18px; font-weight: 700; }
+  .topbar .sub { font-size: 12px; color: #94a3b8; }
+  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  select, input[type=number] { padding: 6px 9px; border-radius: 6px; border: 1px solid #475569; background: #1e293b; color: #fff; font-size: 12px; }
+  .ctrl-box { display: flex; align-items: center; gap: 5px; font-size: 12px; background: #1e293b; padding: 4px 9px; border-radius: 6px; border: 1px solid #475569; }
+  .btn { padding: 5px 10px; border-radius: 5px; border: none; background: #2563eb; color: #fff; font-size: 12px; font-weight: 600; cursor: pointer; }
+  .btn:hover { background: #1d4ed8; }
+  .wrap { max-width: 1540px; margin: 16px auto; padding: 0 18px 36px; }
+  .card { background: #fff; border-radius: 10px; padding: 16px 18px; box-shadow: 0 1px 4px rgba(15,23,42,0.08); margin-bottom: 16px; }
+  .card h3 { margin: 0 0 10px; font-size: 15px; color: #0f172a; }
+  .rules-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+  .rule-item { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 8px 10px; font-size: 12px; }
+  .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(155px, 1fr)); gap: 10px; margin-bottom: 16px; }
+  .kpi { background: #fff; border-radius: 8px; padding: 11px 13px; box-shadow: 0 1px 3px rgba(15,23,42,0.07); }
+  .kpi .lbl { font-size: 11px; color: #64748b; text-transform: uppercase; letter-spacing: .3px; }
+  .kpi .val { font-size: 16px; font-weight: 700; margin-top: 3px; color: #0f172a; }
+  .pos { color: #047857 !important; }
+  .neg { color: #b91c1c !important; }
+  .charts-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 16px; }
+  @media (max-width: 980px) { .charts-2 { grid-template-columns: 1fr; } }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th, td { padding: 6px 7px; border-bottom: 1px solid #e2e8f0; text-align: right; white-space: nowrap; }
+  th { background: #f8fafc; color: #475569; font-weight: 600; position: sticky; top: 0; }
+  td.tal, th.tal { text-align: left; }
+  .scroll-tbl { max-height: 540px; overflow-y: auto; border: 1px solid #e2e8f0; border-radius: 8px; }
+  .hm td { text-align: center; font-size: 11px; font-weight: 600; padding: 6px 4px; }
+  .legend { display: flex; gap: 14px; font-size: 11px; color: #475569; margin-bottom: 6px; }
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: middle; }
+</style>
+</head>
+<body>
+<div class="topbar">
+  <div>
+    <h1>BOF Phase 2 Interactive Trade-Level Simulator (2016-2026)</h1>
+    <div class="sub">Live Trade-by-Trade Replay in Browser | Zerodha Friction + 50:50 Margin + 31.2% FY Tax | Type ANY Step-Down %, TopUp, or Asset %</div>
+  </div>
+  <div class="controls">
+    <select id="yrSel" onchange="render()">
+      <option value="2016">Start: 2016</option><option value="2017">Start: 2017</option><option value="2018">Start: 2018</option>
+      <option value="2019">Start: 2019</option><option value="2020">Start: 2020</option><option value="2021">Start: 2021</option>
+      <option value="2022">Start: 2022</option><option value="2023">Start: 2023</option><option value="2024">Start: 2024</option>
+      <option value="2025">Start: 2025</option><option value="2026">Start: 2026</option>
+    </select>
+    <select id="waitSel" onchange="render()">
+      <option value="20">Max Wait: 20m (Sweet Spot)</option>
+      <option value="0">Max Wait: Unlimited (0m)</option>
+      <option value="10">Max Wait: 10m</option>
+      <option value="15">Max Wait: 15m</option>
+      <option value="30">Max Wait: 30m</option>
+    </select>
+    <select id="cbModeSel" onchange="render()">
+      <option value="mo_start">CB: Mo-Start -5%</option>
+      <option value="mo_peak">CB: Mo-Peak -5%</option>
+    </select>
+    <label class="ctrl-box">
+      <span>After -5% DD %</span>
+      <input id="cbScaleInput" type="number" value="0" min="0" max="100" step="5" onchange="render()" style="width:52px;">
+    </label>
+    <label class="ctrl-box">
+      <span>TopUp Max Rs.</span>
+      <input id="topupInput" type="number" value="10000" min="0" step="1000" onchange="render()" style="width:74px;">
+    </label>
+    <label class="ctrl-box" style="cursor:pointer;">
+      <input type="checkbox" id="hedgeToggle" checked onchange="render()">
+      <span>Next50</span>
+    </label>
+    <label class="ctrl-box" style="cursor:pointer;">
+      <input type="checkbox" id="liqToggle" onchange="onLiqToggle()">
+      <span>LiquidBees</span>
+      <span>JB%</span><input id="jbInput" type="number" value="50" min="0" max="100" step="5" onchange="render()" style="width:46px;">
+      <span>LB%</span><input id="lbInput" type="number" value="0" min="0" max="100" step="5" onchange="render()" style="width:46px;">
+      <span id="cashPctLbl" style="color:#94a3b8;">Cash:50%</span>
+    </label>
+    <select id="stratSel" onchange="render()" style="min-width:270px;">
+      <option value="tr6">[Winner] C=3 | 6-Candle Trend (tr6) | 0.50% Risk</option>
+      <option value="tr5">[Alt Low-DD] C=3 | 5-Candle Trend (tr5) | 0.50% Risk</option>
+    </select>
+    <button class="btn" type="button" onclick="render()">Recalc</button>
+  </div>
+</div>
 
-def _build_html_with_controls(payload: list[dict]) -> str:
-    html = HTML_TEMPLATE
-    old_sel = '<select id="stratSel" onchange="render()"></select>'
-    yr_opts = "".join(f'<option value="{y}">Start: {y}</option>' for y in START_YEARS)
-    wait_opts = "".join(f'<option value="{k}">{lbl}</option>' for k, _, lbl in WAIT_MINS)
-    cb_opts = "".join(f'<option value="{k}">{lbl}</option>' for k, _, lbl in CB_SCALES)
-    new_sel = (
-        '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">'
-        f'<select id="yrSel" onchange="render()" style="min-width:110px;">{yr_opts}</select>'
-        f'<select id="waitSel" onchange="render()" style="min-width:190px;">{wait_opts}</select>'
-        f'<select id="cbSel" onchange="render()" style="min-width:205px;">{cb_opts}</select>'
-        '<label style="display:flex;align-items:center;gap:5px;font-size:12px;background:#1e293b;'
-        'padding:5px 10px;border-radius:6px;border:1px solid #475569;">'
-        '<span>TopUp Max Rs.</span>'
-        '<input id="topupInput" type="number" value="10000" min="0" step="1000" onchange="render()" '
-        'style="width:76px;padding:3px 6px;border-radius:4px;border:1px solid #64748b;background:#0f172a;color:#fff;font-size:12px;">'
-        '<button type="button" onclick="render()" style="padding:3px 8px;border-radius:4px;border:none;background:#2563eb;color:#fff;font-size:11px;font-weight:600;cursor:pointer;">Recalc</button>'
-        '</label>'
-        '<label style="display:flex;align-items:center;gap:6px;font-size:13px;background:#1e293b;'
-        'padding:7px 11px;border-radius:6px;border:1px solid #475569;cursor:pointer;">'
-        '<input type="checkbox" id="hedgeToggle" checked onchange="render()" style="width:16px;height:16px;cursor:pointer;">'
-        '<span>Nifty Next 50 Hedge</span></label>'
-        '<label style="display:flex;align-items:center;gap:5px;font-size:12px;background:#1e293b;'
-        'padding:5px 9px;border-radius:6px;border:1px solid #475569;cursor:pointer;">'
-        '<input type="checkbox" id="liqToggle" onchange="onLiqToggle()" style="width:15px;height:15px;cursor:pointer;">'
-        '<span>LiquidBees</span>'
-        '<span style="margin-left:4px;">JB%</span><input id="jbInput" type="number" value="50" min="0" max="100" step="5" onchange="render()" style="width:44px;padding:2px 4px;border-radius:4px;border:1px solid #64748b;background:#0f172a;color:#fff;font-size:12px;">'
-        '<span>LB%</span><input id="lbInput" type="number" value="0" min="0" max="100" step="5" onchange="render()" style="width:44px;padding:2px 4px;border-radius:4px;border:1px solid #64748b;background:#0f172a;color:#fff;font-size:12px;">'
-        '<span id="cashPctLbl" style="color:#94a3b8;">Cash:50%</span>'
-        '</label>'
-        '<select id="stratSel" onchange="render()" style="min-width:340px;"></select></div>'
-    )
-    html = html.replace(old_sel, new_sel)
+<div class="wrap">
+  <div class="card">
+    <h3 id="stratTitle">Strategy Details</h3>
+    <div id="verdictBadge" style="font-size:13px;font-weight:700;color:#1d4ed8;margin-bottom:10px;"></div>
+    <div class="rules-grid" id="rulesGrid"></div>
+  </div>
 
-    old_pick = "const d = DATA[parseInt(sel.value, 10) || 0], m = d.metrics;"
-    new_pick = (
-        "const item = DATA[parseInt(sel.value, 10) || 0];\n"
-        "  const syr = document.getElementById('yrSel').value || '2016';\n"
-        "  const wk = document.getElementById('waitSel').value || '20';\n"
-        "  const cbk = document.getElementById('cbSel').value || '0';\n"
-        "  const useHedge = document.getElementById('hedgeToggle').checked;\n"
-        "  let jbPct = useHedge ? Math.max(0, Math.min(100, parseFloat(document.getElementById('jbInput').value || '50') || 0)) : 0;\n"
-        "  let lbPct = document.getElementById('liqToggle').checked ? Math.max(0, Math.min(100 - jbPct, parseFloat(document.getElementById('lbInput').value || '0') || 0)) : 0;\n"
-        "  const cashPct = Math.max(0, 100 - jbPct - lbPct);\n"
-        "  document.getElementById('cashPctLbl').textContent = `Cash:${cashPct.toFixed(0)}%`;\n"
-        "  const topupCap = Math.max(0, parseFloat(document.getElementById('topupInput').value || '0') || 0);\n"
-        "  const rawD = item.by_wait[wk][syr][cbk][useHedge ? 'hedged' : 'unhedged'];\n"
-        "  const d = recalcWithTopup(rawD, topupCap, useHedge, false, jbPct/100, lbPct/100), m = d.metrics;"
-    )
-    html = html.replace(old_pick, new_pick)
+  <div class="kpi-grid" id="kpiGrid"></div>
 
-    recalc_js = """
+  <div class="charts-2">
+    <div class="card"><h3>Total Wealth Growth vs Nifty Next 50</h3><div id="chGrowth"></div></div>
+    <div class="card"><h3>Underwater / True Peak-to-Trough Drawdown (%)</h3><div id="chDD"></div></div>
+    <div class="card"><h3>3-Year Rolling CAGR (%) vs Nifty Next 50</h3><div id="chRoll3Y"></div></div>
+    <div class="card"><h3>Calendar-Year Returns (%) vs Nifty Next 50</h3><div id="chYearly"></div></div>
+  </div>
+
+  <div class="card">
+    <h3>Monthly Return Heatmap (%)</h3>
+    <div style="overflow-x:auto;"><table class="hm" id="hmTable"></table></div>
+  </div>
+
+  <div class="card">
+    <h3>2-Year Rolling Windows Table (Fresh Rs.1,00,000 Start per Window &mdash; Live for Selected Filters)</h3>
+    <table>
+      <thead><tr><th class="tal">2-Year Window</th><th>Months</th><th>Total Invested</th><th>Post-Tax Final Equity</th><th>2Y Total Return %</th><th>2Y CAGR %</th><th>Next50 2Y CAGR %</th><th>2Y Max DD %</th></tr></thead>
+      <tbody id="roll2yBody"></tbody>
+      <tfoot id="roll2yFoot" style="background:#f8fafc;font-weight:700;"></tfoot>
+    </table>
+  </div>
+
+  <div class="card">
+    <h3>Month-by-Month Realistic Cash + ETF Ledger</h3>
+    <div class="scroll-tbl">
+      <table>
+        <thead><tr><th class="tal">Month</th><th>Trades</th><th>Win%</th><th>BOF Net</th><th>BOF %</th><th>Hedge Cap</th><th>Hedge Ret</th><th>Hedge %</th><th>Cash->ETF</th><th>Outside TopUp</th><th>FY Tax</th><th>Total %</th><th>Cash End</th><th>ETF+LB End</th><th>Invested</th><th>Total Equity</th><th>DD %</th></tr></thead>
+        <tbody id="moBody"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<script>
+const SIM_DATA = __DATA_JSON__;
+// Tuple format per trade: [ym_idx, day_int, sym_id, in_min, out_min, wait_mins, entry, sl, exit_px, r_val]
+const MONTHS = SIM_DATA.months;
+const BENCH = SIM_DATA.bench;
+const LIQ_M = Math.pow(1.065, 1/12) - 1;
+
 function onLiqToggle() {
   const on = document.getElementById('liqToggle').checked;
   const jb = document.getElementById('jbInput'), lb = document.getElementById('lbInput');
@@ -101,21 +175,42 @@ function onLiqToggle() {
   else if (!on) { jb.value = '50'; lb.value = '0'; }
   render();
 }
+
+function zerodhaFric(px, qty, side) {
+  const turn = px * qty;
+  const brok = Math.min(20.0, turn * 0.0003);
+  const stt = side === 'SELL' ? Math.round(turn * 0.00025) : 0.0;
+  const exch = turn * 0.0000297;
+  const sebi = turn * 0.000001;
+  const stamp = side === 'BUY' ? Math.round(turn * 0.00003) : 0.0;
+  const gst = 0.18 * (brok + exch + sebi);
+  return brok + stt + exch + sebi + stamp + gst;
+}
+
 function fyOf(ym) {
   const [y, m] = ym.split('-').map(Number);
   const fs = m >= 4 ? y : y - 1;
   return `FY${fs}-${String(fs+1).slice(2)}`;
 }
-function recalcWithTopup(raw, maxTopup, useHedge, forceRecalc=false, jbPct=0.50, lbPct=0.0) {
-  const isDefaultMix = useHedge && Math.abs(jbPct - 0.50) < 1e-6 && Math.abs(lbPct) < 1e-6;
-  if (!forceRecalc && ((!useHedge && lbPct === 0) || (isDefaultMix && Math.abs(maxTopup - 20000) < 1e-6))) return raw;
-  const cashPct = Math.max(0, 1.0 - jbPct - lbPct), liqM = Math.pow(1.065, 1/12) - 1;
-  let cash = 100000.0 * cashPct, liq = 100000.0 * lbPct, hedge = 100000.0 * jbPct, peak = 100000.0, maxDD = 0.0;
-  let curFy = fyOf(raw.monthly[0].ym), fyProf = 0.0, lossCF = 0.0;
+
+function runSim(trKey, startIdx, endIdx, maxWait, cbMode, cbScale, maxTopup, jbPct, lbPct) {
+  const trades = SIM_DATA[trKey];
+  const cashPct = Math.max(0, 1.0 - jbPct - lbPct);
+  const isDefault5050 = Math.abs(jbPct - 0.50) < 1e-6 && Math.abs(lbPct) < 1e-6;
+  let cash = 100000.0 * cashPct, liq = 100000.0 * lbPct, hedge = 100000.0 * jbPct;
+  let peak = 100000.0, maxDD = 0.0, cumBench = 100000.0;
   let totOut = 0.0, topCnt = 0, rebCnt = 0, rebFee = 0.0, totTax = 0.0, totBof = 0.0, totH = 0.0;
+  let curFy = fyOf(MONTHS[startIdx]), fyProf = 0.0, lossCF = 0.0;
   const monthly = [], yrStart = {}, yrEnd = {}, yrBench = {}, sRets = [], bRets = [];
-  raw.monthly.forEach((r, idx) => {
-    const fn = fyOf(r.ym);
+  let active = []; // [out_key, sym_id]
+
+  // Group indices by month for fast replay
+  let ptr = 0;
+  while (ptr < trades.length && trades[ptr][0] < startIdx) ptr++;
+
+  for (let mIdx = startIdx; mIdx <= endIdx; mIdx++) {
+    const ym = MONTHS[mIdx];
+    const fn = fyOf(ym);
     if (fn !== curFy) {
       if (fyProf > 0) {
         const txbl = Math.max(0, fyProf - lossCF);
@@ -133,47 +228,93 @@ function recalcWithTopup(raw, maxTopup, useHedge, forceRecalc=false, jbPct=0.50,
       } else { lossCF += Math.abs(fyProf); }
       curFy = fn; fyProf = 0.0;
     }
-    const yr = r.ym.slice(0, 4);
+
+    const yr = ym.slice(0, 4);
     if (!(yr in yrStart)) { yrStart[yr] = cash + liq + hedge; yrBench[yr] = 1.0; }
-    const moStart = cash + liq + hedge;
-    const origStart = idx === 0 ? 100000.0 : raw.monthly[idx - 1].cum_s;
-    const scale = origStart > 0 ? moStart / origStart : 1.0;
-    const bofN = Math.round(r.bof_n * scale * 100) / 100;
-    cash = cash + bofN;
-    fyProf += bofN; totBof += bofN;
-    const lRet = lbPct > 0 ? Math.round(liq * liqM * 100) / 100 : 0.0;
+    const moStart = cash + liq + hedge, moStartHedge = hedge + liq;
+    let moPeak = moStart, cbHit = false;
+    let moT = 0, moW = 0, moBof = 0.0;
+    const symDay = new Set();
+
+    while (ptr < trades.length && trades[ptr][0] === mIdx) {
+      const t = trades[ptr++];
+      if (maxWait > 0 && t[5] > maxWait) continue;
+      if (cbHit && cbScale <= 0) continue;
+      const sdKey = t[1] * 1000 + t[2];
+      if (symDay.has(sdKey)) continue;
+      const inKey = (mIdx * 100 + t[1]) * 1000 + t[3];
+      const outKey = (mIdx * 100 + t[1]) * 1000 + t[4];
+      active = active.filter(a => a[0] > inKey);
+      if (active.some(a => a[1] === t[2]) || active.length >= 3) continue;
+      active.push([outKey, t[2]]);
+
+      const scale = cbHit ? cbScale : 1.0;
+      const tot = cash + liq + hedge;
+      const entry = t[6], sl = t[7], exitPx = t[8];
+      const rps = Math.abs(entry - sl);
+      if (rps <= 0 || entry <= 0) continue;
+      const cashEqv = cash + 0.90 * liq;
+      const effCap = (cashEqv + Math.min(0.90 * hedge, cashEqv)) * scale;
+      const maxQ = Math.floor((effCap * 4.5 / 3) / entry);
+      const rkQ = Math.floor((tot * scale * 0.005) / rps);
+      const qty = Math.min(maxQ, rkQ);
+      if (qty <= 0) continue;
+      symDay.add(sdKey);
+
+      const gross = Math.round((entry - exitPx) * qty * 100) / 100;
+      const fric = Math.round((zerodhaFric(entry, qty, 'SELL') + zerodhaFric(exitPx, qty, 'BUY')) * 100) / 100;
+      const net = Math.round((gross - fric) * 100) / 100;
+      cash += net; fyProf += net; moBof += net; totBof += net; moT++;
+      if (net > 0) moW++;
+      const nTot = cash + liq + hedge;
+      if (nTot > peak) peak = nTot;
+      const ddNow = peak > 0 ? (peak - nTot) / peak * 100.0 : 0.0;
+      if (ddNow > maxDD) maxDD = ddNow;
+      if (nTot > moPeak) moPeak = nTot;
+      const refEq = cbMode === 'mo_peak' ? moPeak : moStart;
+      if (!cbHit && refEq > 0 && ((nTot - refEq) / refEq * 100.0) <= -5.0) cbHit = true;
+    }
+
+    const lRet = lbPct > 0 ? Math.round(liq * LIQ_M * 100) / 100 : 0.0;
     if (lbPct > 0) { liq += lRet; fyProf += lRet; }
-    const hStart = hedge + liq, br = r.h_pct / 100.0;
+    const br = BENCH[mIdx];
     const hN = jbPct > 0 ? Math.round(hedge * br * 100) / 100 : 0.0;
     if (jbPct > 0) { hedge = Math.max(0, hedge + hN); totH += hN; }
+
     let moved = 0.0, fee = 0.0, out = 0.0;
     let tot = cash + liq + hedge;
     if ((jbPct + lbPct) > 0 && tot > 0 && (cash / tot - cashPct) > 0.10) {
-      const mv = isDefaultMix ? Math.round(((cash - hedge) / 2) * 100) / 100 : Math.round((cash - tot * cashPct) * 100) / 100;
+      const mv = isDefault5050 ? Math.round(((cash - hedge) / 2) * 100) / 100 : Math.round((cash - tot * cashPct) * 100) / 100;
       const wJb = jbPct / (jbPct + lbPct), wLb = lbPct / (jbPct + lbPct);
       const mvJb = Math.round(mv * wJb * 100) / 100, mvLb = Math.round(mv * wLb * 100) / 100;
-      fee = Math.round(((mvJb > 0 ? mvJb * 0.0012 + 35.40 : 0) + (mvLb > 0 ? 35.40 : 0)) * 100) / 100;
-      if (mv > fee) { cash -= mv; hedge += Math.max(0, mvJb - (mvJb > 0 ? mvJb*0.0012+35.40 : 0)); liq += Math.max(0, mvLb - (mvLb > 0 ? 35.40 : 0)); moved = mv; rebFee += fee; rebCnt += 1; tot = cash + liq + hedge; }
+      const fJb = mvJb > 0 ? Math.round((mvJb * 0.0012 + 35.40) * 100) / 100 : 0.0;
+      const fLb = mvLb > 0 ? 35.40 : 0.0;
+      fee = Math.round((fJb + fLb) * 100) / 100;
+      if (mv > fee) { cash -= mv; hedge += Math.max(0, mvJb - fJb); liq += Math.max(0, mvLb - fLb); moved = mv; rebFee += fee; rebCnt++; tot = cash + liq + hedge; }
     }
-    const sf = isDefaultMix ? Math.round((hedge - cash) * 100) / 100 : ((jbPct + lbPct) > 0 ? Math.round((tot * cashPct - cash) * 100) / 100 : 0.0);
+    const sf = isDefault5050 ? Math.round((hedge - cash) * 100) / 100 : ((jbPct + lbPct) > 0 ? Math.round((tot * cashPct - cash) * 100) / 100 : 0.0);
     if ((jbPct + lbPct) > 0 && sf > 0 && maxTopup > 0) {
       out = Math.round(Math.min(sf, maxTopup) * 100) / 100;
-      cash += out; totOut += out; topCnt += 1; tot = cash + liq + hedge;
+      cash += out; totOut += out; topCnt++; tot = cash + liq + hedge;
     }
     if (tot > peak) peak = tot;
     const ddP = peak > 0 ? (peak - tot) / peak * 100.0 : 0.0;
     if (ddP > maxDD) maxDD = ddP;
-    yrBench[yr] *= (1.0 + br); yrEnd[yr] = tot;
+
+    cumBench *= (1 + br); yrBench[yr] *= (1 + br); yrEnd[yr] = tot;
     const sRet = moStart > 0 ? ((tot - out) / moStart - 1.0) : 0.0;
     sRets.push(sRet); bRets.push(br);
     monthly.push({
-      ...r, bof_n: bofN, bof_pct: moStart > 0 ? Math.round(bofN / moStart * 10000) / 100 : 0,
-      h_cap: Math.round(hStart * 100) / 100, h_n: hN, moved_etf: moved, rebal_fee: fee, outside: out,
-      tax: 0.0, s_ret: Math.round(sRet * 10000) / 100, alpha: Math.round((sRet - br) * 10000) / 100,
-      cash_eq: Math.round(cash), hedge_eq: Math.round(hedge + liq), cum_inv: Math.round(100000 + totOut), cum_s: Math.round(tot * 100) / 100,
+      ym, t: moT, wr: Math.round(moW / Math.max(1, moT) * 1000) / 10,
+      bof_n: Math.round(moBof * 100) / 100, bof_pct: moStart > 0 ? Math.round(moBof / moStart * 10000) / 100 : 0,
+      h_cap: Math.round(moStartHedge * 100) / 100, h_n: Math.round((hN + lRet) * 100) / 100, h_pct: Math.round(br * 10000) / 100,
+      moved_etf: moved, outside: out, tax: 0.0, s_ret: Math.round(sRet * 10000) / 100,
+      cash_eq: Math.round(cash), hedge_eq: Math.round(hedge + liq),
+      cum_inv: Math.round(100000 + totOut), cum_s: Math.round(tot * 100) / 100, cum_b: Math.round(cumBench * 100) / 100,
       dd_pct: Math.round(ddP * 100) / 100
     });
-  });
+  }
+
   const yrs = Object.keys(yrStart).sort();
   const yearly = yrs.map(y => ({ yr: y, s_pct: Math.round((yrEnd[y] / yrStart[y] - 1) * 1000) / 10, b_pct: Math.round((yrBench[y] - 1) * 1000) / 10 }));
   const roll_3y = [];
@@ -189,12 +330,11 @@ function recalcWithTopup(raw, maxTopup, useHedge, forceRecalc=false, jbPct=0.50,
   const sharpe = stdM > 0 ? meanEx / stdM * Math.sqrt(12) : 0;
   const dDev = Math.sqrt(ex.reduce((a,x)=>a+Math.min(0,x)**2,0)/nM);
   const sortino = dDev > 0 ? meanEx / dDev * Math.sqrt(12) : 0;
-  const worstYr = Math.min(...yearly.map(y=>y.s_pct));
-  const verdict = `Start ${yrs[0]} (Rs.1L) | JB:${Math.round(jbPct*100)}% LB:${Math.round(lbPct*100)}% Cash:${Math.round(cashPct*100)}% | TopUp Max Rs.${maxTopup.toLocaleString('en-IN')}/mo (${topCnt}x) | Post-Tax: Rs.${Math.round(finEq).toLocaleString('en-IN')} (${cagr.toFixed(1)}% CAGR on Rs.${Math.round(totInv).toLocaleString('en-IN')}) | Max DD ${maxDD.toFixed(1)}% | WorstYr ${worstYr>=0?'+':''}${worstYr}% | Sharpe ${sharpe.toFixed(2)}`;
+  const worstYr = Math.min(...yearly.map(y => y.s_pct));
   return {
-    ...raw, verdict, monthly, yearly, roll_3y,
+    monthly, yearly, roll_3y,
     metrics: {
-      ...raw.metrics, final_equity: Math.round(finEq), final_cash: Math.round(cash), final_hedge: Math.round(hedge + liq),
+      final_equity: Math.round(finEq), final_cash: Math.round(cash), final_hedge: Math.round(hedge + liq),
       total_invested: Math.round(totInv), outside_added: Math.round(totOut), topup_count: topCnt,
       rebal_count: rebCnt, rebal_fee: Math.round(rebFee), cagr_pct: Math.round(cagr*10)/10,
       max_dd_pct: Math.round(maxDD*10)/10, worst_yr_pct: worstYr,
@@ -206,34 +346,141 @@ function recalcWithTopup(raw, maxTopup, useHedge, forceRecalc=false, jbPct=0.50,
     }
   };
 }
-"""
-    html = html.replace("function render() {", recalc_js + "\nfunction render() {")
 
-    html = html.replace(
-        '  <div class="card">\n    <h3>Month-by-Month Realistic Cash + ETF Ledger</h3>',
-        '  <div class="card">\n'
-        '    <h3>2-Year Rolling Windows Table (Fresh Rs.1,00,000 Start per Window &mdash; Live for Selected Filters)</h3>\n'
-        '    <table>\n'
-        '      <thead><tr><th class="tal">2-Year Window</th><th>Months</th><th>Total Invested</th><th>Post-Tax Final Equity</th><th>2Y Total Return %</th><th>2Y CAGR %</th><th>Next50 2Y CAGR %</th><th>2Y Max DD %</th></tr></thead>\n'
-        '      <tbody id="roll2yBody"></tbody>\n'
-        '      <tfoot id="roll2yFoot" style="background:#f8fafc;font-weight:700;"></tfoot>\n'
-        '    </table>\n'
-        '  </div>\n\n'
-        '  <div class="card">\n    <h3>Month-by-Month Realistic Cash + ETF Ledger</h3>',
-    )
-    roll2y_js = """
+function fmtRs(v) {
+  if (Math.abs(v) >= 1e7) return 'Rs.' + (v/1e7).toFixed(2) + 'Cr';
+  if (Math.abs(v) >= 1e5) return 'Rs.' + (v/1e5).toFixed(1) + 'L';
+  return 'Rs.' + v.toFixed(0);
+}
+
+function svgLine(seriesA, seriesB, labels, fmtY, colorA, colorB, labelA, labelB, isNeg=false) {
+  const W=620, H=220, PL=58, PR=14, PT=14, PB=28;
+  const all = seriesB ? seriesA.concat(seriesB) : seriesA.slice();
+  let mn = Math.min(...all), mx = Math.max(...all);
+  if (isNeg) { mx = 0; mn = Math.min(mn, -5); }
+  if (mx === mn) mx = mn + 1;
+  const x = i => PL + (i / Math.max(1, seriesA.length - 1)) * (W - PL - PR);
+  const y = v => PT + (1 - (v - mn) / (mx - mn)) * (H - PT - PB);
+  const pathA = seriesA.map((v,i) => (i?'L':'M') + x(i).toFixed(1) + ',' + y(v).toFixed(1)).join(' ');
+  const pathB = seriesB ? seriesB.map((v,i) => (i?'L':'M') + x(i).toFixed(1) + ',' + y(v).toFixed(1)).join(' ') : '';
+  let grid = '';
+  for (let k=0; k<=4; k++) {
+    const gv = mn + (k/4)*(mx-mn), gy = y(gv);
+    grid += `<line x1="${PL}" y1="${gy.toFixed(1)}" x2="${W-PR}" y2="${gy.toFixed(1)}" stroke="#e2e8f0" stroke-width="1"/>`;
+    grid += `<text x="${PL-6}" y="${(gy+4).toFixed(1)}" font-size="10" fill="#64748b" text-anchor="end">${fmtY(gv)}</text>`;
+  }
+  const step = Math.max(1, Math.floor(labels.length / 6));
+  let xlbl = '';
+  for (let i=0; i<labels.length; i+=step) xlbl += `<text x="${x(i).toFixed(1)}" y="${H-8}" font-size="10" fill="#64748b" text-anchor="middle">${labels[i].slice(0,7)}</text>`;
+  const leg = `<div class="legend"><span><i class="dot" style="background:${colorA}"></i>${labelA}</span>` + (seriesB ? `<span><i class="dot" style="background:${colorB}"></i>${labelB}</span>` : '') + `</div>`;
+  return leg + `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;">${grid}${xlbl}` +
+         (seriesB ? `<path d="${pathB}" fill="none" stroke="${colorB}" stroke-width="1.8" stroke-dasharray="4 3"/>` : '') +
+         `<path d="${pathA}" fill="none" stroke="${colorA}" stroke-width="2.2"/></svg>`;
+}
+
+function svgBars(items, lblS, lblB) {
+  if (!items || !items.length) return '<div style="color:#64748b;font-size:12px;padding:24px 0;">Needs 3+ years of data from selected Start Year.</div>';
+  const W=620, H=220, PL=46, PR=12, PT=14, PB=28;
+  const vals = items.flatMap(d => [d.s_pct, d.b_pct, 0]);
+  const mn = Math.min(...vals), mx = Math.max(...vals);
+  const y0 = PT + (1 - (0 - mn)/Math.max(1, mx-mn))*(H-PT-PB);
+  const y = v => PT + (1 - (v - mn)/Math.max(1, mx-mn))*(H-PT-PB);
+  const gw = (W - PL - PR) / items.length, bw = Math.max(6, gw * 0.34);
+  let bars = '', grid = '';
+  for (let k=0; k<=4; k++) {
+    const gv = mn + (k/4)*(mx-mn), gy = y(gv);
+    grid += `<line x1="${PL}" y1="${gy.toFixed(1)}" x2="${W-PR}" y2="${gy.toFixed(1)}" stroke="#e2e8f0"/>`;
+    grid += `<text x="${PL-5}" y="${(gy+4).toFixed(1)}" font-size="10" fill="#64748b" text-anchor="end">${gv.toFixed(0)}%</text>`;
+  }
+  items.forEach((d, i) => {
+    const gx = PL + i * gw + gw * 0.14, ys = y(d.s_pct), yb = y(d.b_pct);
+    bars += `<rect x="${gx.toFixed(1)}" y="${Math.min(y0,ys).toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(1,Math.abs(y0-ys)).toFixed(1)}" fill="${d.s_pct>=0?'#1d4ed8':'#dc2626'}" rx="2"/>`;
+    bars += `<rect x="${(gx+bw+2).toFixed(1)}" y="${Math.min(y0,yb).toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(1,Math.abs(y0-yb)).toFixed(1)}" fill="#94a3b8" rx="2"/>`;
+    bars += `<text x="${(gx+bw).toFixed(1)}" y="${H-8}" font-size="10" fill="#64748b" text-anchor="middle">${d.yr||d.win}</text>`;
+  });
+  return `<div class="legend"><span><i class="dot" style="background:#1d4ed8"></i>${lblS}</span><span><i class="dot" style="background:#94a3b8"></i>${lblB}</span></div>` +
+         `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;">${grid}<line x1="${PL}" y1="${y0.toFixed(1)}" x2="${W-PR}" y2="${y0.toFixed(1)}" stroke="#64748b"/>${bars}</svg>`;
+}
+
+function render() {
+  const syr = document.getElementById('yrSel').value || '2016';
+  const maxWait = parseInt(document.getElementById('waitSel').value || '20', 10);
+  const cbMode = document.getElementById('cbModeSel').value || 'mo_start';
+  const cbScalePct = Math.max(0, Math.min(100, parseFloat(document.getElementById('cbScaleInput').value || '0') || 0));
+  const topupCap = Math.max(0, parseFloat(document.getElementById('topupInput').value || '0') || 0);
+  const useHedge = document.getElementById('hedgeToggle').checked;
+  const jbPct = useHedge ? Math.max(0, Math.min(100, parseFloat(document.getElementById('jbInput').value || '50') || 0)) : 0;
+  const lbPct = document.getElementById('liqToggle').checked ? Math.max(0, Math.min(100 - jbPct, parseFloat(document.getElementById('lbInput').value || '0') || 0)) : 0;
+  const cashPct = Math.max(0, 100 - jbPct - lbPct);
+  document.getElementById('cashPctLbl').textContent = `Cash:${cashPct.toFixed(0)}%`;
+  const trKey = document.getElementById('stratSel').value || 'tr6';
+
+  const startIdx = MONTHS.indexOf(`${syr}-01`);
+  const d = runSim(trKey, startIdx, MONTHS.length - 1, maxWait, cbMode, cbScalePct/100, topupCap, jbPct/100, lbPct/100);
+  const m = d.metrics;
+
+  const trTitle = trKey === 'tr6' ? '[Winner] C=3 | 6-Candle Trend (tr6) | 0.50% Risk' : '[Alt Low-DD] C=3 | 5-Candle Trend (tr5) | 0.50% Risk';
+  const cbDesc = `${cbMode === 'mo_peak' ? 'Mo-Peak' : 'Mo-Start'} -5% -> ${cbScalePct}% Cap`;
+  document.getElementById('stratTitle').textContent = `${trTitle} | Max Wait ${maxWait||'Unlimited'}m | ${cbDesc} | Start ${syr}`;
+  document.getElementById('verdictBadge').textContent =
+    `Start ${syr} (Rs.1L) | JB:${jbPct}% LB:${lbPct}% Cash:${cashPct}% | TopUp Max Rs.${topupCap.toLocaleString('en-IN')}/mo (${m.topup_count}x) | ` +
+    `Post-Tax: Rs.${m.final_equity.toLocaleString('en-IN')} (${m.cagr_pct}% CAGR on Rs.${m.total_invested.toLocaleString('en-IN')}) | ` +
+    `Max DD ${m.max_dd_pct}% | WorstYr ${m.worst_yr_pct>=0?'+':''}${m.worst_yr_pct}% | Sharpe ${m.sharpe}`;
+
+  document.getElementById('rulesGrid').innerHTML = [
+    ['Start & Capital', `Starts ${syr}-01 with Rs.1,00,000 | TopUp Max Rs.${topupCap.toLocaleString('en-IN')}/mo`],
+    ['Side & Trend', `SHORT only | ${trKey} pdf_regime (Down & Sideways, last 3 SH + 3 SL)`],
+    ['Entry & SL', `Band 0.00-0.10% | Max Wait ${maxWait||'Unlimited'}m | VRZ + 0.25% SL | Fixed 3.0% Target`],
+    ['Concurrency & CB', `Max Concurrent = 3 | Max 1/Stock/Day | 0.50% Risk | ${cbDesc}`],
+    ['Asset Split', `JuniorBees ${jbPct}% | LiquidBees ${lbPct}% (6.5%) | Free Cash ${cashPct}% (Zerodha 50:50)`],
+  ].map(([k, v]) => `<div class="rule-item"><b>${k}:</b> ${v}</div>`).join('');
+
+  document.getElementById('kpiGrid').innerHTML = `
+    <div class="kpi"><div class="lbl">Final Total Equity</div><div class="val pos">Rs.${m.final_equity.toLocaleString('en-IN')}</div></div>
+    <div class="kpi"><div class="lbl">Cash / ETF+LB Split</div><div class="val" style="font-size:13px">${fmtRs(m.final_cash)} / ${fmtRs(m.final_hedge)}</div></div>
+    <div class="kpi"><div class="lbl">Total Invested (1L+TopUp)</div><div class="val" style="font-size:13px">Rs.${m.total_invested.toLocaleString('en-IN')} (${m.topup_count}x)</div></div>
+    <div class="kpi"><div class="lbl">True CAGR (on Inv)</div><div class="val pos">${m.cagr_pct}%</div></div>
+    <div class="kpi"><div class="lbl">3Y Roll CAGR Avg / Min</div><div class="val ${m.roll_3y_min_pct>0?'pos':'neg'}">${m.roll_3y_avg_pct}% / ${m.roll_3y_min_pct}%</div></div>
+    <div class="kpi"><div class="lbl">True Max Drawdown</div><div class="val neg">${m.max_dd_pct}% (WorstYr ${m.worst_yr_pct}%)</div></div>
+    <div class="kpi"><div class="lbl">Sharpe / Sortino</div><div class="val">${m.sharpe} / ${m.sortino}</div></div>
+    <div class="kpi"><div class="lbl">Positive Years</div><div class="val">${m.pos_years}</div></div>`;
+
+  const lbls = d.monthly.map(x => x.ym);
+  document.getElementById('chGrowth').innerHTML = svgLine(d.monthly.map(x => x.cum_s), d.monthly.map(x => x.cum_b), lbls, fmtRs, '#1d4ed8', '#64748b', 'Strategy Total (Rs)', 'Nifty Next 50 (Rs)');
+  document.getElementById('chDD').innerHTML = svgLine(d.monthly.map(x => -x.dd_pct), null, lbls, v => v.toFixed(0)+'%', '#dc2626', null, 'Drawdown %', null, true);
+  document.getElementById('chRoll3Y').innerHTML = svgBars(d.roll_3y, 'Strategy 3Y CAGR %', 'Next 50 3Y CAGR %');
+  document.getElementById('chYearly').innerHTML = svgBars(d.yearly, 'Strategy Yearly %', 'Next 50 Yearly %');
+
+  const monthsHdr = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  const byYr = {};
+  d.monthly.forEach(r => { const [yr, mo] = r.ym.split('-'); (byYr[yr] = byYr[yr]||{})[parseInt(mo,10)] = r.s_ret; });
+  const yrMap = Object.fromEntries(d.yearly.map(y => [y.yr, y.s_pct]));
+  let hm = `<thead><tr><th class="tal">Year</th>` + monthsHdr.map(x=>`<th>${x}</th>`).join('') + `<th>Year Total</th></tr></thead><tbody>`;
+  Object.keys(byYr).sort().forEach(yr => {
+    hm += `<tr><td class="tal"><b>${yr}</b></td>`;
+    for (let mo=1; mo<=12; mo++) {
+      const v = byYr[yr][mo];
+      if (v === undefined) hm += `<td>-</td>`;
+      else {
+        const bg = v >= 0 ? `rgba(16,185,129,${Math.min(0.55, 0.1+v/25)})` : `rgba(239,68,68,${Math.min(0.55, 0.1+Math.abs(v)/25)})`;
+        hm += `<td style="background:${bg}">${v>=0?'+':''}${v.toFixed(1)}%</td>`;
+      }
+    }
+    const yv = yrMap[yr] ?? 0;
+    hm += `<td class="${yv>=0?'pos':'neg'}"><b>${yv>=0?'+':''}${yv}%</b></td></tr>`;
+  });
   document.getElementById('hmTable').innerHTML = hm + `</tbody>`;
+
+  // 2-Year Rolling Table
   const w2Rows = [];
   for (let y = 2016; y <= 2025; y++) {
-    const sy = String(y), ey = String(y + 1).slice(2);
-    const base2y = item.by_wait[wk][sy][cbk][useHedge ? 'hedged' : 'unhedged'];
-    const slice2y = { ...base2y, monthly: base2y.monthly.slice(0, 24) };
-    const res2y = recalcWithTopup(slice2y, topupCap, useHedge, true, jbPct/100, lbPct/100);
+    const sI = MONTHS.indexOf(`${y}-01`), eI = Math.min(MONTHS.length - 1, sI + 23);
+    const res2y = runSim(trKey, sI, eI, maxWait, cbMode, cbScalePct/100, topupCap, jbPct/100, lbPct/100);
     const m2 = res2y.metrics;
     const bComp = res2y.monthly.reduce((acc, r) => acc * (1 + r.h_pct / 100.0), 1.0);
     const bCagr = (Math.pow(bComp, 12 / res2y.monthly.length) - 1) * 100.0;
     const totRet = (m2.final_equity / m2.total_invested - 1) * 100.0;
-    w2Rows.push({ lbl: `${sy}-${ey}`, n: res2y.monthly.length, inv: m2.total_invested, eq: m2.final_equity, totRet, cagr: m2.cagr_pct, bCagr, dd: m2.max_dd_pct });
+    w2Rows.push({ lbl: `${y}-${String(y+1).slice(2)}`, n: res2y.monthly.length, inv: m2.total_invested, eq: m2.final_equity, totRet, cagr: m2.cagr_pct, bCagr, dd: m2.max_dd_pct });
   }
   document.getElementById('roll2yBody').innerHTML = w2Rows.map(w => `
     <tr>
@@ -254,20 +501,40 @@ function recalcWithTopup(raw, maxTopup, useHedge, forceRecalc=false, jbPct=0.50,
       <td class="${avg2y>=0?'pos':'neg'}">Avg ${avg2y>=0?'+':''}${avg2y.toFixed(1)}% | Min ${min2y>=0?'+':''}${min2y.toFixed(1)}%</td>
       <td>-</td><td class="neg">Worst -${maxdd2y.toFixed(1)}%</td>
     </tr>`;
-"""
-    html = html.replace("  document.getElementById('hmTable').innerHTML = hm + `</tbody>`;", roll2y_js)
 
-    old_bars = "function svgBars(items, lblS, lblB) {"
-    new_bars = (
-        "function svgBars(items, lblS, lblB) {\n"
-        "  if (!items || !items.length) return '<div style=\"color:#64748b;font-size:12px;padding:24px 0;\">Needs 3+ years of data from selected Start Year.</div>';"
-    )
-    html = html.replace(old_bars, new_bars)
-    return html.replace("__DATA_JSON__", json.dumps(payload))
+  document.getElementById('moBody').innerHTML = d.monthly.map(r => `
+    <tr>
+      <td class="tal"><b>${r.ym}</b></td>
+      <td>${r.t}</td><td>${r.wr}%</td>
+      <td class="${r.bof_n>=0?'pos':'neg'}">${r.bof_n.toLocaleString('en-IN')}</td>
+      <td class="${r.bof_pct>=0?'pos':'neg'}">${r.bof_pct>=0?'+':''}${r.bof_pct}%</td>
+      <td>${r.h_cap.toLocaleString('en-IN')}</td>
+      <td class="${r.h_n>=0?'pos':'neg'}">${r.h_n.toLocaleString('en-IN')}</td>
+      <td class="${r.h_pct>=0?'pos':'neg'}">${r.h_pct>=0?'+':''}${r.h_pct}%</td>
+      <td>${r.moved_etf>0?'Rs.'+r.moved_etf.toLocaleString('en-IN'):'-'}</td>
+      <td>${r.outside>0?'+Rs.'+r.outside.toLocaleString('en-IN'):'-'}</td>
+      <td class="neg">${r.tax>0?'-'+r.tax.toLocaleString('en-IN'):'-'}</td>
+      <td class="${r.s_ret>=0?'pos':'neg'}"><b>${r.s_ret>=0?'+':''}${r.s_ret}%</b></td>
+      <td>${r.cash_eq.toLocaleString('en-IN')}</td>
+      <td>${r.hedge_eq.toLocaleString('en-IN')}</td>
+      <td>Rs.${r.cum_inv.toLocaleString('en-IN')}</td>
+      <td><b>Rs.${r.cum_s.toLocaleString('en-IN')}</b></td>
+      <td class="neg">-${r.dd_pct}%</td>
+    </tr>`).join('');
+}
+render();
+</script>
+</body>
+</html>
+"""
 
 
 def main() -> None:
     next50_m = _load_next50_monthly("2016-01", "2026-11")
+    months = sorted(next50_m.keys())
+    m_to_idx = {m: i for i, m in enumerate(months)}
+    bench = [round(next50_m[m], 6) for m in months]
+
     sig_tbl = pq.read_table(
         SIG_PATH, columns=["symbol", "date", "bo_time", "fail_time", "side", "tr5", "tr6"]
     ).to_pandas()
@@ -278,70 +545,44 @@ def main() -> None:
     }
 
     eng = MicroCacheEngine(SIG_PATH, M1_PATH)
-    cands_by_wait: dict[str, list[dict]] = {}
-    for wk, mw, _ in WAIT_MINS:
-        raw = eng.recalculate({**BASE_PARAMS, "variant": "all", "max_wait_mins": mw})["trades"]
-        for c in raw:
-            c["tr5"], c["tr6"] = meta_map.get(
-                (c["symbol"], c["date"], c["bo_time"], c["fail_time"]), ("OTHER", "OTHER")
-            )
-        cands_by_wait[wk] = raw
+    raw_all = eng.recalculate({**BASE_PARAMS, "variant": "all", "max_wait_mins": 0})["trades"]
+    syms = sorted({c["symbol"] for c in raw_all})
+    sym_to_id = {s: i for i, s in enumerate(syms)}
 
-    configs = [
-        ("win_c3_tr6", "tr6", 3, "[Winner] C=3 | 6-Candle Trend (tr6) | 0.50% Risk"),
-        ("alt_c3_tr5", "tr5", 3, "[Alt Low-DD] C=3 | 5-Candle Trend (tr5) | 0.50% Risk"),
-    ]
+    tr6_list, tr5_list = [], []
+    for c in raw_all:
+        ym = c["date"][:7]
+        if ym not in m_to_idx:
+            continue
+        tr5, tr6 = meta_map.get((c["symbol"], c["date"], c["bo_time"], c["fail_time"]), ("OTHER", "OTHER"))
+        in_m = _hhmm_to_min(c["in_time"])
+        out_m = _hhmm_to_min(c["out_time"])
+        fc_m = _hhmm_to_min(c["fail_time"]) + 5
+        wait_m = max(0, in_m - fc_m)
+        tup = [
+            m_to_idx[ym],
+            int(c["date"][8:10]),
+            sym_to_id[c["symbol"]],
+            in_m,
+            out_m,
+            wait_m,
+            float(c["entry"]),
+            float(c["sl"]),
+            float(c["exit_px"]),
+            float(c["r_val"]),
+        ]
+        if tr6 in ("DN", "OTHER"):
+            tr6_list.append(tup)
+        if tr5 in ("DN", "OTHER"):
+            tr5_list.append(tup)
 
-    payload = []
-    for cid, tr_col, cc, title in configs:
-        by_wait = {}
-        for wk, mw, wlbl in WAIT_MINS:
-            sub = [c for c in cands_by_wait[wk] if c[tr_col] in ("DN", "OTHER")]
-            by_year = {}
-            for syr in START_YEARS:
-                by_cb = {}
-                for cb_k, cb_scale, cb_lbl in CB_SCALES:
-                    modes = {}
-                    for mode_key, use_h in (("hedged", True), ("unhedged", False)):
-                        sim = _simulate_realistic(
-                            sub,
-                            bench_m=next50_m,
-                            max_concurrent=cc,
-                            risk_pct=0.005,
-                            mo_cb_pct=5.0,
-                            use_hedge=use_h,
-                            start_ym=f"{syr}-01",
-                            post_cb_scale=cb_scale,
-                            max_per_sym_day=1,
-                        )
-                        m = sim["metrics"]
-                        verdict = (
-                            f"Start {syr} (Rs.1L) | {wlbl} | {cb_lbl} | {'HEDGED (50% Next50)' if use_h else 'UNHEDGED'} | "
-                            f"Post-Tax: Rs.{m['final_equity']:,.0f} ({m['cagr_pct']}% CAGR on Rs.{m['total_invested']:,.0f}) | "
-                            f"Max DD {m['max_dd_pct']}% | WorstYr {m['worst_yr_pct']:+.1f}% | Sharpe {m['sharpe']}"
-                        )
-                        if cid == "win_c3_tr6" and syr in ("2016", "2025") and cb_k == "0" and use_h:
-                            print(f"  [{cid} | w={wk} | syr={syr}] {verdict}", flush=True)
-                        modes[mode_key] = {
-                            "title": f"{title} | {wlbl} | {cb_lbl} | Start {syr}",
-                            "hedge_label": "Nifty Next 50",
-                            "verdict": verdict,
-                            "rules": {
-                                "Start & Capital": f"Starts {syr}-01 with Rs.1,00,000 | Max Rs.20k/mo Top-Up" if use_h else f"Starts {syr}-01 with Rs.1,00,000 (No Hedge)",
-                                "Side & Trend": f"SHORT only | {tr_col} pdf_regime (Down & Sideways, last 3 SH + 3 SL)",
-                                "Entry & SL": f"Band 0.00-0.10% | {wlbl} | VRZ + 0.25% SL | Fixed 3.0% Target",
-                                "Concurrency & CB": f"Max Concurrent = {cc} | Max 1/Stock/Day | 0.50% Risk | {cb_lbl} | 31.2% FY Tax",
-                                "Hedge Overlay": "50% Next50 ETF (Zerodha 50:50 Margin Cap, Never Sold)" if use_h else "Disabled (0% Hedge, 100% Cash BOF)",
-                            },
-                            **sim,
-                        }
-                    by_cb[cb_k] = modes
-                by_year[syr] = by_cb
-            by_wait[wk] = by_year
-        payload.append({"id": cid, "title": title, "by_wait": by_wait})
-
-    OUT_HTML.write_text(_build_html_with_controls(payload), encoding="utf-8")
-    print(f"Saved Interactive Playground Factsheet -> {OUT_HTML} ({OUT_HTML.stat().st_size // 1024} KB)")
+    payload = {"months": months, "bench": bench, "tr6": tr6_list, "tr5": tr5_list}
+    OUT_HTML.write_text(HTML_DOC.replace("__DATA_JSON__", json.dumps(payload)), encoding="utf-8")
+    print(
+        f"Saved Trade-Level Interactive HTML -> {OUT_HTML} ({OUT_HTML.stat().st_size // 1024} KB) | "
+        f"tr6={len(tr6_list):,} | tr5={len(tr5_list):,}",
+        flush=True,
+    )
 
 
 if __name__ == "__main__":
