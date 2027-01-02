@@ -63,7 +63,15 @@ def _build_html_with_controls(payload: list[dict]) -> str:
         '<label style="display:flex;align-items:center;gap:6px;font-size:13px;background:#1e293b;'
         'padding:7px 11px;border-radius:6px;border:1px solid #475569;cursor:pointer;">'
         '<input type="checkbox" id="hedgeToggle" checked onchange="render()" style="width:16px;height:16px;cursor:pointer;">'
-        '<span>50% Nifty Next 50 Hedge</span></label>'
+        '<span>Nifty Next 50 Hedge</span></label>'
+        '<label style="display:flex;align-items:center;gap:5px;font-size:12px;background:#1e293b;'
+        'padding:5px 9px;border-radius:6px;border:1px solid #475569;cursor:pointer;">'
+        '<input type="checkbox" id="liqToggle" onchange="onLiqToggle()" style="width:15px;height:15px;cursor:pointer;">'
+        '<span>LiquidBees</span>'
+        '<span style="margin-left:4px;">JB%</span><input id="jbInput" type="number" value="50" min="0" max="100" step="5" onchange="render()" style="width:44px;padding:2px 4px;border-radius:4px;border:1px solid #64748b;background:#0f172a;color:#fff;font-size:12px;">'
+        '<span>LB%</span><input id="lbInput" type="number" value="0" min="0" max="100" step="5" onchange="render()" style="width:44px;padding:2px 4px;border-radius:4px;border:1px solid #64748b;background:#0f172a;color:#fff;font-size:12px;">'
+        '<span id="cashPctLbl" style="color:#94a3b8;">Cash:50%</span>'
+        '</label>'
         '<select id="stratSel" onchange="render()" style="min-width:340px;"></select></div>'
     )
     html = html.replace(old_sel, new_sel)
@@ -75,21 +83,34 @@ def _build_html_with_controls(payload: list[dict]) -> str:
         "  const wk = document.getElementById('waitSel').value || '20';\n"
         "  const cbk = document.getElementById('cbSel').value || '0';\n"
         "  const useHedge = document.getElementById('hedgeToggle').checked;\n"
+        "  let jbPct = useHedge ? Math.max(0, Math.min(100, parseFloat(document.getElementById('jbInput').value || '50') || 0)) : 0;\n"
+        "  let lbPct = document.getElementById('liqToggle').checked ? Math.max(0, Math.min(100 - jbPct, parseFloat(document.getElementById('lbInput').value || '0') || 0)) : 0;\n"
+        "  const cashPct = Math.max(0, 100 - jbPct - lbPct);\n"
+        "  document.getElementById('cashPctLbl').textContent = `Cash:${cashPct.toFixed(0)}%`;\n"
         "  const topupCap = Math.max(0, parseFloat(document.getElementById('topupInput').value || '0') || 0);\n"
         "  const rawD = item.by_wait[wk][syr][cbk][useHedge ? 'hedged' : 'unhedged'];\n"
-        "  const d = recalcWithTopup(rawD, topupCap, useHedge), m = d.metrics;"
+        "  const d = recalcWithTopup(rawD, topupCap, useHedge, false, jbPct/100, lbPct/100), m = d.metrics;"
     )
     html = html.replace(old_pick, new_pick)
 
     recalc_js = """
+function onLiqToggle() {
+  const on = document.getElementById('liqToggle').checked;
+  const jb = document.getElementById('jbInput'), lb = document.getElementById('lbInput');
+  if (on && parseFloat(lb.value || '0') === 0) { jb.value = '45'; lb.value = '45'; }
+  else if (!on) { jb.value = '50'; lb.value = '0'; }
+  render();
+}
 function fyOf(ym) {
   const [y, m] = ym.split('-').map(Number);
   const fs = m >= 4 ? y : y - 1;
   return `FY${fs}-${String(fs+1).slice(2)}`;
 }
-function recalcWithTopup(raw, maxTopup, useHedge, forceRecalc=false) {
-  if (!forceRecalc && (!useHedge || Math.abs(maxTopup - 20000) < 1e-6)) return raw;
-  let cash = useHedge ? 50000.0 : 100000.0, hedge = useHedge ? 50000.0 : 0.0, peak = 100000.0, maxDD = 0.0;
+function recalcWithTopup(raw, maxTopup, useHedge, forceRecalc=false, jbPct=0.50, lbPct=0.0) {
+  const isDefaultMix = useHedge && Math.abs(jbPct - 0.50) < 1e-6 && Math.abs(lbPct) < 1e-6;
+  if (!forceRecalc && ((!useHedge && lbPct === 0) || (isDefaultMix && Math.abs(maxTopup - 20000) < 1e-6))) return raw;
+  const cashPct = Math.max(0, 1.0 - jbPct - lbPct), liqM = Math.pow(1.065, 1/12) - 1;
+  let cash = 100000.0 * cashPct, liq = 100000.0 * lbPct, hedge = 100000.0 * jbPct, peak = 100000.0, maxDD = 0.0;
   let curFy = fyOf(raw.monthly[0].ym), fyProf = 0.0, lossCF = 0.0;
   let totOut = 0.0, topCnt = 0, rebCnt = 0, rebFee = 0.0, totTax = 0.0, totBof = 0.0, totH = 0.0;
   const monthly = [], yrStart = {}, yrEnd = {}, yrBench = {}, sRets = [], bRets = [];
@@ -106,34 +127,38 @@ function recalcWithTopup(raw, maxTopup, useHedge, forceRecalc=false) {
           if (monthly.length) {
             monthly[monthly.length - 1].tax = tcut;
             monthly[monthly.length - 1].cash_eq = Math.round(cash);
-            monthly[monthly.length - 1].cum_s = Math.round((cash + hedge) * 100) / 100;
+            monthly[monthly.length - 1].cum_s = Math.round((cash + liq + hedge) * 100) / 100;
           }
         }
       } else { lossCF += Math.abs(fyProf); }
       curFy = fn; fyProf = 0.0;
     }
     const yr = r.ym.slice(0, 4);
-    if (!(yr in yrStart)) { yrStart[yr] = cash + hedge; yrBench[yr] = 1.0; }
-    const moStart = cash + hedge;
+    if (!(yr in yrStart)) { yrStart[yr] = cash + liq + hedge; yrBench[yr] = 1.0; }
+    const moStart = cash + liq + hedge;
     const origStart = idx === 0 ? 100000.0 : raw.monthly[idx - 1].cum_s;
     const scale = origStart > 0 ? moStart / origStart : 1.0;
     const bofN = Math.round(r.bof_n * scale * 100) / 100;
-    cash = Math.max(500, cash + bofN);
+    cash = cash + bofN;
     fyProf += bofN; totBof += bofN;
-    const hStart = hedge, br = r.h_pct / 100.0;
-    const hN = useHedge ? Math.round(hedge * br * 100) / 100 : 0.0;
-    if (useHedge) { hedge = Math.max(0, hedge + hN); totH += hN; }
+    const lRet = lbPct > 0 ? Math.round(liq * liqM * 100) / 100 : 0.0;
+    if (lbPct > 0) { liq += lRet; fyProf += lRet; }
+    const hStart = hedge + liq, br = r.h_pct / 100.0;
+    const hN = jbPct > 0 ? Math.round(hedge * br * 100) / 100 : 0.0;
+    if (jbPct > 0) { hedge = Math.max(0, hedge + hN); totH += hN; }
     let moved = 0.0, fee = 0.0, out = 0.0;
-    let tot = cash + hedge;
-    if (useHedge && tot > 0 && (cash / tot - hedge / tot) > 0.10) {
-      const mv = Math.round(((cash - hedge) / 2) * 100) / 100;
-      fee = Math.round((mv * 0.0012 + 35.40) * 100) / 100;
-      if (mv > fee) { cash -= mv; hedge += (mv - fee); moved = mv; rebFee += fee; rebCnt += 1; tot = cash + hedge; }
+    let tot = cash + liq + hedge;
+    if ((jbPct + lbPct) > 0 && tot > 0 && (cash / tot - cashPct) > 0.10) {
+      const mv = isDefaultMix ? Math.round(((cash - hedge) / 2) * 100) / 100 : Math.round((cash - tot * cashPct) * 100) / 100;
+      const wJb = jbPct / (jbPct + lbPct), wLb = lbPct / (jbPct + lbPct);
+      const mvJb = Math.round(mv * wJb * 100) / 100, mvLb = Math.round(mv * wLb * 100) / 100;
+      fee = Math.round(((mvJb > 0 ? mvJb * 0.0012 + 35.40 : 0) + (mvLb > 0 ? 35.40 : 0)) * 100) / 100;
+      if (mv > fee) { cash -= mv; hedge += Math.max(0, mvJb - (mvJb > 0 ? mvJb*0.0012+35.40 : 0)); liq += Math.max(0, mvLb - (mvLb > 0 ? 35.40 : 0)); moved = mv; rebFee += fee; rebCnt += 1; tot = cash + liq + hedge; }
     }
-    const sf = useHedge ? Math.round((hedge - cash) * 100) / 100 : 0.0;
-    if (useHedge && sf > 0 && maxTopup > 0) {
+    const sf = isDefaultMix ? Math.round((hedge - cash) * 100) / 100 : ((jbPct + lbPct) > 0 ? Math.round((tot * cashPct - cash) * 100) / 100 : 0.0);
+    if ((jbPct + lbPct) > 0 && sf > 0 && maxTopup > 0) {
       out = Math.round(Math.min(sf, maxTopup) * 100) / 100;
-      cash += out; totOut += out; topCnt += 1; tot = cash + hedge;
+      cash += out; totOut += out; topCnt += 1; tot = cash + liq + hedge;
     }
     if (tot > peak) peak = tot;
     const ddP = peak > 0 ? (peak - tot) / peak * 100.0 : 0.0;
@@ -145,7 +170,7 @@ function recalcWithTopup(raw, maxTopup, useHedge, forceRecalc=false) {
       ...r, bof_n: bofN, bof_pct: moStart > 0 ? Math.round(bofN / moStart * 10000) / 100 : 0,
       h_cap: Math.round(hStart * 100) / 100, h_n: hN, moved_etf: moved, rebal_fee: fee, outside: out,
       tax: 0.0, s_ret: Math.round(sRet * 10000) / 100, alpha: Math.round((sRet - br) * 10000) / 100,
-      cash_eq: Math.round(cash), hedge_eq: Math.round(hedge), cum_inv: Math.round(100000 + totOut), cum_s: Math.round(tot * 100) / 100,
+      cash_eq: Math.round(cash), hedge_eq: Math.round(hedge + liq), cum_inv: Math.round(100000 + totOut), cum_s: Math.round(tot * 100) / 100,
       dd_pct: Math.round(ddP * 100) / 100
     });
   });
@@ -165,11 +190,11 @@ function recalcWithTopup(raw, maxTopup, useHedge, forceRecalc=false) {
   const dDev = Math.sqrt(ex.reduce((a,x)=>a+Math.min(0,x)**2,0)/nM);
   const sortino = dDev > 0 ? meanEx / dDev * Math.sqrt(12) : 0;
   const worstYr = Math.min(...yearly.map(y=>y.s_pct));
-  const verdict = `Start ${yrs[0]} (Rs.1L) | TopUp Max Rs.${maxTopup.toLocaleString('en-IN')}/mo (${topCnt}x) | Post-Tax: Rs.${Math.round(finEq).toLocaleString('en-IN')} (${cagr.toFixed(1)}% CAGR on Rs.${Math.round(totInv).toLocaleString('en-IN')}) | Max DD ${maxDD.toFixed(1)}% | WorstYr ${worstYr>=0?'+':''}${worstYr}% | Sharpe ${sharpe.toFixed(2)}`;
+  const verdict = `Start ${yrs[0]} (Rs.1L) | JB:${Math.round(jbPct*100)}% LB:${Math.round(lbPct*100)}% Cash:${Math.round(cashPct*100)}% | TopUp Max Rs.${maxTopup.toLocaleString('en-IN')}/mo (${topCnt}x) | Post-Tax: Rs.${Math.round(finEq).toLocaleString('en-IN')} (${cagr.toFixed(1)}% CAGR on Rs.${Math.round(totInv).toLocaleString('en-IN')}) | Max DD ${maxDD.toFixed(1)}% | WorstYr ${worstYr>=0?'+':''}${worstYr}% | Sharpe ${sharpe.toFixed(2)}`;
   return {
     ...raw, verdict, monthly, yearly, roll_3y,
     metrics: {
-      ...raw.metrics, final_equity: Math.round(finEq), final_cash: Math.round(cash), final_hedge: Math.round(hedge),
+      ...raw.metrics, final_equity: Math.round(finEq), final_cash: Math.round(cash), final_hedge: Math.round(hedge + liq),
       total_invested: Math.round(totInv), outside_added: Math.round(totOut), topup_count: topCnt,
       rebal_count: rebCnt, rebal_fee: Math.round(rebFee), cagr_pct: Math.round(cagr*10)/10,
       max_dd_pct: Math.round(maxDD*10)/10, worst_yr_pct: worstYr,
@@ -203,7 +228,7 @@ function recalcWithTopup(raw, maxTopup, useHedge, forceRecalc=false) {
     const sy = String(y), ey = String(y + 1).slice(2);
     const base2y = item.by_wait[wk][sy][cbk][useHedge ? 'hedged' : 'unhedged'];
     const slice2y = { ...base2y, monthly: base2y.monthly.slice(0, 24) };
-    const res2y = recalcWithTopup(slice2y, topupCap, useHedge, true);
+    const res2y = recalcWithTopup(slice2y, topupCap, useHedge, true, jbPct/100, lbPct/100);
     const m2 = res2y.metrics;
     const bComp = res2y.monthly.reduce((acc, r) => acc * (1 + r.h_pct / 100.0), 1.0);
     const bCagr = (Math.pow(bComp, 12 / res2y.monthly.length) - 1) * 100.0;

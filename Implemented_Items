@@ -304,3 +304,9 @@
   - **`5m 2-Bar Base` (`25,405` cands):** **`10/10` positive 2Y (`Min +6.6%`)**, `2016: 61.1%` (`DD 46.8%`, `Sh 1.72`), `2025: +9.3%`.
   - **`1m Fail + 1m Conf Red` (`23,791` cands):** `9/10` positive 2Y (`Min -2.7%`, `Avg +70.3%`), `2016: 54.9%` (`DD 49.8%`, `Sh 1.74`), `2025: -2.7%`.
   - **`1m Fail + 1m Conf <FailClose` (`18,505` cands):** `9/10` (`Min -14.3%`), `2016: 45.6%`, `2025: -14.3%`.
+- **Configurable `LiquidBees` Toggle & Asset `%` Allocation (`JB% / LB% / Cash%`) in Winner HTML (`strategy_analysis/build_final_winner_html.py`, `FINAL_WINNER_C3_TR6_10Y.html`, `2027-01-02`):**
+  - Tested **`45% JuniorBees + 45% LiquidBees (6.5% p.a.) + 10% Free Cash`** (`TopUp=Rs.10k`, `Wait=20m`, `CB=0%`, `Max1/Day`, `Zerodha 50:50` rule) vs `50/50`:
+    - `Start 2016`: **`Rs.40,40,56,258` (`76.4%` CAGR vs `61.1%`, `Max DD 33.1%` vs `46.8%`)**.
+    - `Start 2021`: **`Rs.21,20,400` (`30.4%` CAGR vs `24.3%`, `Max DD 32.4%` vs `44.5%`)**.
+    - `Start 2025`: `Rs.2,25,943` (`+8.2%` CAGR, **`Max DD 19.5%`** vs `23.7%`); **`10/10` positive 2Y windows (`Min +5.5%`, `Avg +73.3%`)**.
+  - Added `LiquidBees` checkbox + editable `JB%` & `LB%` inputs (auto-updating `Cash%`) in `FINAL_WINNER_C3_TR6_10Y.html` (`24,979 KB`).
