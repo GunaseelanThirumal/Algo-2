@@ -260,3 +260,7 @@
 - **Capped Monthly Outside Top-Up Rule (`min(shortfall, Rs.20,000)`, `strategy_analysis/build_realistic_hedge_factsheet.py`, `FINAL_WINNER_C3_TR6_10Y.html`, `2027-01-02`):**
   - Updated `_simulate_realistic` so when `ETF - Cash > 0`, outside cash top-up adds `min(shortfall, Rs.20,000)` instead of skipping shortfalls `>= Rs.20,000`.
   - Regenerated `FINAL_WINNER_C3_TR6_10Y.html` (`12,377 KB`): `Start 2016` (`CB=0%`: `Rs.22.56 Cr`, `54.4%` CAGR on `Rs.19.69L` invested; `CB=50%`: `Rs.78.89 Cr`, `77.5%` CAGR); `Start 2025` (`CB=0%`: `Rs.1,89,224` on `Rs.2,08,951` invested, `-5.0%` CAGR, `24.5%` DD).
+- **Stale / Runaway Pre-Fill Entry Bug Audit (`strategy_analysis/exp_stale_entry_bug.py`, `exp_stale_entry_bug.csv`, `2027-01-02`):**
+  - Audited all `30,648` `tr6` candidates: `3,809` (`12.4%`) waited `> 30m` (`2,068` waited `> 60m`, `AvgR = +0.113R` vs `+0.242R` for `1–15m`), and `2,733` (`8.9%`) ran away `> 1.00%` below `VRZ` before filling (`407` ran `> 2.00%`).
+  - **`Wait <= 30m` Fix:** Beat Base on both `2016–2026` (`58.5%` vs `54.4%` CAGR, `DD 53.0%` vs `53.9%`) and `2021–2026` (`20.4%` vs `19.2%`, `DD 45.6%` vs `46.6%`).
+  - **`Wait <= 10m` Fix:** Lifted `2021–2026` CAGR from `19.2% → 27.7%` and Sharpe from `0.75 → 1.14` (`DD 42.8%`), while `Runaway <= 0.30%/0.50%` cut too many volatile winners (`22.5%` CAGR).
