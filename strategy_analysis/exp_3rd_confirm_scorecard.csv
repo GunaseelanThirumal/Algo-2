@@ -1,0 +1,4 @@
+rule,cands,pos_2y,min_2y_cagr,avg_2y_cagr,cagr_2016,dd_2016,sh_2016,cagr_2021,dd_2021,cagr_2025,dd_2025
+"2-Bar Base (Wait=20m, Max1/Day)",25405,10/10,6.6,59.4,61.1,46.8,1.72,24.3,44.5,9.3,23.7
+"3-Bar Red Confirm (Wait=20m, Max1/Day)",7373,6/10,-12.8,13.9,14.6,39.8,0.92,4.6,32.3,-12.8,30.0
+"3-Bar LowerClose Confirm (Wait=20m, Max1/Day)",6869,7/10,-7.2,16.2,16.5,37.3,1.04,5.6,33.2,-7.2,20.7
