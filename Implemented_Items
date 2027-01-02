@@ -268,3 +268,7 @@
   - Added `max_wait_mins: int = 0` (`0` = unlimited baseline) to `LiveEngineConfig`, `WAIT_VRZ_BAND` 1m expiry in `engine.py`, `MicroCacheEngine.recalculate()` in `ledger_server.py`, and `--max-wait-mins` in `daily_simulator.py`.
   - **Actual Taken Trades Audit (`N = 17,082` under `C=3 | tr6`):** `1,759` (`10.3%`) waited `> 30m` (`AvgR +0.184R` vs `+0.290R` for `1–15m`); `940` (`5.5%`) waited `> 60m` (`AvgR +0.134R`); `394` (`2.3%`) waited `> 120m`; `1,516` (`8.9%`) ran away `> 1.0%` before fill (`232` ran `> 2.0%`).
   - **`max_wait_mins = 20` Sweet Spot:** Improved **all three** periods simultaneously — `2016`: **`55.8%` CAGR** (`DD 51.0%`, `Sh 1.62`), `2021`: **`21.4%` CAGR** (`DD 43.6%`, `Sh 0.92`), **`2025–2026`: flipped `-5.0% → +8.1%` CAGR** (`DD 24.4%`). `max_wait_mins = 10` achieved `24.8%` (`2021`, `Sh 1.00`) and `+0.9%` (`2025`, `DD 20.4%`).
+- **`max_runaway_pct` Fine-Grained Sweep (`0.5%`..`2.0%`, `max_wait_mins=0` & `20`, `2027-01-02`):**
+  - Tight runaway cutoffs (`0.5%–0.8%`) hurt CAGR (`22.5%–39.3%` in `2016`, `6.7%–16.6%` in `2021`) because volatile Bar 2 closes often dip `0.5%–0.9%` before retesting VRZ.
+  - Without `max_wait_mins`, `1.0%–1.2%` was the mildest compromise (`49.0%–49.5%` in `2016`, `20.9%–23.5%` in `2021`).
+  - With `max_wait_mins = 20`, **`No Runaway Limit`** remained the overall winner (`55.8%` / `21.4%` / `+8.1%`, Sharpe `1.62` / `0.92`), with **`Runaway <= 2.0%`** (`54.4%` / `20.1%` / `+8.2%`) as the cleanest optional extreme-move cap.
