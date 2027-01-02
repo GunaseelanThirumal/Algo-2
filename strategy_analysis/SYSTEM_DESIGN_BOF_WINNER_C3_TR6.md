@@ -65,7 +65,38 @@ Once Bar 2 confirms and passes `tr6`:
 
 ---
 
-## 1. Key Differences vs Current Live Paper EC2 Baseline
+## 1. Decision & Execution Flowchart
+
+```mermaid
+flowchart TD
+    A["Pre-Market 08:30 IST: Warmup 30m/5m Bars up to TD-1 15:30 IST"] --> B["Freeze 30m VRZ Resistance Levels p for TD"]
+    B --> C{"Monthly CB Active? (Total Eq <= -5% from Month Start)"}
+    C -- Yes --> HALT["Halt Intraday BOF until 1st of Next Month (Keep 50% Next50 ETF)"]
+    C -- No --> D["Watch Closed 5m Bars (09:15 - 14:00 IST)"]
+    D --> E{"Bar 1: Pierced Above VRZ High p?"}
+    E -- No --> D
+    E -- Yes --> F{"Bar 2 (Next 5m): Close < p AND Close < Bar 1 Low?"}
+    F -- No --> D
+    F -- Yes --> G{"tr6 Trend Filter (6 Candles Each Side, 3 SH + 3 SL)"}
+    G -- "UP or INIT" --> D
+    G -- "DN or OTHER" --> H{"Open Slots < 3 AND Symbol Not Open?"}
+    H -- No --> D
+    H -- Yes --> I["Watch 1m Bars for Fill in 0.00% - 0.10% Below p"]
+    I --> J["Enter SHORT | SL = p + 0.25% | Target = Entry - 3.0%"]
+    J --> K["Size: min(4.5x*(Cash+0.9*ETF)/3, 0.50% Total Eq / SL_Dist)"]
+    K --> L{"1m Exit Check (SL First on Same Bar)"}
+    L -- "Hit SL" --> M["Close at SL (-0.50% Risk + Friction)"]
+    L -- "Hit Target (-3%)" --> N["Close at TP_FIX (+~8R to 10R - Friction)"]
+    L -- "15:10 IST" --> O["Close at EOD Price"]
+    M --> P["Update Cash & Check -5% Monthly CB"]
+    N --> P
+    O --> P
+    P --> Q["Month End: Apply Next50 ETF Return | Sweep Cash->ETF if (Cash%-ETF%) > 10% | Mar 31: 31.2% FY Tax"]
+```
+
+---
+
+## 2. Key Differences vs Current Live Paper EC2 Baseline
 | Rule | Live EC2 (`pdf_strict_3m_opt_vrz_band_paper.json`) | Winner Candidate (`bof_c3_tr6_next50`) |
 | :--- | :--- | :--- |
 | **Trend Filter** | `all` (includes `UP` trends) | `pdf_regime_6` (**`tr6` 6-bar pivot, `DN + OTHER`**) |
@@ -78,7 +109,7 @@ Once Bar 2 confirms and passes `tr6`:
 
 ---
 
-## 2. Verified 10.9-Year Institutional & Start-Year Scorecards (`2016-01` – `2026-11`)
+## 3. Verified 10.9-Year Institutional & Start-Year Scorecards (`2016-01` – `2026-11`)
 
 ### A. Strategy Comparison (Realistic One-Way Rebalance, Post-Friction & Post-`31.2%` FY Tax)
 | Candidate | Mode | Post-Tax Final Equity | Total Invested | True CAGR | Max DD | Worst Year | 3Y Roll Min | Sharpe |
@@ -104,7 +135,7 @@ Once Bar 2 confirms and passes `tr6`:
 
 ---
 
-## 3. Code & Artifact Map
+## 4. Code & Artifact Map
 - **Core Signal & Trend Engine:** [live_engine/engine.py](file:///c:/Guna/Antigravity/Algo-2/live_engine/engine.py), [live_engine/indicators.py](file:///c:/Guna/Antigravity/Algo-2/live_engine/indicators.py), [bof_trend_pure/run_bof_trend_pure.py](file:///c:/Guna/Antigravity/Algo-2/bof_trend_pure/run_bof_trend_pure.py)
 - **Factsheet & Realistic Simulator:** [build_final_winner_html.py](file:///c:/Guna/Antigravity/Algo-2/strategy_analysis/build_final_winner_html.py), [build_realistic_hedge_factsheet.py](file:///c:/Guna/Antigravity/Algo-2/strategy_analysis/build_realistic_hedge_factsheet.py)
 - **Interactive HTML Report:** [FINAL_WINNER_C3_TR6_10Y.html](file:///c:/Guna/Antigravity/Algo-2/strategy_analysis/FINAL_WINNER_C3_TR6_10Y.html)
