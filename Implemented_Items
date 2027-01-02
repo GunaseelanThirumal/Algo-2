@@ -299,3 +299,8 @@
 - **3rd Confirmation Candle (`Bar 3` `5m`) Experiment (`strategy_analysis/exp_3rd_confirm_candle.py`, `exp_3rd_confirm_scorecard.csv`, `FINAL_WINNER_C3_TR6_3BAR_10Y.html`, `2027-01-02`):**
   - Tested adding a 3rd `5m` confirmation candle (`Bar 3` `close < open` and `Bar 3` `close < Bar 2 close`) on `win_c3_tr6 | Wait=20m | CB=0% | TopUp=10k | Max1/Day | Zerodha 50:50`, saved in a separate copy HTML (`FINAL_WINNER_C3_TR6_3BAR_10Y.html`, `1,842 KB`).
   - **2-Bar Base (`25,405` cands) decisively beat 3-Bar (`6,869–7,373` cands):** `Pos2Y 10/10` (`Min +6.6%`, `Avg +59.4%`, `2016: 61.1%`, `2021: 24.3%`, `2025: +9.3%`, `Sh 1.72`) vs `3-Bar Red` (`6/10`, `2016: 14.6%`, `2025: -12.8%`) and `3-Bar LowerClose` (`7/10`, `2016: 16.5%`, `2025: -7.2%`), because waiting for Bar 3 misses `~70%` of immediate `0.00–0.10%` VRZ retest fills.
+- **`1m` Failure (5m) + `1m` Confirmation (10m) Experiment (`strategy_analysis/exp_1m_fail_1m_conf.py`, `exp_1m_fail_1m_conf.csv`, `2027-01-02`):**
+  - Tested `5m Bar 1 → 1m Failure (within 5 bars) → 1m Confirmation (within 10 bars)` on `M1_PATH` (`win_c3_tr6 | Wait=20m | CB=0% | TopUp=10k | Max1/Day | Zerodha 50:50`).
+  - **`5m 2-Bar Base` (`25,405` cands):** **`10/10` positive 2Y (`Min +6.6%`)**, `2016: 61.1%` (`DD 46.8%`, `Sh 1.72`), `2025: +9.3%`.
+  - **`1m Fail + 1m Conf Red` (`23,791` cands):** `9/10` positive 2Y (`Min -2.7%`, `Avg +70.3%`), `2016: 54.9%` (`DD 49.8%`, `Sh 1.74`), `2025: -2.7%`.
+  - **`1m Fail + 1m Conf <FailClose` (`18,505` cands):** `9/10` (`Min -14.3%`), `2016: 45.6%`, `2025: -14.3%`.
