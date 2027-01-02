@@ -145,7 +145,7 @@ function recalcWithTopup(raw, maxTopup, useHedge, forceRecalc=false) {
       ...r, bof_n: bofN, bof_pct: moStart > 0 ? Math.round(bofN / moStart * 10000) / 100 : 0,
       h_cap: Math.round(hStart * 100) / 100, h_n: hN, moved_etf: moved, rebal_fee: fee, outside: out,
       tax: 0.0, s_ret: Math.round(sRet * 10000) / 100, alpha: Math.round((sRet - br) * 10000) / 100,
-      cash_eq: Math.round(cash), hedge_eq: Math.round(hedge), cum_s: Math.round(tot * 100) / 100,
+      cash_eq: Math.round(cash), hedge_eq: Math.round(hedge), cum_inv: Math.round(100000 + totOut), cum_s: Math.round(tot * 100) / 100,
       dd_pct: Math.round(ddP * 100) / 100
     });
   });

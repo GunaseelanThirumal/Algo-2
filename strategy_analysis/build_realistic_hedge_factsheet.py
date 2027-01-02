@@ -274,6 +274,7 @@ def _simulate_realistic(
             "alpha": round((tot_ret - br) * 100.0, 2),
             "cash_eq": round(cash_eq, 2),
             "hedge_eq": round(hedge_eq, 2),
+            "cum_inv": round(BASE_CAPITAL + total_outside_added, 2),
             "cum_s": round(total_eq, 2),
             "cum_b": round(cum_bench, 2),
             "dd_pct": cur_dd_pct,
@@ -435,7 +436,7 @@ HTML_TEMPLATE = """<!doctype html>
     <h3>Month-by-Month Realistic Cash + ETF Ledger</h3>
     <div class="scroll-tbl">
       <table>
-        <thead><tr><th class="tal">Month</th><th>Trades</th><th>Win%</th><th>BOF Net</th><th>BOF %</th><th>Hedge Cap</th><th>Hedge Ret</th><th>Hedge %</th><th>Cash->ETF</th><th>Outside TopUp</th><th>FY Tax</th><th>Total %</th><th>Cash End</th><th>ETF End</th><th>Total Equity</th><th>DD %</th></tr></thead>
+        <thead><tr><th class="tal">Month</th><th>Trades</th><th>Win%</th><th>BOF Net</th><th>BOF %</th><th>Hedge Cap</th><th>Hedge Ret</th><th>Hedge %</th><th>Cash->ETF</th><th>Outside TopUp</th><th>FY Tax</th><th>Total %</th><th>Cash End</th><th>ETF End</th><th>Invested</th><th>Total Equity</th><th>DD %</th></tr></thead>
         <tbody id="moBody"></tbody>
       </table>
     </div>
@@ -558,6 +559,7 @@ function render() {
       <td class="${r.s_ret>=0?'pos':'neg'}"><b>${r.s_ret>=0?'+':''}${r.s_ret}%</b></td>
       <td>${r.cash_eq.toLocaleString('en-IN')}</td>
       <td>${r.hedge_eq.toLocaleString('en-IN')}</td>
+      <td>Rs.${(r.cum_inv||100000).toLocaleString('en-IN')}</td>
       <td><b>Rs.${r.cum_s.toLocaleString('en-IN')}</b></td>
       <td class="neg">-${r.dd_pct}%</td>
     </tr>`).join('');

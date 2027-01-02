@@ -294,3 +294,5 @@
   - Added configurable `max_trades_per_symbol_per_day: int = 0` (`--max-trades-per-symbol-per-day`) to `LiveEngineConfig`, `BOFLiveTradingEngine`, `daily_simulator.py`, and `_simulate_realistic(..., max_per_sym_day=1)`.
   - Enforced Zerodha `50:50` cash-to-collateral margin cap (`min(cash_eq + 0.90 * hedge_eq, 2.0 * cash_eq)`) in `_simulate_realistic`.
   - Regenerated `FINAL_WINNER_C3_TR6_10Y.html` (`23,664 KB`): `win_c3_tr6 | Wait=20m | CB=0% | Hedged` improved on `Start 2016` (`55.8% → 57.4%` CAGR, `DD 51.0% → 46.8%`, `Sharpe 1.62 → 1.73`, `Rs.24.38 Cr`) and `Start 2025` (`+8.1% → +9.3%` CAGR, `DD 24.4% → 23.7%`).
+- **Added Cumulative `Invested` Column in Monthly Ledger (`strategy_analysis/build_realistic_hedge_factsheet.py`, `build_final_winner_html.py`, `FINAL_WINNER_C3_TR6_10Y.html`, `2027-01-02`):**
+  - Added `cum_inv` (`Rs.1,00,000 + cumulative outside top-ups`) in `_simulate_realistic` and JS `recalcWithTopup`, rendered as the **`Invested`** column immediately before **`Total Equity`** in `FINAL_WINNER_C3_TR6_10Y.html` (`24,976 KB`).
