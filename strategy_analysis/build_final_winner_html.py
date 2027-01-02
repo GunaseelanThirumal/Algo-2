@@ -87,9 +87,9 @@ function fyOf(ym) {
   const fs = m >= 4 ? y : y - 1;
   return `FY${fs}-${String(fs+1).slice(2)}`;
 }
-function recalcWithTopup(raw, maxTopup, useHedge) {
-  if (!useHedge || Math.abs(maxTopup - 20000) < 1e-6) return raw;
-  let cash = 50000.0, hedge = 50000.0, peak = 100000.0, maxDD = 0.0;
+function recalcWithTopup(raw, maxTopup, useHedge, forceRecalc=false) {
+  if (!forceRecalc && (!useHedge || Math.abs(maxTopup - 20000) < 1e-6)) return raw;
+  let cash = useHedge ? 50000.0 : 100000.0, hedge = useHedge ? 50000.0 : 0.0, peak = 100000.0, maxDD = 0.0;
   let curFy = fyOf(raw.monthly[0].ym), fyProf = 0.0, lossCF = 0.0;
   let totOut = 0.0, topCnt = 0, rebCnt = 0, rebFee = 0.0, totTax = 0.0, totBof = 0.0, totH = 0.0;
   const monthly = [], yrStart = {}, yrEnd = {}, yrBench = {}, sRets = [], bRets = [];
@@ -121,17 +121,17 @@ function recalcWithTopup(raw, maxTopup, useHedge) {
     cash = Math.max(500, cash + bofN);
     fyProf += bofN; totBof += bofN;
     const hStart = hedge, br = r.h_pct / 100.0;
-    const hN = Math.round(hedge * br * 100) / 100;
-    hedge = Math.max(0, hedge + hN); totH += hN;
+    const hN = useHedge ? Math.round(hedge * br * 100) / 100 : 0.0;
+    if (useHedge) { hedge = Math.max(0, hedge + hN); totH += hN; }
     let moved = 0.0, fee = 0.0, out = 0.0;
     let tot = cash + hedge;
-    if (tot > 0 && (cash / tot - hedge / tot) > 0.10) {
+    if (useHedge && tot > 0 && (cash / tot - hedge / tot) > 0.10) {
       const mv = Math.round(((cash - hedge) / 2) * 100) / 100;
       fee = Math.round((mv * 0.0012 + 35.40) * 100) / 100;
       if (mv > fee) { cash -= mv; hedge += (mv - fee); moved = mv; rebFee += fee; rebCnt += 1; tot = cash + hedge; }
     }
-    const sf = Math.round((hedge - cash) * 100) / 100;
-    if (sf > 0 && maxTopup > 0) {
+    const sf = useHedge ? Math.round((hedge - cash) * 100) / 100 : 0.0;
+    if (useHedge && sf > 0 && maxTopup > 0) {
       out = Math.round(Math.min(sf, maxTopup) * 100) / 100;
       cash += out; totOut += out; topCnt += 1; tot = cash + hedge;
     }
@@ -183,6 +183,54 @@ function recalcWithTopup(raw, maxTopup, useHedge) {
 }
 """
     html = html.replace("function render() {", recalc_js + "\nfunction render() {")
+
+    html = html.replace(
+        '  <div class="card">\n    <h3>Month-by-Month Realistic Cash + ETF Ledger</h3>',
+        '  <div class="card">\n'
+        '    <h3>2-Year Rolling Windows Table (Fresh Rs.1,00,000 Start per Window &mdash; Live for Selected Filters)</h3>\n'
+        '    <table>\n'
+        '      <thead><tr><th class="tal">2-Year Window</th><th>Months</th><th>Total Invested</th><th>Post-Tax Final Equity</th><th>2Y Total Return %</th><th>2Y CAGR %</th><th>Next50 2Y CAGR %</th><th>2Y Max DD %</th></tr></thead>\n'
+        '      <tbody id="roll2yBody"></tbody>\n'
+        '      <tfoot id="roll2yFoot" style="background:#f8fafc;font-weight:700;"></tfoot>\n'
+        '    </table>\n'
+        '  </div>\n\n'
+        '  <div class="card">\n    <h3>Month-by-Month Realistic Cash + ETF Ledger</h3>',
+    )
+    roll2y_js = """
+  document.getElementById('hmTable').innerHTML = hm + `</tbody>`;
+  const w2Rows = [];
+  for (let y = 2016; y <= 2025; y++) {
+    const sy = String(y), ey = String(y + 1).slice(2);
+    const base2y = item.by_wait[wk][sy][cbk][useHedge ? 'hedged' : 'unhedged'];
+    const slice2y = { ...base2y, monthly: base2y.monthly.slice(0, 24) };
+    const res2y = recalcWithTopup(slice2y, topupCap, useHedge, true);
+    const m2 = res2y.metrics;
+    const bComp = res2y.monthly.reduce((acc, r) => acc * (1 + r.h_pct / 100.0), 1.0);
+    const bCagr = (Math.pow(bComp, 12 / res2y.monthly.length) - 1) * 100.0;
+    const totRet = (m2.final_equity / m2.total_invested - 1) * 100.0;
+    w2Rows.push({ lbl: `${sy}-${ey}`, n: res2y.monthly.length, inv: m2.total_invested, eq: m2.final_equity, totRet, cagr: m2.cagr_pct, bCagr, dd: m2.max_dd_pct });
+  }
+  document.getElementById('roll2yBody').innerHTML = w2Rows.map(w => `
+    <tr>
+      <td class="tal"><b>${w.lbl}</b></td><td>${w.n}</td>
+      <td>Rs.${w.inv.toLocaleString('en-IN')}</td><td><b>Rs.${w.eq.toLocaleString('en-IN')}</b></td>
+      <td class="${w.totRet>=0?'pos':'neg'}">${w.totRet>=0?'+':''}${w.totRet.toFixed(1)}%</td>
+      <td class="${w.cagr>=0?'pos':'neg'}"><b>${w.cagr>=0?'+':''}${w.cagr.toFixed(1)}%</b></td>
+      <td class="${w.bCagr>=0?'pos':'neg'}">${w.bCagr>=0?'+':''}${w.bCagr.toFixed(1)}%</td>
+      <td class="neg">-${w.dd.toFixed(1)}%</td>
+    </tr>`).join('');
+  const pos2y = w2Rows.filter(w => w.cagr > 0).length;
+  const min2y = Math.min(...w2Rows.map(w => w.cagr));
+  const avg2y = w2Rows.reduce((a, w) => a + w.cagr, 0) / w2Rows.length;
+  const maxdd2y = Math.max(...w2Rows.map(w => w.dd));
+  document.getElementById('roll2yFoot').innerHTML = `
+    <tr>
+      <td class="tal">SUMMARY (${pos2y}/10 Positive)</td><td>24m</td><td>-</td><td>-</td><td>-</td>
+      <td class="${avg2y>=0?'pos':'neg'}">Avg ${avg2y>=0?'+':''}${avg2y.toFixed(1)}% | Min ${min2y>=0?'+':''}${min2y.toFixed(1)}%</td>
+      <td>-</td><td class="neg">Worst -${maxdd2y.toFixed(1)}%</td>
+    </tr>`;
+"""
+    html = html.replace("  document.getElementById('hmTable').innerHTML = hm + `</tbody>`;", roll2y_js)
 
     old_bars = "function svgBars(items, lblS, lblB) {"
     new_bars = (
