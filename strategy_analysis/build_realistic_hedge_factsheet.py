@@ -57,6 +57,7 @@ def _simulate_realistic(
     use_hedge: bool = True,
     start_ym: str = "2016-01",
     post_cb_scale: float = 0.0,
+    max_per_sym_day: int = 0,
 ) -> dict:
     all_months = sorted(m for m in bench_m.keys() if m >= start_ym)
     all_years = sorted({m[:4] for m in all_months})
@@ -132,8 +133,12 @@ def _simulate_realistic(
         mo_moved_etf = 0.0
         mo_outside = 0.0
 
+        mo_fd_note = 0
+        sym_day_counts: dict[tuple[str, str], int] = defaultdict(int)
         for c in by_month_cands.get(ym, []):
             if mo_halted and post_cb_scale <= 0.0:
+                continue
+            if max_per_sym_day > 0 and sym_day_counts[(c["symbol"], c["date"])] >= max_per_sym_day:
                 continue
             scale = post_cb_scale if mo_halted else 1.0
             in_k = f"{c['date']} {c['in_time']}"
@@ -148,12 +153,13 @@ def _simulate_realistic(
             risk_ps = abs(c["entry"] - c["sl"])
             if risk_ps <= 0 or c["entry"] <= 0:
                 continue
-            # Effective MIS margin = 4.5x * (cash + 90% pledged ETF collateral)
-            eff_cap = (cash_eq + 0.90 * hedge_eq) * scale
+            # Zerodha 50:50 cash-to-collateral rule caps usable collateral at cash_eq
+            eff_cap = (min(cash_eq + 0.90 * hedge_eq, 2.0 * cash_eq) if use_hedge else cash_eq) * scale
             max_q = int((eff_cap * 4.5 / max_concurrent) // c["entry"])
             qty = min(max_q, int((total_eq * scale * risk_pct) // risk_ps))
             if qty <= 0:
                 continue
+            sym_day_counts[(c["symbol"], c["date"])] += 1
             pnl_ps = (c["exit_px"] - c["entry"]) if is_long else (c["entry"] - c["exit_px"])
             gross = round(pnl_ps * qty, 2)
             fric = round(

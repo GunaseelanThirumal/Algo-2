@@ -53,6 +53,7 @@ class LiveEngineConfig:
     cutoff_time: str = "15:10"
     eod_time: str = "15:10"
     max_wait_mins: int = 0           # >0 expires pending band watch if not filled within N mins of fail close
+    max_trades_per_symbol_per_day: int = 0  # >0 caps taken trades per symbol per day (e.g. 1)
 
     # Swing & Momentum Filters (matching ledger top panel)
     num_swings: int = 6

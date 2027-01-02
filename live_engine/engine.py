@@ -662,6 +662,14 @@ class BOFLiveTradingEngine:
             if getattr(self.feed, "in_backfill", False) and not self.cfg.allow_backfill_trades:
                 entry_candidates = []
             for pend, bar in entry_candidates:
+                if self.cfg.max_trades_per_symbol_per_day > 0:
+                    d_iso = pend.d_val.isoformat()
+                    taken_today = sum(
+                        1 for t in self.completed_trades
+                        if t.symbol == pend.symbol and t.date == d_iso and t.outcome != "SKIPPED"
+                    )
+                    if taken_today >= self.cfg.max_trades_per_symbol_per_day:
+                        continue
                 if self.cfg.max_concurrent > 0 and len(self.active_positions) >= self.cfg.max_concurrent:
                     self.completed_trades.append(CompletedTrade(
                         symbol=pend.symbol, date=pend.d_val.isoformat(), bo_time=pend.bo_hhmm,

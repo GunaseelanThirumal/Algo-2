@@ -287,6 +287,7 @@ def main() -> None:
                             use_hedge=use_h,
                             start_ym=f"{syr}-01",
                             post_cb_scale=cb_scale,
+                            max_per_sym_day=1,
                         )
                         m = sim["metrics"]
                         verdict = (
@@ -304,8 +305,8 @@ def main() -> None:
                                 "Start & Capital": f"Starts {syr}-01 with Rs.1,00,000 | Max Rs.20k/mo Top-Up" if use_h else f"Starts {syr}-01 with Rs.1,00,000 (No Hedge)",
                                 "Side & Trend": f"SHORT only | {tr_col} pdf_regime (Down & Sideways, last 3 SH + 3 SL)",
                                 "Entry & SL": f"Band 0.00-0.10% | {wlbl} | VRZ + 0.25% SL | Fixed 3.0% Target",
-                                "Concurrency & CB": f"Max Concurrent = {cc} | 0.50% Risk/Trade | {cb_lbl} | 31.2% FY Tax",
-                                "Hedge Overlay": "50% Passive Nifty Next 50 ETF (Pledged, Never Sold)" if use_h else "Disabled (0% Hedge, 100% Cash BOF)",
+                                "Concurrency & CB": f"Max Concurrent = {cc} | Max 1/Stock/Day | 0.50% Risk | {cb_lbl} | 31.2% FY Tax",
+                                "Hedge Overlay": "50% Next50 ETF (Zerodha 50:50 Margin Cap, Never Sold)" if use_h else "Disabled (0% Hedge, 100% Cash BOF)",
                             },
                             **sim,
                         }

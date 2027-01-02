@@ -290,3 +290,7 @@
   - Audited `25,405` `tr6` candidates (`Wait=20m`): `0` (`0.0%`) instant entry-bar SL fills; `1` (`0.0%`) same-VRZ repeat; **`411` (`1.6%`) same-symbol same-day repeat signals** across different VRZ levels (e.g., re-shorting a stock after an earlier SL).
   - **Fixing `Max 1 trade/stock/day` (`Rs.10k` top-up):** `2016`: `59.3%` CAGR (`Sh 1.62`), **`2021`: `22.6% → 27.9%` CAGR (`Sh 0.90 → 1.03`)**, **`2025`: `+7.9% → +8.2%` CAGR (`DD 24.4% → 23.8%`)**.
   - **Noted Zerodha `50:50` Cash-to-Collateral Margin Rule:** `_simulate_realistic` currently uses `cash_eq + 0.90 * hedge_eq` rather than `min(cash_eq + 0.90 * hedge_eq, 2.0 * cash_eq)`.
+- **Applied `max_trades_per_symbol_per_day` & Zerodha `50:50` Cash-to-Collateral Cap (`live_engine/config.py`, `engine.py`, `daily_simulator.py`, `build_realistic_hedge_factsheet.py`, `build_final_winner_html.py`, `FINAL_WINNER_C3_TR6_10Y.html`, `2027-01-02`):**
+  - Added configurable `max_trades_per_symbol_per_day: int = 0` (`--max-trades-per-symbol-per-day`) to `LiveEngineConfig`, `BOFLiveTradingEngine`, `daily_simulator.py`, and `_simulate_realistic(..., max_per_sym_day=1)`.
+  - Enforced Zerodha `50:50` cash-to-collateral margin cap (`min(cash_eq + 0.90 * hedge_eq, 2.0 * cash_eq)`) in `_simulate_realistic`.
+  - Regenerated `FINAL_WINNER_C3_TR6_10Y.html` (`23,664 KB`): `win_c3_tr6 | Wait=20m | CB=0% | Hedged` improved on `Start 2016` (`55.8% → 57.4%` CAGR, `DD 51.0% → 46.8%`, `Sharpe 1.62 → 1.73`, `Rs.24.38 Cr`) and `Start 2025` (`+8.1% → +9.3%` CAGR, `DD 24.4% → 23.7%`).
