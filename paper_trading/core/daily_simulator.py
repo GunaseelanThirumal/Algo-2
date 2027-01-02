@@ -1238,6 +1238,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--start-time", default=None)
     p.add_argument("--cutoff-time", default=None)
     p.add_argument("--eod-time", default=None)
+    p.add_argument("--max-wait-mins", type=int, default=None)
     # Charges, consistency & reporting controls
     p.add_argument("--use-kite-charges", action=argparse.BooleanOptionalAction, default=True)
     p.add_argument("--reset-bof-counts-daily", action=argparse.BooleanOptionalAction, default=False)
@@ -1260,7 +1261,7 @@ def _apply_cli_overrides(cfg: LiveEngineConfig, args: argparse.Namespace) -> Liv
         "pdf_sl_mode", "pdf_max_bem_pct", "pdf_max_bof_per_level", "pdf_check_entry_bar_exit",
         "target_mode", "target_swing_min_pct", "target_swing_max_pct", "fixed_target_pct", "reward_r", "min_risk_pct", "min_trend_control",
         "min_breakout_speed", "max_breakout_speed", "min_ext_ratio", "max_pullback_pct",
-        "start_time", "cutoff_time", "eod_time", "warmup_days", "warmup_30m_days", "warmup_5m_days",
+        "start_time", "cutoff_time", "eod_time", "max_wait_mins", "warmup_days", "warmup_30m_days", "warmup_5m_days",
     )
     for f in override_fields:
         val = getattr(args, f, None)

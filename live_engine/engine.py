@@ -611,6 +611,8 @@ class BOFLiveTradingEngine:
                     if pend.stage == "WAIT_VRZ_BAND":
                         if hhmm >= self.cfg.cutoff_time:
                             continue
+                        if self.cfg.max_wait_mins > 0 and bar.m_idx >= (pend.bo_close_min + 5) + self.cfg.max_wait_mins:
+                            continue
                         is_long = pend.side == "LONG"
                         if (is_long and bar.low <= pend.sl) or (not is_long and bar.high >= pend.sl):
                             continue

@@ -111,6 +111,7 @@ class MicroCacheEngine:
         leverage = float(p.get("leverage", 4.5))
         risk_pct_cap = float(p.get("risk_pct", 1.0)) / 100.0
         compound_yearly = bool(p.get("compound_yearly", True))
+        max_wait_mins = int(p.get("max_wait_mins", 0) or 0)
 
         candidates: list[dict] = []
         for idx_s, s in enumerate(self.signals, start=1):
@@ -181,7 +182,7 @@ class MicroCacheEngine:
                 for mi, o, h, l, c in bars:
                     if mi < fc_min:
                         continue
-                    if mi >= cutoff_min:
+                    if mi >= cutoff_min or (max_wait_mins > 0 and mi >= fc_min + max_wait_mins):
                         break
                     if (is_long and l <= sl) or (not is_long and h >= sl):
                         break
@@ -199,7 +200,7 @@ class MicroCacheEngine:
                 for mi, o, h, l, c in bars:
                     if mi < fc_min:
                         continue
-                    if mi >= cutoff_min:
+                    if mi >= cutoff_min or (max_wait_mins > 0 and mi >= fc_min + max_wait_mins):
                         break
                     if (is_long and l <= sl) or (not is_long and h >= sl):
                         break
