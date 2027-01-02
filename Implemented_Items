@@ -257,3 +257,6 @@
   - Tested current Live EC2 preset (`SHORT all | Band 0.10–0.20% | Extreme SL | 3.0R | Rk>=0.5% | Spd>=0.7x`, `41.4%–43.1%` WR) across `C=1/3`, `0.5%/1.0%` risk, `-3%/-5%/-8%/No CB`, and `50% Next50` across `2016`, `2021`, and `2024` starts.
   - **Unhedged (`0.5%` risk):** `1.3%–1.5%` CAGR (`2016`), `-2.6%..-3.5%` (`2021`), `-7.8%..-12.1%` (`2024`).
   - **Best Live EC2 (`C=3 | 1.0% Risk | -8% CB | 50% Next50`):** `24.2%` CAGR (`2016`), `22.9%` (`2021`), `2.5%` (`2024`) — trailing `bof_c3_tr6` (`82.2% / 24.3% / 13.3%`) because `3.0R` on wide `extreme` SL has ~3× lower per-trade expectancy than `Fixed 3.0%` on tight `VRZ+0.25%` SL (`~9R`).
+- **Capped Monthly Outside Top-Up Rule (`min(shortfall, Rs.20,000)`, `strategy_analysis/build_realistic_hedge_factsheet.py`, `FINAL_WINNER_C3_TR6_10Y.html`, `2027-01-02`):**
+  - Updated `_simulate_realistic` so when `ETF - Cash > 0`, outside cash top-up adds `min(shortfall, Rs.20,000)` instead of skipping shortfalls `>= Rs.20,000`.
+  - Regenerated `FINAL_WINNER_C3_TR6_10Y.html` (`12,377 KB`): `Start 2016` (`CB=0%`: `Rs.22.56 Cr`, `54.4%` CAGR on `Rs.19.69L` invested; `CB=50%`: `Rs.78.89 Cr`, `77.5%` CAGR); `Start 2025` (`CB=0%`: `Rs.1,89,224` on `Rs.2,08,951` invested, `-5.0%` CAGR, `24.5%` DD).

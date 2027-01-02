@@ -217,12 +217,13 @@ def _simulate_realistic(
                     rebal_count += 1
                     total_eq = cash_eq + hedge_eq
 
-        # Rule 2: Add outside cash into intraday capital ONLY if shortfall < Rs.20,000
+        # Rule 2: Cap outside cash top-up into intraday capital at max Rs.20,000/month
         shortfall = round(hedge_eq - cash_eq, 2) if use_hedge else 0.0
-        if use_hedge and 0 < shortfall < max_topup_rs:
-            cash_eq += shortfall
-            mo_outside = shortfall
-            total_outside_added += shortfall
+        if use_hedge and shortfall > 0:
+            topup = round(min(shortfall, max_topup_rs), 2)
+            cash_eq += topup
+            mo_outside = topup
+            total_outside_added += topup
             topup_count += 1
             total_eq = cash_eq + hedge_eq
 
