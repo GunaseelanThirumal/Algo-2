@@ -310,3 +310,6 @@
     - `Start 2021`: **`Rs.21,20,400` (`30.4%` CAGR vs `24.3%`, `Max DD 32.4%` vs `44.5%`)**.
     - `Start 2025`: `Rs.2,25,943` (`+8.2%` CAGR, **`Max DD 19.5%`** vs `23.7%`); **`10/10` positive 2Y windows (`Min +5.5%`, `Avg +73.3%`)**.
   - Added `LiquidBees` checkbox + editable `JB%` & `LB%` inputs (auto-updating `Cash%`) in `FINAL_WINNER_C3_TR6_10Y.html` (`24,979 KB`).
+- **Event-Day Audit & Monthly-Peak Trailing CB Experiment (`strategy_analysis/exp_event_days_and_trailing_cb.py`, `2027-01-02`):**
+  - **Event Days vs Normal Days (`tr6`, `Wait=20m`):** Union Budget Days (`13` days, `+0.669R/trade`), Election Result Days (`2` days, `+3.213R/trade`, `53.3%` WR), and Weekend/Muhurat (`3` days, `+0.313R/trade`) all outperformed Normal Days (`+0.202R/trade`) — confirming volatile event days should NOT be skipped.
+  - **Monthly-Peak Trailing `-5%` CB (`45/45/10`, `TopUp=10k`):** `Mo-Start -5% → 0% Halt` (`10/10`, `76.4%` CAGR, `DD 33.1%`, `CB=57m`) beat `Mo-Peak -5% → 0% Halt` (`10/10`, halted `126/131` months → `24.3%` CAGR) and `Mo-Peak → 50%/30% Step-Down` (`8/10`, `2025: -17.5%/-11.9%`).
