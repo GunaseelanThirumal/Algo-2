@@ -53,6 +53,13 @@ def _build_html_with_controls(payload: list[dict]) -> str:
         f'<select id="yrSel" onchange="render()" style="min-width:110px;">{yr_opts}</select>'
         f'<select id="waitSel" onchange="render()" style="min-width:190px;">{wait_opts}</select>'
         f'<select id="cbSel" onchange="render()" style="min-width:205px;">{cb_opts}</select>'
+        '<label style="display:flex;align-items:center;gap:5px;font-size:12px;background:#1e293b;'
+        'padding:5px 10px;border-radius:6px;border:1px solid #475569;">'
+        '<span>TopUp Max Rs.</span>'
+        '<input id="topupInput" type="number" value="10000" min="0" step="1000" onchange="render()" '
+        'style="width:76px;padding:3px 6px;border-radius:4px;border:1px solid #64748b;background:#0f172a;color:#fff;font-size:12px;">'
+        '<button type="button" onclick="render()" style="padding:3px 8px;border-radius:4px;border:none;background:#2563eb;color:#fff;font-size:11px;font-weight:600;cursor:pointer;">Recalc</button>'
+        '</label>'
         '<label style="display:flex;align-items:center;gap:6px;font-size:13px;background:#1e293b;'
         'padding:7px 11px;border-radius:6px;border:1px solid #475569;cursor:pointer;">'
         '<input type="checkbox" id="hedgeToggle" checked onchange="render()" style="width:16px;height:16px;cursor:pointer;">'
@@ -68,9 +75,114 @@ def _build_html_with_controls(payload: list[dict]) -> str:
         "  const wk = document.getElementById('waitSel').value || '20';\n"
         "  const cbk = document.getElementById('cbSel').value || '0';\n"
         "  const useHedge = document.getElementById('hedgeToggle').checked;\n"
-        "  const d = item.by_wait[wk][syr][cbk][useHedge ? 'hedged' : 'unhedged'], m = d.metrics;"
+        "  const topupCap = Math.max(0, parseFloat(document.getElementById('topupInput').value || '0') || 0);\n"
+        "  const rawD = item.by_wait[wk][syr][cbk][useHedge ? 'hedged' : 'unhedged'];\n"
+        "  const d = recalcWithTopup(rawD, topupCap, useHedge), m = d.metrics;"
     )
     html = html.replace(old_pick, new_pick)
+
+    recalc_js = """
+function fyOf(ym) {
+  const [y, m] = ym.split('-').map(Number);
+  const fs = m >= 4 ? y : y - 1;
+  return `FY${fs}-${String(fs+1).slice(2)}`;
+}
+function recalcWithTopup(raw, maxTopup, useHedge) {
+  if (!useHedge || Math.abs(maxTopup - 20000) < 1e-6) return raw;
+  let cash = 50000.0, hedge = 50000.0, peak = 100000.0, maxDD = 0.0;
+  let curFy = fyOf(raw.monthly[0].ym), fyProf = 0.0, lossCF = 0.0;
+  let totOut = 0.0, topCnt = 0, rebCnt = 0, rebFee = 0.0, totTax = 0.0, totBof = 0.0, totH = 0.0;
+  const monthly = [], yrStart = {}, yrEnd = {}, yrBench = {}, sRets = [], bRets = [];
+  raw.monthly.forEach((r, idx) => {
+    const fn = fyOf(r.ym);
+    if (fn !== curFy) {
+      if (fyProf > 0) {
+        const txbl = Math.max(0, fyProf - lossCF);
+        lossCF = Math.max(0, lossCF - fyProf);
+        const tcut = Math.round(txbl * 0.312 * 100) / 100;
+        if (tcut > 0) {
+          cash = Math.max(500, cash - tcut);
+          totTax += tcut;
+          if (monthly.length) {
+            monthly[monthly.length - 1].tax = tcut;
+            monthly[monthly.length - 1].cash_eq = Math.round(cash);
+            monthly[monthly.length - 1].cum_s = Math.round((cash + hedge) * 100) / 100;
+          }
+        }
+      } else { lossCF += Math.abs(fyProf); }
+      curFy = fn; fyProf = 0.0;
+    }
+    const yr = r.ym.slice(0, 4);
+    if (!(yr in yrStart)) { yrStart[yr] = cash + hedge; yrBench[yr] = 1.0; }
+    const moStart = cash + hedge;
+    const origStart = idx === 0 ? 100000.0 : raw.monthly[idx - 1].cum_s;
+    const scale = origStart > 0 ? moStart / origStart : 1.0;
+    const bofN = Math.round(r.bof_n * scale * 100) / 100;
+    cash = Math.max(500, cash + bofN);
+    fyProf += bofN; totBof += bofN;
+    const hStart = hedge, br = r.h_pct / 100.0;
+    const hN = Math.round(hedge * br * 100) / 100;
+    hedge = Math.max(0, hedge + hN); totH += hN;
+    let moved = 0.0, fee = 0.0, out = 0.0;
+    let tot = cash + hedge;
+    if (tot > 0 && (cash / tot - hedge / tot) > 0.10) {
+      const mv = Math.round(((cash - hedge) / 2) * 100) / 100;
+      fee = Math.round((mv * 0.0012 + 35.40) * 100) / 100;
+      if (mv > fee) { cash -= mv; hedge += (mv - fee); moved = mv; rebFee += fee; rebCnt += 1; tot = cash + hedge; }
+    }
+    const sf = Math.round((hedge - cash) * 100) / 100;
+    if (sf > 0 && maxTopup > 0) {
+      out = Math.round(Math.min(sf, maxTopup) * 100) / 100;
+      cash += out; totOut += out; topCnt += 1; tot = cash + hedge;
+    }
+    if (tot > peak) peak = tot;
+    const ddP = peak > 0 ? (peak - tot) / peak * 100.0 : 0.0;
+    if (ddP > maxDD) maxDD = ddP;
+    yrBench[yr] *= (1.0 + br); yrEnd[yr] = tot;
+    const sRet = moStart > 0 ? ((tot - out) / moStart - 1.0) : 0.0;
+    sRets.push(sRet); bRets.push(br);
+    monthly.push({
+      ...r, bof_n: bofN, bof_pct: moStart > 0 ? Math.round(bofN / moStart * 10000) / 100 : 0,
+      h_cap: Math.round(hStart * 100) / 100, h_n: hN, moved_etf: moved, rebal_fee: fee, outside: out,
+      tax: 0.0, s_ret: Math.round(sRet * 10000) / 100, alpha: Math.round((sRet - br) * 10000) / 100,
+      cash_eq: Math.round(cash), hedge_eq: Math.round(hedge), cum_s: Math.round(tot * 100) / 100,
+      dd_pct: Math.round(ddP * 100) / 100
+    });
+  });
+  const yrs = Object.keys(yrStart).sort();
+  const yearly = yrs.map(y => ({ yr: y, s_pct: Math.round((yrEnd[y] / yrStart[y] - 1) * 1000) / 10, b_pct: Math.round((yrBench[y] - 1) * 1000) / 10 }));
+  const roll_3y = [];
+  for (let i = 0; i <= yrs.length - 3; i++) {
+    const s3 = (Math.pow(yrEnd[yrs[i+2]] / yrStart[yrs[i]], 1/3) - 1) * 100;
+    const b3 = (Math.pow(yrBench[yrs[i]] * yrBench[yrs[i+1]] * yrBench[yrs[i+2]], 1/3) - 1) * 100;
+    roll_3y.push({ win: `${yrs[i].slice(2)}-${yrs[i+2].slice(2)}`, s_pct: Math.round(s3*10)/10, b_pct: Math.round(b3*10)/10 });
+  }
+  const nM = monthly.length, totInv = 100000 + totOut, finEq = monthly[nM-1].cum_s;
+  const cagr = (Math.pow(finEq / totInv, 12 / nM) - 1) * 100;
+  const rf = 0.06 / 12, ex = sRets.map(s => s - rf), meanEx = ex.reduce((a,b)=>a+b,0)/nM;
+  const stdM = Math.sqrt(ex.reduce((a,x)=>a+(x-meanEx)**2,0)/Math.max(1, nM-1));
+  const sharpe = stdM > 0 ? meanEx / stdM * Math.sqrt(12) : 0;
+  const dDev = Math.sqrt(ex.reduce((a,x)=>a+Math.min(0,x)**2,0)/nM);
+  const sortino = dDev > 0 ? meanEx / dDev * Math.sqrt(12) : 0;
+  const worstYr = Math.min(...yearly.map(y=>y.s_pct));
+  const verdict = `Start ${yrs[0]} (Rs.1L) | TopUp Max Rs.${maxTopup.toLocaleString('en-IN')}/mo (${topCnt}x) | Post-Tax: Rs.${Math.round(finEq).toLocaleString('en-IN')} (${cagr.toFixed(1)}% CAGR on Rs.${Math.round(totInv).toLocaleString('en-IN')}) | Max DD ${maxDD.toFixed(1)}% | WorstYr ${worstYr>=0?'+':''}${worstYr}% | Sharpe ${sharpe.toFixed(2)}`;
+  return {
+    ...raw, verdict, monthly, yearly, roll_3y,
+    metrics: {
+      ...raw.metrics, final_equity: Math.round(finEq), final_cash: Math.round(cash), final_hedge: Math.round(hedge),
+      total_invested: Math.round(totInv), outside_added: Math.round(totOut), topup_count: topCnt,
+      rebal_count: rebCnt, rebal_fee: Math.round(rebFee), cagr_pct: Math.round(cagr*10)/10,
+      max_dd_pct: Math.round(maxDD*10)/10, worst_yr_pct: worstYr,
+      roll_3y_avg_pct: roll_3y.length ? Math.round(roll_3y.reduce((a,r)=>a+r.s_pct,0)/roll_3y.length*10)/10 : 0,
+      roll_3y_min_pct: roll_3y.length ? Math.min(...roll_3y.map(r=>r.s_pct)) : 0,
+      sharpe: Math.round(sharpe*100)/100, sortino: Math.round(sortino*100)/100,
+      pos_years: `${yearly.filter(y=>y.s_pct>0).length}/${yrs.length}`,
+      total_tax: Math.round(totTax), total_bof_net: Math.round(totBof), total_hedge_net: Math.round(totH)
+    }
+  };
+}
+"""
+    html = html.replace("function render() {", recalc_js + "\nfunction render() {")
 
     old_bars = "function svgBars(items, lblS, lblB) {"
     new_bars = (
